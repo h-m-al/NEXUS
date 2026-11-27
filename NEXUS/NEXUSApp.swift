@@ -2,7 +2,7 @@
 //  NEXUSApp.swift
 //  NEXUS
 //
-//  Created by zainab allaith on 27/11/2026.
+//  Created by hussain allaith on 27/11/2026.
 //
 
 import SwiftUI
