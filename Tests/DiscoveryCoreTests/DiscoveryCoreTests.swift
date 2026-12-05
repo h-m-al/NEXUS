@@ -89,6 +89,29 @@ private final class FailingInteractionStore: HighlightInteractionStore {
 
 @MainActor
 struct HighlightFeedTests {
+    @Test func removingBookmarkPreservesLikeAcrossReload() throws {
+            try withDemoDefaults { defaults, _ in
+                let store = LocalHighlightInteractionStore(defaults: defaults)
+                let model = HighlightFeedViewModel(personaID: "player", store: store)
+                model.load()
+                let id = try #require(model.highlights.first?.id)
+
+                model.toggle(.like, id: id)
+                model.toggle(.save, id: id)
+                #expect(model.interactions.liked == [id])
+                #expect(model.interactions.saved == [id])
+
+                model.toggle(.save, id: id)
+                #expect(model.interactions.liked == [id])
+                #expect(model.interactions.saved.isEmpty)
+                #expect(model.visible(favouriteGames: [], savedOnly: true).isEmpty)
+
+                let reopened = HighlightFeedViewModel(personaID: "player", store: store)
+                reopened.load()
+                #expect(reopened.interactions.liked == [id])
+                #expect(reopened.interactions.saved.isEmpty)
+            }
+        }
     @Test func favouriteGamesMoveFirstWithStableEditorialTies() throws {
         try withDemoDefaults { defaults, _ in
             let model = HighlightFeedViewModel(
