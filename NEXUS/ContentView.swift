@@ -1,24 +1,38 @@
-//
-//  ContentView.swift
-//  NEXUS
-//
-//  Original starter created by hussain allaith on 27/11/2026.
-//  Sprint 1: entry point for the isolated moderation demo.
-//
-
 import SwiftUI
 
+@MainActor
 struct ContentView: View {
-    // @State keeps one view-model instance as SwiftUI redraws the interface.
-    @State private var moderation = ModerationViewModel(
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var moderationViewModel = ModerationViewModel(
         repository: LocalModerationRepository()
     )
 
-    var body: some View {
-        ModerationQueueView(viewModel: moderation)
-    }
-}
+    @State private var coachVerificationViewModel = CoachVerificationViewModel(
+        repository: LocalCoachVerificationRepository()
+    )
 
-#Preview {
-    ContentView()
+    private var colors: ModerationQueueColors {
+        ModerationQueueColors(dark: colorScheme == .dark)
+    }
+
+    var body: some View {
+
+        TabView {
+
+            Tab("Reports", systemImage: "flag.fill") {
+                ModerationQueueView(
+                    viewModel: moderationViewModel
+                )
+            }
+
+            Tab("Verify", systemImage: "checkmark.shield.fill") {
+                CoachVerificationView(
+                    viewModel: coachVerificationViewModel
+                )
+            }
+        }
+        .tint(colors.accent)
+    }
 }
