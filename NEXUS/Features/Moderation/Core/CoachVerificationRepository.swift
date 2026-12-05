@@ -164,7 +164,9 @@ final class LocalCoachVerificationRepository: CoachVerificationRepository {
                 } ?? false
             }
 
-            return hasID && validReview
+            let hasRequiredReason = application.status != .rejected || !(application.reviewNote ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return hasID && validReview && hasRequiredReason
         }
 
         guard uniqueIDs.count == applications.count,

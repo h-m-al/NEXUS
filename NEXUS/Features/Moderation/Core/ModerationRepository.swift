@@ -83,8 +83,14 @@ final class LocalModerationRepository: ModerationRepository {
         let uniqueIDs = Set(reports.map(\.id))
         let validRecords = reports.allSatisfy { report in
             let hasID = !report.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            let validReviewDate = report.status == .pending
-                ? report.reviewedAt == nil : report.reviewedAt != nil
+            let validReviewDate: Bool
+            if report.status == .pending {
+                validReviewDate = report.reviewedAt == nil
+            } else {
+                validReviewDate = report.reviewedAt.map {
+                    $0 >= report.reportedAt
+                } ?? false
+            }
             return hasID && validReviewDate
         }
         guard uniqueIDs.count == reports.count && validRecords else {

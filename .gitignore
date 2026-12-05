@@ -1,0 +1,51 @@
+# Local compiler outputs and simulator packaging
+.build/
+DerivedData/
+build/
+.swiftpm/
+.DS_Store
+*.xcuserstate
+
+# Individual coursework and local handoff materials
+/docs/sprint1/
+/docs/local/
+/docs/SPRINT1_SUBMISSION_CHECKLIST.md
+/docs/SPRINT1_PROGRESS.md
+/DEVELOPMENT_REPORT.md
+*_Sprint1_Draft.md
+assessment/
+assessments/
+# Keep private coursework exports local regardless of their filenames.
+*.doc
+*.docx
+*.odt
+*.pdf
+*.ppt
+*.pptx
+*.xls
+*.xlsx
+
+# Personal Xcode settings and generated packages
+xcuserdata/
+*.xcarchive/
+*.xcresult/
+*.ipa
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+
+# Local credentials and Apple signing material
+.env
+.env.*
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+GoogleService-Info.plist
+firebase-adminsdk-*.json
+*-firebase-adminsdk-*.json

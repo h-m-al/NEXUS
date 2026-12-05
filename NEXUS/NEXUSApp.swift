@@ -8,10 +8,15 @@
 import SwiftUI
 
 @main
+@MainActor
 struct NEXUSApp: App {
+    @State private var session = DemoSessionViewModel()
+    @State private var reports = ModerationViewModel(repository: LocalModerationRepository())
+    @State private var applications = CoachVerificationViewModel(repository: LocalCoachVerificationRepository())
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(session: session, reports: reports, applications: applications)
         }
     }
 }

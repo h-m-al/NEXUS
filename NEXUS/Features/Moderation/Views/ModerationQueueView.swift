@@ -1,4 +1,4 @@
-
+import Foundation
 import SwiftUI
 
 // MARK: - NEXUS Moderation Dashboard
@@ -6,19 +6,7 @@ import SwiftUI
 struct ModerationQueueView: View {
     @Bindable var viewModel: ModerationViewModel
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var showsResetConfirmation = false
-    @State private var selectedCategory: ModerationCategory = .all
-
-    private var colors: ModerationQueueColors {
-        ModerationQueueColors(dark: colorScheme == .dark)
-    }
-
-    private var filteredReports: [ModerationReport] {
-        viewModel.visibleReports.filter {
-            selectedCategory.includes($0)
-        }
-    }
 
     var body: some View {
         NavigationStack {
@@ -33,18 +21,18 @@ struct ModerationQueueView: View {
                             systemImage: "shield.lefthalf.filled"
                         )
                         .font(.headline)
-                        .foregroundStyle(colors.accent)
+                        .foregroundStyle(NexusTheme.accent)
 
-                        Text("A better community starts with care.")
+                        Text("Review the evidence and record a decision.")
                             .font(.subheadline)
-                            .foregroundStyle(colors.primary)
+                            .foregroundStyle(NexusTheme.text)
 
                         Text("Local demonstration data. No live accounts or Firebase connection.")
                             .font(.caption)
-                            .foregroundStyle(colors.secondary)
+                            .foregroundStyle(NexusTheme.secondary)
                     }
                     .padding(.vertical, 8)
-                    .listRowBackground(colors.surface)
+                    .listRowBackground(NexusTheme.surface)
                 }
 
                 if viewModel.hasLoaded {
@@ -64,7 +52,7 @@ struct ModerationQueueView: View {
                             )
                         }
                         .padding(.vertical, 4)
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
                     }
 
                     // MARK: Report filters
@@ -72,7 +60,7 @@ struct ModerationQueueView: View {
                     Section("Filters") {
                         categoryFilters
                             .padding(.vertical, 4)
-                            .listRowBackground(colors.surface)
+                            .listRowBackground(NexusTheme.surface)
 
                         Picker(
                             "Report status",
@@ -87,7 +75,7 @@ struct ModerationQueueView: View {
                         .accessibilityIdentifier(
                             "moderation.statusFilter"
                         )
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
                     }
 
                     // MARK: Feedback
@@ -99,18 +87,18 @@ struct ModerationQueueView: View {
                                 systemImage: "checkmark.circle"
                             )
                             .font(.callout)
-                            .foregroundStyle(colors.accent)
+                            .foregroundStyle(NexusTheme.accent)
                             .accessibilityIdentifier(
                                 "moderation.feedback"
                             )
-                            .listRowBackground(colors.surface)
+                            .listRowBackground(NexusTheme.surface)
                         }
                     }
 
                     // MARK: Reports
 
                     Section("Reports") {
-                        if filteredReports.isEmpty {
+                        if viewModel.visibleReports.isEmpty {
                             ContentUnavailableView(
                                 "No matching reports",
                                 systemImage: "checkmark.shield",
@@ -118,20 +106,19 @@ struct ModerationQueueView: View {
                                     "Try another category, status or search term."
                                 )
                             )
-                            .listRowBackground(colors.surface)
+                            .listRowBackground(NexusTheme.surface)
 
                         } else {
-                            ForEach(filteredReports) { report in
+                            ForEach(viewModel.visibleReports) { report in
                                 NavigationLink(value: report.id) {
                                     ModerationReportRow(
-                                        report: report,
-                                        colors: colors
+                                        report: report
                                     )
                                 }
                                 .accessibilityIdentifier(
                                     "report.\(report.id)"
                                 )
-                                .listRowBackground(colors.surface)
+                                .listRowBackground(NexusTheme.surface)
                             }
                         }
                     }
@@ -155,7 +142,7 @@ struct ModerationQueueView: View {
                                 viewModel.loadIfNeeded()
                             }
                         }
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
                     }
 
                 } else {
@@ -163,15 +150,15 @@ struct ModerationQueueView: View {
                     // MARK: Loading state
 
                     ProgressView("Loading local reports…")
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
                 }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background(colors.background)
+            .background(NexusTheme.background)
             .navigationTitle("Reports")
             .toolbarBackground(
-                colors.background,
+                NexusTheme.background,
                 for: .navigationBar
             )
             .toolbarBackground(.visible, for: .navigationBar)
@@ -210,7 +197,7 @@ struct ModerationQueueView: View {
                 titleVisibility: .visible
             ) {
                 Button("Reset samples", role: .destructive) {
-                    selectedCategory = .all
+
                     viewModel.resetSampleData()
                 }
 
@@ -221,7 +208,7 @@ struct ModerationQueueView: View {
                 )
             }
         }
-        .tint(colors.accent)
+        .tint(NexusTheme.accent)
         .task {
             viewModel.loadIfNeeded()
         }
@@ -246,24 +233,24 @@ struct ModerationQueueView: View {
             HStack(spacing: 8) {
                 ForEach(ModerationCategory.allCases) { category in
 
-                    let isSelected = selectedCategory == category
+                    let isSelected = viewModel.category == category
 
                     Button {
-                        selectedCategory = category
+                        viewModel.category = category
                     } label: {
                         Text(category.rawValue)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(
                                 isSelected
-                                ? colors.onAccent
-                                : colors.secondary
+                                ? NexusTheme.onAccent
+                                : NexusTheme.secondary
                             )
                             .padding(.horizontal, 16)
                             .frame(minHeight: 44)
                             .background(
                                 isSelected
-                                ? colors.accent
-                                : colors.raised,
+                                ? NexusTheme.accent
+                                : NexusTheme.raised,
                                 in: Capsule()
                             )
                     }
@@ -304,12 +291,12 @@ struct ModerationQueueView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(value, format: .number)
                 .font(.title2.weight(.bold))
-                .foregroundStyle(colors.gold)
+                .foregroundStyle(NexusTheme.gold)
                 .monospacedDigit()
 
             Text(label)
                 .font(.caption)
-                .foregroundStyle(colors.secondary)
+                .foregroundStyle(NexusTheme.secondary)
         }
         .padding(12)
         .frame(
@@ -318,37 +305,10 @@ struct ModerationQueueView: View {
             alignment: .leading
         )
         .background(
-            colors.raised,
+            NexusTheme.raised,
             in: RoundedRectangle(cornerRadius: 16)
         )
         .accessibilityElement(children: .combine)
-    }
-}
-
-// MARK: - Report category
-
-private enum ModerationCategory: String, CaseIterable, Identifiable {
-    case all = "All"
-    case clips = "Clips"
-    case comments = "Comments"
-    case users = "Users"
-
-    var id: Self { self }
-
-    func includes(_ report: ModerationReport) -> Bool {
-        switch self {
-        case .all:
-            return true
-
-        case .clips:
-            return report.kind == .clip
-
-        case .comments:
-            return report.kind == .comment
-
-        case .users:
-            return report.kind == .player
-        }
     }
 }
 
@@ -356,7 +316,6 @@ private enum ModerationCategory: String, CaseIterable, Identifiable {
 
 private struct ModerationReportRow: View {
     let report: ModerationReport
-    let colors: ModerationQueueColors
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -364,28 +323,28 @@ private struct ModerationReportRow: View {
             HStack {
                 Text(report.id)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(colors.secondary)
+                    .foregroundStyle(NexusTheme.secondary)
 
                 Spacer()
 
                 Text(report.status.title)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(colors.primary)
+                    .foregroundStyle(NexusTheme.text)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(
-                        colors.raised,
+                        NexusTheme.raised,
                         in: Capsule()
                     )
             }
 
             Text("\(report.kind.title) · \(report.reportedPlayer)")
                 .font(.headline)
-                .foregroundStyle(colors.primary)
+                .foregroundStyle(NexusTheme.text)
 
             Text(report.reason)
                 .font(.subheadline)
-                .foregroundStyle(colors.secondary)
+                .foregroundStyle(NexusTheme.secondary)
 
             if report.priority == .high &&
                 report.status == .pending {
@@ -395,55 +354,9 @@ private struct ModerationReportRow: View {
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(colors.gold)
+                .foregroundStyle(NexusTheme.gold)
             }
         }
         .padding(.vertical, 8)
-    }
-}
-
-// MARK: - Adaptive NEXUS color palette
-
- struct ModerationQueueColors {
-    let dark: Bool
-
-    var background: Color {
-        Self.rgb(dark ? 0x0B1118 : 0xF2F5F8)
-    }
-
-    var surface: Color {
-        Self.rgb(dark ? 0x151F2B : 0xFFFFFF)
-    }
-
-    var raised: Color {
-        Self.rgb(dark ? 0x213040 : 0xE5EBF1)
-    }
-
-    var accent: Color {
-        Self.rgb(dark ? 0x63CDBD : 0x006C61)
-    }
-
-    var onAccent: Color {
-        Self.rgb(dark ? 0x082D27 : 0xFFFFFF)
-    }
-
-    var primary: Color {
-        Self.rgb(dark ? 0xF4F7FB : 0x172534)
-    }
-
-    var secondary: Color {
-        Self.rgb(dark ? 0xAFBECE : 0x42566A)
-    }
-
-    var gold: Color {
-        Self.rgb(dark ? 0xF8D398 : 0x78500D)
-    }
-
-    private static func rgb(_ hex: UInt32) -> Color {
-        Color(
-            red: Double((hex >> 16) & 0xFF) / 255.0,
-            green: Double((hex >> 8) & 0xFF) / 255.0,
-            blue: Double(hex & 0xFF) / 255.0
-        )
     }
 }

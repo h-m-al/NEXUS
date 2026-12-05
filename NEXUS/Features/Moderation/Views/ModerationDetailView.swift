@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 struct ModerationDetailView: View {
@@ -5,14 +6,9 @@ struct ModerationDetailView: View {
     let viewModel: ModerationViewModel
     let reportID: String
 
-    @Environment(\.colorScheme) private var colorScheme
 
     @State private var selectedDecision: ReportStatus?
     @State private var showsDecisionConfirmation = false
-
-    private var colors: ModerationQueueColors {
-        ModerationQueueColors(dark: colorScheme == .dark)
-    }
 
     // MARK: - Main View
 
@@ -26,7 +22,7 @@ struct ModerationDetailView: View {
 
                     Section {
                         reportSummary(report)
-                            .listRowBackground(colors.surface)
+                            .listRowBackground(NexusTheme.surface)
                     }
 
                     // Reported evidence
@@ -36,20 +32,20 @@ struct ModerationDetailView: View {
 
                             Image(systemName: evidenceIcon(report.kind))
                                 .font(.system(size: 32))
-                                .foregroundStyle(colors.accent)
+                                .foregroundStyle(NexusTheme.accent)
                                 .accessibilityHidden(true)
 
                             Text(report.kind.title)
                                 .font(.headline)
-                                .foregroundStyle(colors.primary)
+                                .foregroundStyle(NexusTheme.text)
 
                             Text("Sample evidence")
                                 .font(.caption)
-                                .foregroundStyle(colors.secondary)
+                                .foregroundStyle(NexusTheme.secondary)
 
                             Text(report.contentPreview)
                                 .font(.body)
-                                .foregroundStyle(colors.primary)
+                                .foregroundStyle(NexusTheme.text)
                                 .textSelection(.enabled)
                         }
                         .padding(.vertical, 10)
@@ -57,7 +53,7 @@ struct ModerationDetailView: View {
                             maxWidth: .infinity,
                             alignment: .leading
                         )
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
                     }
 
                     // Reporter's note
@@ -66,16 +62,16 @@ struct ModerationDetailView: View {
                         HStack(alignment: .top, spacing: 12) {
 
                             Image(systemName: "text.bubble")
-                                .foregroundStyle(colors.accent)
+                                .foregroundStyle(NexusTheme.accent)
                                 .accessibilityHidden(true)
 
                             Text(report.reporterNote)
                                 .font(.subheadline)
-                                .foregroundStyle(colors.primary)
+                                .foregroundStyle(NexusTheme.text)
                                 .textSelection(.enabled)
                         }
                         .padding(.vertical, 8)
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
                     }
 
                     // Report information
@@ -86,13 +82,13 @@ struct ModerationDetailView: View {
                             "Reference",
                             value: report.id
                         )
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
 
                         LabeledContent(
                             "Type",
                             value: report.kind.title
                         )
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
 
                         LabeledContent("Reported") {
                             Text(
@@ -100,7 +96,7 @@ struct ModerationDetailView: View {
                                 format: .dateTime.day().month().hour().minute()
                             )
                         }
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
                     }
 
                     // Moderation actions
@@ -113,34 +109,34 @@ struct ModerationDetailView: View {
                                 title: "Issue warning",
                                 icon: "exclamationmark.shield",
                                 decision: .warned,
-                                color: colors.gold
+                                color: NexusTheme.gold
                             )
 
                             actionButton(
                                 title: "Suspend for 7 days",
                                 icon: "clock.badge.exclamationmark",
                                 decision: .suspended,
-                                color: .orange
+                                color: NexusTheme.gold
                             )
 
                             actionButton(
                                 title: "Ban account",
                                 icon: "hand.raised.fill",
                                 decision: .banned,
-                                color: .red
+                                color: NexusTheme.danger
                             )
 
                             actionButton(
                                 title: "Dismiss report",
                                 icon: "xmark.shield",
                                 decision: .dismissed,
-                                color: colors.secondary
+                                color: NexusTheme.secondary
                             )
 
                         } else {
 
                             reviewedSummary(report)
-                                .listRowBackground(colors.surface)
+                                .listRowBackground(NexusTheme.surface)
                         }
 
                     } header: {
@@ -157,7 +153,7 @@ struct ModerationDetailView: View {
                 }
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
-                .background(colors.background)
+                .background(NexusTheme.background)
 
             } else {
 
@@ -174,18 +170,18 @@ struct ModerationDetailView: View {
             maxWidth: .infinity,
             maxHeight: .infinity
         )
-        .background(colors.background)
+        .background(NexusTheme.background)
         .navigationTitle("Review report")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(
-            colors.background,
+            NexusTheme.background,
             for: .navigationBar
         )
         .toolbarBackground(
             .visible,
             for: .navigationBar
         )
-        .tint(colors.accent)
+        .tint(NexusTheme.accent)
 
         // Confirm decisions before saving
 
@@ -233,7 +229,7 @@ struct ModerationDetailView: View {
 
                 Text(report.id)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(colors.secondary)
+                    .foregroundStyle(NexusTheme.secondary)
 
                 Spacer()
 
@@ -241,27 +237,27 @@ struct ModerationDetailView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(
                         report.status == .pending
-                        ? colors.gold
-                        : colors.accent
+                        ? NexusTheme.gold
+                        : NexusTheme.accent
                     )
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(
-                        colors.raised,
+                        NexusTheme.raised,
                         in: Capsule()
                     )
             }
 
             Text(report.reason)
                 .font(.title2.weight(.bold))
-                .foregroundStyle(colors.primary)
+                .foregroundStyle(NexusTheme.text)
 
             Label(
                 report.reportedPlayer,
                 systemImage: "person.crop.circle"
             )
             .font(.subheadline)
-            .foregroundStyle(colors.secondary)
+            .foregroundStyle(NexusTheme.secondary)
 
             Label(
                 report.priority == .high
@@ -274,8 +270,8 @@ struct ModerationDetailView: View {
             .font(.caption.weight(.semibold))
             .foregroundStyle(
                 report.priority == .high
-                ? colors.gold
-                : colors.secondary
+                ? NexusTheme.gold
+                : NexusTheme.secondary
             )
         }
         .padding(.vertical, 10)
@@ -320,7 +316,7 @@ struct ModerationDetailView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .listRowBackground(colors.raised)
+        .listRowBackground(NexusTheme.raised)
         .accessibilityIdentifier(
             decision == .dismissed
             ? "moderation.dismissButton"
@@ -341,11 +337,11 @@ struct ModerationDetailView: View {
                 systemImage: "checkmark.circle.fill"
             )
             .font(.headline)
-            .foregroundStyle(colors.accent)
+            .foregroundStyle(NexusTheme.accent)
 
             Text(report.status.title)
                 .font(.title3.weight(.semibold))
-                .foregroundStyle(colors.primary)
+                .foregroundStyle(NexusTheme.text)
 
             if let reviewedAt = report.reviewedAt {
 
@@ -356,14 +352,14 @@ struct ModerationDetailView: View {
                     )
                 }
                 .font(.subheadline)
-                .foregroundStyle(colors.secondary)
+                .foregroundStyle(NexusTheme.secondary)
             }
 
             Text(
                 "The decision has been saved locally. This report cannot be reviewed twice."
             )
             .font(.caption)
-            .foregroundStyle(colors.secondary)
+            .foregroundStyle(NexusTheme.secondary)
         }
         .padding(.vertical, 8)
     }

@@ -148,3 +148,30 @@ nonisolated enum ModerationSampleData {
         ]
     }
 }
+
+// MARK: - Report category
+
+nonisolated enum ModerationCategory: String, CaseIterable, Identifiable {
+    case all = "All"
+    case clips = "Clips"
+    case comments = "Comments"
+    case users = "Users"
+
+    var id: Self { self }
+
+    func includes(_ report: ModerationReport) -> Bool {
+        switch self {
+        case .all:
+            return true
+
+        case .clips:
+            return report.kind == .clip
+
+        case .comments:
+            return report.kind == .comment
+
+        case .users:
+            return report.kind == .player
+        }
+    }
+}

@@ -18,6 +18,7 @@ final class ModerationViewModel {
     private(set) var feedbackMessage: String?
 
     var errorMessage: String?
+    var category: ModerationCategory = .all
     var filter: ReportFilter = .pending
     var searchText = ""
 
@@ -90,7 +91,7 @@ final class ModerationViewModel {
                 $0.localizedCaseInsensitiveContains(query)
             }
 
-            return matchesStatus && matchesSearch
+            return matchesStatus && matchesSearch && category.includes(report)
 
         }.sorted { left, right in
 
@@ -182,10 +183,16 @@ final class ModerationViewModel {
             return false
         }
 
+        let reviewDate = now()
+        guard reviewDate >= reports[index].reportedAt else {
+            errorMessage = "A decision must be dated on or after the report."
+            return false
+        }
+
         var updatedReports = reports
 
         updatedReports[index].status = decision
-        updatedReports[index].reviewedAt = now()
+        updatedReports[index].reviewedAt = reviewDate
 
         // Save before updating the displayed state.
 
@@ -236,6 +243,7 @@ final class ModerationViewModel {
             reports = samples
             hasLoaded = true
             loadFailed = false
+            category = .all
             filter = .pending
             searchText = ""
             errorMessage = nil

@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 // MARK: - Coach Verification Dashboard
@@ -6,12 +7,7 @@ struct CoachVerificationView: View {
 
     @Bindable var viewModel: CoachVerificationViewModel
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var showsResetConfirmation = false
-
-    private var colors: ModerationQueueColors {
-        ModerationQueueColors(dark: colorScheme == .dark)
-    }
 
     var body: some View {
         NavigationStack {
@@ -24,18 +20,18 @@ struct CoachVerificationView: View {
                             systemImage: "checkmark.shield.fill"
                         )
                         .font(.headline)
-                        .foregroundStyle(colors.accent)
+                        .foregroundStyle(NexusTheme.accent)
 
-                        Text("Build a trusted coaching community.")
+                        Text("Review applications and supporting evidence.")
                             .font(.subheadline)
-                            .foregroundStyle(colors.primary)
+                            .foregroundStyle(NexusTheme.text)
 
                         Text("Local demonstration applications.")
                             .font(.caption)
-                            .foregroundStyle(colors.secondary)
+                            .foregroundStyle(NexusTheme.secondary)
                     }
                     .padding(.vertical, 8)
-                    .listRowBackground(colors.surface)
+                    .listRowBackground(NexusTheme.surface)
                 }
 
                 if let error = viewModel.errorMessage {
@@ -45,8 +41,8 @@ struct CoachVerificationView: View {
                             systemImage: "exclamationmark.triangle"
                         )
                         .font(.footnote)
-                        .foregroundStyle(colors.gold)
-                        .listRowBackground(colors.surface)
+                        .foregroundStyle(NexusTheme.gold)
+                        .listRowBackground(NexusTheme.surface)
                     }
                 }
 
@@ -58,23 +54,23 @@ struct CoachVerificationView: View {
                             metric(
                                 value: viewModel.pendingCount,
                                 title: "Pending",
-                                color: colors.gold
+                                color: NexusTheme.gold
                             )
 
                             metric(
                                 value: viewModel.approvedCount,
                                 title: "Approved",
-                                color: colors.accent
+                                color: NexusTheme.accent
                             )
 
                             metric(
                                 value: viewModel.rejectedCount,
                                 title: "Rejected",
-                                color: colors.primary
+                                color: NexusTheme.text
                             )
                         }
                         .padding(.vertical, 6)
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
 
                         Picker(
                             "Application status",
@@ -86,7 +82,7 @@ struct CoachVerificationView: View {
                             }
                         }
                         .pickerStyle(.segmented)
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
                         .accessibilityIdentifier("coach.statusFilter")
                     }
 
@@ -97,8 +93,8 @@ struct CoachVerificationView: View {
                                 systemImage: "checkmark.circle.fill"
                             )
                             .font(.callout)
-                            .foregroundStyle(colors.accent)
-                            .listRowBackground(colors.surface)
+                            .foregroundStyle(NexusTheme.accent)
+                            .listRowBackground(NexusTheme.surface)
                         }
                     }
 
@@ -113,7 +109,7 @@ struct CoachVerificationView: View {
                                     "Try another filter or search term."
                                 )
                             )
-                            .listRowBackground(colors.surface)
+                            .listRowBackground(NexusTheme.surface)
 
                         } else {
 
@@ -122,7 +118,7 @@ struct CoachVerificationView: View {
                                 NavigationLink(value: application.id) {
                                     applicationRow(application)
                                 }
-                                .listRowBackground(colors.surface)
+                                .listRowBackground(NexusTheme.surface)
                                 .accessibilityIdentifier(
                                     "coach.application.\(application.id)"
                                 )
@@ -136,18 +132,18 @@ struct CoachVerificationView: View {
                         Button("Retry loading applications") {
                             viewModel.loadIfNeeded()
                         }
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
                     }
 
                 } else {
 
                     ProgressView("Loading applications…")
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
                 }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background(colors.background)
+            .background(NexusTheme.background)
             .navigationTitle("Verification")
             .searchable(
                 text: $viewModel.searchText,
@@ -160,7 +156,7 @@ struct CoachVerificationView: View {
                 )
             }
             .toolbarBackground(
-                colors.background,
+                NexusTheme.background,
                 for: .navigationBar
             )
             .toolbarBackground(.visible, for: .navigationBar)
@@ -194,7 +190,7 @@ struct CoachVerificationView: View {
                 Text("This replaces local demo decisions with the original fictional applications.")
             }
         }
-        .tint(colors.accent)
+        .tint(NexusTheme.accent)
         .task {
             viewModel.loadIfNeeded()
         }
@@ -217,7 +213,7 @@ struct CoachVerificationView: View {
 
             Text(title)
                 .font(.caption)
-                .foregroundStyle(colors.secondary)
+                .foregroundStyle(NexusTheme.secondary)
         }
         .padding(10)
         .frame(
@@ -226,7 +222,7 @@ struct CoachVerificationView: View {
             alignment: .leading
         )
         .background(
-            colors.raised,
+            NexusTheme.raised,
             in: RoundedRectangle(cornerRadius: 16)
         )
         .accessibilityElement(children: .combine)
@@ -242,12 +238,12 @@ struct CoachVerificationView: View {
 
             ZStack {
                 Circle()
-                    .fill(colors.raised)
+                    .fill(NexusTheme.raised)
                     .frame(width: 50, height: 50)
 
                 Text(String(application.displayName.prefix(1)))
                     .font(.title2.bold())
-                    .foregroundStyle(colors.accent)
+                    .foregroundStyle(NexusTheme.accent)
             }
             .accessibilityHidden(true)
 
@@ -255,20 +251,20 @@ struct CoachVerificationView: View {
 
                 Text(application.displayName)
                     .font(.headline)
-                    .foregroundStyle(colors.primary)
+                    .foregroundStyle(NexusTheme.text)
 
                 Text("\(application.game) · \(application.rank)")
                     .font(.caption)
-                    .foregroundStyle(colors.secondary)
+                    .foregroundStyle(NexusTheme.secondary)
 
                 Text(application.status.title)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(
                         application.status == .pending
-                        ? colors.gold
+                        ? NexusTheme.gold
                         : application.status == .approved
-                        ? colors.accent
-                        : colors.secondary
+                        ? NexusTheme.accent
+                        : NexusTheme.secondary
                     )
             }
 
@@ -285,15 +281,10 @@ private struct CoachApplicationDetailView: View {
     let viewModel: CoachVerificationViewModel
     let applicationID: String
 
-    @Environment(\.colorScheme) private var colorScheme
 
     @State private var rejectionReason = ""
     @State private var selectedDecision: CoachVerificationStatus?
     @State private var showsConfirmation = false
-
-    private var colors: ModerationQueueColors {
-        ModerationQueueColors(dark: colorScheme == .dark)
-    }
 
     private var cleanReason: String {
         rejectionReason.trimmingCharacters(
@@ -313,7 +304,7 @@ private struct CoachApplicationDetailView: View {
 
                     Section {
                         profileCard(application)
-                            .listRowBackground(colors.surface)
+                            .listRowBackground(NexusTheme.surface)
                     }
 
                     Section("Gaming experience") {
@@ -322,19 +313,19 @@ private struct CoachApplicationDetailView: View {
                             "Game",
                             value: application.game
                         )
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
 
                         LabeledContent(
                             "Rank",
                             value: application.rank
                         )
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
 
                         LabeledContent(
                             "Experience",
                             value: "\(application.yearsOfExperience) years"
                         )
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
 
                         LabeledContent("Submitted") {
                             Text(
@@ -342,13 +333,13 @@ private struct CoachApplicationDetailView: View {
                                 format: .dateTime.day().month().year()
                             )
                         }
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
                     }
 
                     Section("Biography") {
                         Text(application.biography)
-                            .foregroundStyle(colors.primary)
-                            .listRowBackground(colors.surface)
+                            .foregroundStyle(NexusTheme.text)
+                            .listRowBackground(NexusTheme.surface)
                     }
 
                     Section("Credentials") {
@@ -360,17 +351,17 @@ private struct CoachApplicationDetailView: View {
                                 systemImage: "doc.text"
                             )
                             .font(.headline)
-                            .foregroundStyle(colors.accent)
+                            .foregroundStyle(NexusTheme.accent)
 
                             Text(application.credentials)
-                                .foregroundStyle(colors.primary)
+                                .foregroundStyle(NexusTheme.text)
 
                             Text("Fictional evidence for demonstration.")
                                 .font(.caption)
-                                .foregroundStyle(colors.secondary)
+                                .foregroundStyle(NexusTheme.secondary)
                         }
                         .padding(.vertical, 6)
-                        .listRowBackground(colors.surface)
+                        .listRowBackground(NexusTheme.surface)
                     }
 
                     if let error = viewModel.errorMessage {
@@ -380,8 +371,8 @@ private struct CoachApplicationDetailView: View {
                                 systemImage: "exclamationmark.triangle"
                             )
                             .font(.footnote)
-                            .foregroundStyle(colors.gold)
-                            .listRowBackground(colors.surface)
+                            .foregroundStyle(NexusTheme.gold)
+                            .listRowBackground(NexusTheme.surface)
                         }
                     }
 
@@ -398,10 +389,10 @@ private struct CoachApplicationDetailView: View {
                                     systemImage: "checkmark.shield.fill"
                                 )
                                 .font(.headline)
-                                .foregroundStyle(colors.accent)
+                                .foregroundStyle(NexusTheme.accent)
                                 .frame(minHeight: 44)
                             }
-                            .listRowBackground(colors.raised)
+                            .listRowBackground(NexusTheme.raised)
                             .accessibilityIdentifier("coach.approve")
 
                             TextField(
@@ -410,7 +401,7 @@ private struct CoachApplicationDetailView: View {
                                 axis: .vertical
                             )
                             .lineLimit(3...6)
-                            .listRowBackground(colors.surface)
+                            .listRowBackground(NexusTheme.surface)
                             .accessibilityIdentifier("coach.rejectionReason")
 
                             Button(role: .destructive) {
@@ -425,13 +416,13 @@ private struct CoachApplicationDetailView: View {
                                 .frame(minHeight: 44)
                             }
                             .disabled(cleanReason.isEmpty)
-                            .listRowBackground(colors.raised)
+                            .listRowBackground(NexusTheme.raised)
                             .accessibilityIdentifier("coach.reject")
 
                             Text("A rejection reason is required.")
                                 .font(.caption)
-                                .foregroundStyle(colors.secondary)
-                                .listRowBackground(colors.surface)
+                                .foregroundStyle(NexusTheme.secondary)
+                                .listRowBackground(NexusTheme.surface)
                         }
 
                     } else {
@@ -447,10 +438,10 @@ private struct CoachApplicationDetailView: View {
                             .font(.headline)
                             .foregroundStyle(
                                 application.status == .approved
-                                ? colors.accent
-                                : colors.secondary
+                                ? NexusTheme.accent
+                                : NexusTheme.secondary
                             )
-                            .listRowBackground(colors.surface)
+                            .listRowBackground(NexusTheme.surface)
 
                             if let reviewedAt = application.reviewedAt {
                                 LabeledContent("Reviewed") {
@@ -459,19 +450,19 @@ private struct CoachApplicationDetailView: View {
                                         format: .dateTime.day().month().year()
                                     )
                                 }
-                                .listRowBackground(colors.surface)
+                                .listRowBackground(NexusTheme.surface)
                             }
 
                             if let note = application.reviewNote {
                                 Text(note)
-                                    .foregroundStyle(colors.primary)
-                                    .listRowBackground(colors.surface)
+                                    .foregroundStyle(NexusTheme.text)
+                                    .listRowBackground(NexusTheme.surface)
                             }
 
                             Text("Decision saved locally. No live coach account was modified.")
                                 .font(.caption)
-                                .foregroundStyle(colors.secondary)
-                                .listRowBackground(colors.surface)
+                                .foregroundStyle(NexusTheme.secondary)
+                                .listRowBackground(NexusTheme.surface)
                         }
                     }
                 }
@@ -487,15 +478,15 @@ private struct CoachApplicationDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(colors.background)
+        .background(NexusTheme.background)
         .navigationTitle("Review coach")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(
-            colors.background,
+            NexusTheme.background,
             for: .navigationBar
         )
         .toolbarBackground(.visible, for: .navigationBar)
-        .tint(colors.accent)
+        .tint(NexusTheme.accent)
         .confirmationDialog(
             "Confirm verification decision",
             isPresented: $showsConfirmation,
@@ -553,35 +544,35 @@ private struct CoachApplicationDetailView: View {
 
             ZStack {
                 Circle()
-                    .fill(colors.raised)
+                    .fill(NexusTheme.raised)
                     .frame(width: 88, height: 88)
 
                 Text(String(application.displayName.prefix(1)))
                     .font(.largeTitle.bold())
-                    .foregroundStyle(colors.accent)
+                    .foregroundStyle(NexusTheme.accent)
             }
             .accessibilityHidden(true)
 
             Text(application.displayName)
                 .font(.title2.bold())
-                .foregroundStyle(colors.primary)
+                .foregroundStyle(NexusTheme.text)
 
             Text(application.username)
                 .font(.subheadline)
-                .foregroundStyle(colors.secondary)
+                .foregroundStyle(NexusTheme.secondary)
 
             Text(application.status.title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(
                     application.status == .pending
-                    ? colors.gold
+                    ? NexusTheme.gold
                     : application.status == .approved
-                    ? colors.accent
-                    : colors.secondary
+                    ? NexusTheme.accent
+                    : NexusTheme.secondary
                 )
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
-                .background(colors.raised, in: Capsule())
+                .background(NexusTheme.raised, in: Capsule())
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
