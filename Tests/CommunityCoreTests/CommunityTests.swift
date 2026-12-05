@@ -168,4 +168,22 @@ struct CommunityTests {
         #expect(model.loadError == nil)
         #expect(model.snapshot.joinedIDs == ["rl-doubles"])
     }
+    @Test func membershipPreservedWhenFilteredAndRestored() throws {
+        let model = makeModel()
+        
+        // 1. Join a lobby
+        try model.setJoined(true, lobbyID: "rl-rotations")
+        #expect(model.snapshot.joinedIDs.contains("rl-rotations"))
+        
+        // 2. Apply a filter that hides it
+        model.filters.search = "Random text to hide everything"
+        #expect(!model.visibleLobbies.map(\.id).contains("rl-rotations"))
+        
+        // 3. Clear the filter so it reappears
+        model.filters = LobbyFilters()
+        
+        // 4. Verify membership is still active
+        #expect(model.visibleLobbies.map(\.id).contains("rl-rotations"))
+        #expect(model.snapshot.joinedIDs.contains("rl-rotations"))
+    }
 }
