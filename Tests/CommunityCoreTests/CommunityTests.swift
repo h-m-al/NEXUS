@@ -168,4 +168,42 @@ struct CommunityTests {
         #expect(model.loadError == nil)
         #expect(model.snapshot.joinedIDs == ["rl-doubles"])
     }
+    @Test func failingProfileSavePreservesDisplayedAndStoredProfile() {
+        let repository = MemoryCommunityRepository()
+        let model = CommunityViewModel(personaID: "player", repository: repository)
+        let original = model.profile
+        var draft = original
+        draft.username = "Hasan"
+        draft.rank = .bronze
+        draft.preferredLanguage = .arabic
+        draft.playStyle = .casual
+        draft.favouriteGames = [.apex]
+
+        repository.failSave = true
+        #expect(throws: MemoryCommunityRepository.Failure.write) { try model.saveProfile(draft) }
+        #expect(model.profile == original)
+        #expect(repository.state.profile == original)
+    }
+
+    @Test func invalidBioOrEmptyGamesKeepFullSavedProfileUnchanged() {
+        let repository = MemoryCommunityRepository()
+        let model = CommunityViewModel(personaID: "player", repository: repository)
+        let original = model.profile
+
+        var longBioDraft = original
+        longBioDraft.username = "Hasan"
+        longBioDraft.rank = .bronze
+        longBioDraft.biography = String(repeating: "a", count: 181)
+        #expect(throws: CommunityError.longBiography) { try model.saveProfile(longBioDraft) }
+        #expect(model.profile == original)
+        #expect(repository.state.profile == original)
+
+        var emptyGamesDraft = original
+        emptyGamesDraft.username = "Hasan"
+        emptyGamesDraft.preferredLanguage = .arabic
+        emptyGamesDraft.favouriteGames = []
+        #expect(throws: CommunityError.noFavouriteGame) { try model.saveProfile(emptyGamesDraft) }
+        #expect(model.profile == original)
+        #expect(repository.state.profile == original)
+    }
 }
