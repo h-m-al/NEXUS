@@ -19,10 +19,20 @@ final class NexusServices {
         directory = ApprovedCoachDirectory(repository: coachStore)
     }
 
+    func switchDemoRole(to role: DemoRole) {
+        guard let current = session.role, current != role else { return }
+        clearReviewState()
+        session.switchRole(to: role)
+    }
+
     func endSession() {
+        clearReviewState()
+        session.signOut()
+    }
+
+    private func clearReviewState() {
         reports.endReviewSession()
         applications.endReviewSession()
-        session.signOut()
     }
 }
 

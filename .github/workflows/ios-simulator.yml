@@ -116,8 +116,8 @@ jobs:
             printf 'Commit: `%s`\n\n' "$GITHUB_SHA"
             printf 'Download the NEXUS-Appetize artifact and extract it.\n'
             printf 'The inner NEXUS-simulator.zip is the simulator app archive for Appetize.\n\n'
-            printf 'This workflow has not launched or visually tested the app.\n'
-            printf 'iPhone/iPad walkthroughs, accessibility checks and screenshots remain pending.\n'
+            printf 'The native iPhone demo interaction check runs after this ZIP is published.\n'
+            printf 'Manual accessibility and iPad walkthroughs remain pending.\n'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Export the app download
@@ -128,6 +128,27 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+      - name: Test demo interactions on an Apple iPhone simulator
+        id: demo_interactions
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          python3 -u scripts/test_demo_interactions.py 2>&1 | tee build/logs/demo-ui-tests.txt
+
+      - name: Report native interaction result
+        if: always()
+        env:
+          UI_RESULT: ${{ steps.demo_interactions.outcome }}
+        run: |
+          {
+            printf '## Native iPhone interaction test\n\n'
+            case "$UI_RESULT" in
+              success) printf 'Passed the demo role, report, verification and in-session switch journey.\n' ;;
+              failure) printf 'Failed to complete the native journey. See the demo interaction step and scrubbed build logs.\n' ;;
+              *) printf 'Native interaction step status: %s.\n' "$UI_RESULT" ;;
+            esac
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Scrub client configuration from downloadable logs
         id: scrub_logs

@@ -24,13 +24,10 @@ struct DemoAccessView: View {
                 .pickerStyle(.segmented)
                 NexusCard {
                     VStack(alignment: .leading, spacing: 14) {
-                        HStack {
-                            Text("Demo role").font(.headline)
-                            Spacer()
-                            Picker("Demo role", selection: $selectedRole) {
-                                ForEach(DemoRole.allCases) { Text($0.title).tag($0) }
-                            }
-                            .labelsHidden().pickerStyle(.menu)
+                        Text("Demo role").font(.headline)
+                        DemoRoleChoices(selection: selectedRole) { role in
+                            selectedRole = role
+                            model.message = nil
                         }
                         if selectedRole == .admin {
                             Text("Admin opens fictional moderation queues. Choosing it grants no real permissions.")
@@ -64,6 +61,8 @@ struct DemoAccessView: View {
                             model.message = nil
                         }
                         .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .accessibilityIdentifier("demo.fill")
                         if let message = model.message {
                             Label(message, systemImage: "exclamationmark.circle")
                                 .font(.callout).foregroundStyle(NexusTheme.danger)
@@ -85,6 +84,7 @@ struct DemoAccessView: View {
                         .buttonStyle(.borderedProminent)
                         .tint(NexusTheme.accent)
                         .controlSize(.large)
+                        .accessibilityIdentifier("demo.enter")
                     }
                 }
                 Text("Sample credentials stay in this form. Both paths open the selected local persona.")
@@ -99,6 +99,38 @@ struct DemoAccessView: View {
         .onChange(of: mode) { _, _ in
             model.message = nil
             confirmation = ""
+        }
+    }
+}
+
+struct DemoRoleChoices: View {
+    let selection: DemoRole
+    let select: (DemoRole) -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach(DemoRole.allCases) { role in
+                let isSelected = selection == role
+                Button {
+                    select(role)
+                } label: {
+                    HStack {
+                        Text(role.title).font(.body.weight(.medium))
+                        Spacer()
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(isSelected ? NexusTheme.accent : NexusTheme.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .background(NexusTheme.raised, in: RoundedRectangle(cornerRadius: 10))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityIdentifier("demo.role." + role.rawValue)
+            }
         }
     }
 }

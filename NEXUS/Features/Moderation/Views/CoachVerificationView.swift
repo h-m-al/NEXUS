@@ -289,6 +289,7 @@ private struct CoachApplicationDetailView: View {
 
 
     @State private var rejectionReason = ""
+    @FocusState private var editingReason: Bool
     @State private var selectedDecision: CoachVerificationStatus?
     @State private var showsConfirmation = false
 
@@ -396,7 +397,8 @@ private struct CoachApplicationDetailView: View {
                                 )
                                 .font(.headline)
                                 .foregroundStyle(NexusTheme.accent)
-                                .frame(minHeight: 44)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
                             .listRowBackground(NexusTheme.raised)
                             .accessibilityIdentifier("coach.approve")
@@ -406,6 +408,7 @@ private struct CoachApplicationDetailView: View {
                                 text: $rejectionReason,
                                 axis: .vertical
                             )
+                            .focused($editingReason)
                             .lineLimit(3...6)
                             .listRowBackground(NexusTheme.surface)
                             .accessibilityIdentifier("coach.rejectionReason")
@@ -419,7 +422,8 @@ private struct CoachApplicationDetailView: View {
                                     systemImage: "xmark.circle"
                                 )
                                 .font(.headline)
-                                .frame(minHeight: 44)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
                             .disabled(cleanReason.isEmpty)
                             .listRowBackground(NexusTheme.raised)
@@ -476,6 +480,7 @@ private struct CoachApplicationDetailView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .scrollDismissesKeyboard(.interactively)
                 .scrollContentBackground(.hidden)
 
             } else {
@@ -488,6 +493,12 @@ private struct CoachApplicationDetailView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(NexusTheme.background)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { editingReason = false }
+            }
+        }
         .navigationTitle("Review coach")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(

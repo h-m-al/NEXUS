@@ -18,7 +18,7 @@ struct ContentView: View {
 
 private enum WorkspaceTab: Hashable { case feed, play, coaching, inbox, profile, reports, verify }
 private enum ProfileDestination: String, Identifiable {
-    case saved, progress, settings
+    case saved, progress, settings, demoRole
     var id: Self { self }
 }
 
@@ -32,6 +32,7 @@ private struct DemoWorkspace: View {
     @State private var settings: DeviceSettingsModel
     @State private var selectedTab: WorkspaceTab
     @State private var profileDestination: ProfileDestination?
+    @State private var pendingRole: DemoRole?
     @State private var inboxPeer: String?
     @State private var inboxRequest = UUID()
     @State private var affinity: [String] = []
@@ -111,6 +112,10 @@ private struct DemoWorkspace: View {
                                 openAchievements: role == .coach ? { profileDestination = .progress } : nil,
                                 openSettings: { profileDestination = .settings })
                         .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button("Switch role") { profileDestination = .demoRole }
+                                    .accessibilityIdentifier("demo.switchRole")
+                            }
                             if community.loadError != nil {
                                 ToolbarItem(placement: .topBarTrailing) {
                                     Button("Settings", systemImage: "gearshape") { profileDestination = .settings }
@@ -120,13 +125,31 @@ private struct DemoWorkspace: View {
                 }
             }
         }
-        .sheet(item: $profileDestination) { destination in
+        .sheet(item: $profileDestination, onDismiss: {
+            if let next = pendingRole {
+                pendingRole = nil
+                services.switchDemoRole(to: next)
+            }
+        }) { destination in
             NavigationStack {
                 Group {
                     switch destination {
                     case .saved: highlights(saved: true)
                     case .progress: CoachingProgressView(personaID: role.rawValue)
                     case .settings: NexusSettingsView(model: settings, signOut: services.endSession)
+                    case .demoRole:
+                        ScrollView {
+                            DemoRoleChoices(selection: role) { next in
+                                pendingRole = next
+                                profileDestination = nil
+                            }
+                            .padding()
+                            .frame(maxWidth: 560)
+                            .frame(maxWidth: .infinity)
+                        }
+                        .background(NexusTheme.background)
+                        .navigationTitle("Switch demo role")
+                        .navigationBarTitleDisplayMode(.inline)
                     }
                 }
                 .toolbar {

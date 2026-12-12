@@ -12,6 +12,28 @@ private func withDemoDefaults(_ test: (UserDefaults, String) throws -> Void) thr
 
 @MainActor
 struct DemoSessionTests {
+    @Test func inSessionRoleSwitchPersistsEachPersonaAndRequiresAnActiveDemo() throws {
+        try withDemoDefaults { defaults, _ in
+            let service = LocalDemoSessionService(defaults: defaults)
+            let session = DemoSessionViewModel(service: service)
+            session.switchRole(to: .admin)
+            #expect(session.role == nil)
+            #expect(try service.restoredRole() == nil)
+
+            try #require(session.enter(mode: .login, email: "player@example.com", password: "sample123",
+                                       confirmation: "", selectedRole: .player))
+            for role in [DemoRole.coach, .admin, .admin, .player] {
+                session.switchRole(to: role)
+                #expect(session.role == role)
+                #expect(DemoSessionViewModel(service: service).role == role)
+            }
+
+            session.signOut()
+            session.switchRole(to: .coach)
+            #expect(try service.restoredRole() == nil)
+        }
+    }
+
     @Test func malformedEmailAndPasswordBoundaries() {
         for email in ["", "@example.com", "a@b", "a@b..com", "a@@b.com", "a @b.com", ".a@b.com", "a,b@b.com", "a<b>@b.com"] {
             #expect(DemoAccessValidation.message(

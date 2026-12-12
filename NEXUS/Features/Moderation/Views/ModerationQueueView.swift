@@ -233,39 +233,27 @@ struct ModerationQueueView: View {
     // MARK: - Category filter controls
 
     private var categoryFilters: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(ModerationCategory.allCases) { category in
+        let columns = typeSize.isAccessibilitySize
+            ? [GridItem(.flexible())]
+            : [GridItem(.adaptive(minimum: 92), spacing: 8)]
 
-                    let isSelected = viewModel.category == category
-
-                    Button {
-                        viewModel.category = category
-                    } label: {
-                        Text(category.rawValue)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(
-                                isSelected
-                                ? NexusTheme.onAccent
-                                : NexusTheme.secondary
-                            )
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: 44)
-                            .background(
-                                isSelected
-                                ? NexusTheme.accent
-                                : NexusTheme.raised,
-                                in: Capsule()
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(
-                        isSelected ? .isSelected : []
-                    )
-                    .accessibilityIdentifier(
-                        "moderation.category.\(category.rawValue)"
-                    )
+        return LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+            ForEach(ModerationCategory.allCases) { category in
+                let isSelected = viewModel.category == category
+                Button {
+                    viewModel.category = category
+                } label: {
+                    Text(category.rawValue)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(isSelected ? NexusTheme.onAccent : NexusTheme.secondary)
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(isSelected ? NexusTheme.accent : NexusTheme.raised, in: Capsule())
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityIdentifier("moderation.category.\(category.rawValue)")
             }
         }
     }

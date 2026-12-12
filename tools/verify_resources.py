@@ -69,16 +69,54 @@ def project_settings():
     require(target_id in root["targets"] and target["isa"] == "PBXNativeTarget"
             and target["productType"] == "com.apple.product-type.application", "invalid app target")
     product = objects[target["productReference"]]["path"]
+    ui_targets = [key for key in root["targets"] if objects[key]["productType"] == "com.apple.product-type.bundle.ui-testing"]
+    require(len(ui_targets) == 1, "expected one native UI test target")
+    ui_id = ui_targets[0]
+    ui = objects[ui_id]
+    require(ui["isa"] == "PBXNativeTarget" and ui["name"] == "NEXUSUITests"
+            and objects[ui["productReference"]]["path"] == "NEXUSUITests.xctest", "invalid native UI test product")
     for ref in refs:
-        expected = {"BlueprintIdentifier": target_id, "BlueprintName": target["name"], "BuildableName": product,
+        blueprint = ref.get("BlueprintIdentifier")
+        require(blueprint in {target_id, ui_id}, "unexpected shared scheme target")
+        native = objects[blueprint]
+        expected = {"BlueprintName": native["name"], "BuildableName": objects[native["productReference"]]["path"],
                     "ReferencedContainer": "container:" + project_dir.name}
         require(all(ref.get(k) == v for k, v in expected.items()), "shared scheme target mismatch")
+    for action in ("LaunchAction", "ProfileAction"):
+        require(scheme.find(f"{action}//BuildableReference").get("BlueprintIdentifier") == target_id,
+                f"{action} must use the application")
+    entries = scheme.findall("BuildAction/BuildActionEntries/BuildActionEntry")
+    build = {entry.find("BuildableReference").get("BlueprintIdentifier"): entry for entry in entries}
+    flags = ("buildForTesting", "buildForRunning", "buildForProfiling", "buildForArchiving", "buildForAnalyzing")
+    require(len(entries) == 2 and set(build) == {target_id, ui_id}
+            and all(build[target_id].get(flag) == "YES" for flag in flags)
+            and build[ui_id].get(flags[0]) == "YES" and all(build[ui_id].get(flag) == "NO" for flag in flags[1:]),
+            "invalid application or UI test build actions")
+    testables = scheme.findall("TestAction/Testables/TestableReference")
+    require(len(testables) == 1 and testables[0].get("skipped") == "NO"
+            and testables[0].find("BuildableReference").get("BlueprintIdentifier") == ui_id,
+            "shared scheme does not execute NEXUSUITests")
+    dependencies = [objects[key] for key in ui["dependencies"]]
+    require(len(dependencies) == 1 and dependencies[0]["isa"] == "PBXTargetDependency"
+            and dependencies[0]["target"] == target_id
+            and objects[dependencies[0]["targetProxy"]]["remoteGlobalIDString"] == target_id
+            and root["attributes"]["TargetAttributes"][ui_id]["TestTargetID"] == target_id,
+            "UI test target must run against the NEXUS application")
+    ui_configs = [objects[key] for key in objects[ui["buildConfigurationList"]]["buildConfigurations"]]
+    require({item["name"] for item in ui_configs} == {"Debug", "Release"} and
+            all(item["buildSettings"]["TEST_TARGET_NAME"] == target["name"] for item in ui_configs),
+            "UI test host configuration mismatch")
+    require(any(objects[key].get("path") == "NEXUSUITests" and
+                objects[key]["isa"] == "PBXFileSystemSynchronizedRootGroup" for key in ui["fileSystemSynchronizedGroups"])
+            and (ROOT / "NEXUSUITests/DemoInteractionTests.swift").is_file()
+            and any(objects[key]["isa"] == "PBXSourcesBuildPhase" for key in ui["buildPhases"]),
+            "UI test source is missing from the test target")
     require(any(objects[key]["isa"] == "PBXFileSystemSynchronizedRootGroup" and
                 objects[key]["path"] == APP.name and not objects[key].get("exceptions")
                 for key in target["fileSystemSynchronizedGroups"]), "verify synchronized NEXUS resources")
     require(any(objects[key]["isa"] == "PBXResourcesBuildPhase" for key in target["buildPhases"]),
             "missing app resources build phase")
-    print(f"Shared scheme: {len(refs)} references to {target['name']} ({target_id}), product {product}")
+    print(f"Shared scheme: {product} and {ui['name']} reference the application and native UI test targets")
     configs = [objects[key] for key in objects[target["buildConfigurationList"]]["buildConfigurations"]]
     names = {config["name"] for config in configs}
     require(names == {"Debug", "Release"} and len(configs) == 2, "unexpected target configurations")

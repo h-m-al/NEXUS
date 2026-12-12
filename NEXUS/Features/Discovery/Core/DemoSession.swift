@@ -107,9 +107,19 @@ final class DemoSessionViewModel {
             mode: mode, email: email, password: password, confirmation: confirmation
         )
         guard message == nil else { return false }
-        service.begin(selectedRole)
-        role = selectedRole
+        activate(selectedRole)
         return true
+    }
+
+    func switchRole(to newRole: DemoRole) {
+        guard let role, role != newRole else { return }
+        activate(newRole)
+    }
+
+    private func activate(_ selected: DemoRole) {
+        service.begin(selected)
+        role = selected
+        message = nil
     }
 
     func signOut() {
