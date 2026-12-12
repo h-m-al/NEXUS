@@ -17,6 +17,8 @@
 	<false/>
 	<key>GOOGLE_ANALYTICS_DEFAULT_ALLOW_AD_PERSONALIZATION_SIGNALS</key>
 	<false/>
+	<key>NexusAllowLocalEmulators</key>
+	<string>$(NEXUS_ALLOW_LOCAL_EMULATORS)</string>
 	<key>NexusFirebaseProjectID</key>
 	<string>$(NEXUS_FIREBASE_PROJECT_ID)</string>
 	<key>NexusFirebaseWebAPIKey</key>

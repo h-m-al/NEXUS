@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - sprint2/integration
+      - sprint2/almeshari-moderation
   workflow_dispatch:
 
 permissions:
@@ -20,7 +21,8 @@ concurrency:
 jobs:
   simulator:
     if: >-
-      github.ref == 'refs/heads/sprint2/integration' &&
+      (github.ref == 'refs/heads/sprint2/integration' || github.ref == 'refs/heads/sprint2/almeshari-moderation') &&
+      (github.event.repository.private == false || vars.NEXUS_FREE_IOS_BUILD == 'true') &&
       (github.event_name == 'workflow_dispatch' ||
        contains(github.event.head_commit.message, '[ios-build]'))
     runs-on: xcode-27
@@ -54,6 +56,14 @@ jobs:
           set -euo pipefail
           xcrun swift test --jobs 2 2>&1 | tee build/logs/logic-tests.txt
 
+      - name: Prepare hosted simulator settings
+        env:
+          NEXUS_FIREBASE_PROJECT_ID: ${{ vars.NEXUS_FIREBASE_PROJECT_ID }}
+          NEXUS_FIREBASE_WEB_API_KEY: ${{ secrets.NEXUS_FIREBASE_WEB_API_KEY }}
+          NEXUS_FIREBASE_DATABASE_URL: ${{ vars.NEXUS_FIREBASE_DATABASE_URL }}
+          NEXUS_CLOUDINARY_CLOUD: ${{ vars.NEXUS_CLOUDINARY_CLOUD }}
+        run: python3 scripts/configure_hosted_simulator.py
+
       - name: Build the native SwiftUI simulator app
         run: |
           set -euo pipefail
@@ -65,6 +75,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/DerivedData \
             -resultBundlePath build/NEXUS-Build.xcresult \
+            NEXUS_ALLOW_LOCAL_EMULATORS=NO \
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO \
@@ -78,7 +89,7 @@ jobs:
           test -x "$APP/NEXUS"
           xcrun lipo -verify_arch arm64 "$APP/NEXUS"
           xcrun vtool -show-build "$APP/NEXUS" > build/logs/macho-platform.txt
-          plutil -p "$APP/Info.plist" > build/logs/app-info.txt
+          grep -Eq '^[[:space:]]*platform[[:space:]]+IOSSIMULATOR[[:space:]]*$' build/logs/macho-platform.txt
           python3 - <<'PY'
           from pathlib import Path
           import plistlib
@@ -95,7 +106,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           from scripts.verify_simulator import bundle_contents
-          bundle_contents(Path('build/DerivedData/Build/Products/Debug-iphonesimulator/NEXUS.app'))
+          bundle_contents(Path('build/DerivedData/Build/Products/Debug-iphonesimulator/NEXUS.app'), hosted=True)
           PY
           ditto -c -k --keepParent "$APP" build/artifacts/NEXUS-simulator.zip
           unzip -tq build/artifacts/NEXUS-simulator.zip
@@ -118,8 +129,23 @@ jobs:
           retention-days: 7
           compression-level: 0
 
-      - name: Preserve real build and test logs, including failures
+      - name: Scrub client configuration from downloadable logs
+        id: scrub_logs
         if: always()
+        env:
+          CLIENT_KEY: ${{ secrets.NEXUS_FIREBASE_WEB_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          value = os.environ.get("CLIENT_KEY", "").encode()
+          if value:
+              for path in Path("build/logs").glob("*.txt"):
+                  path.write_bytes(path.read_bytes().replace(value, b"[redacted]"))
+          PY
+
+      - name: Preserve real build and test logs, including failures
+        if: always() && steps.scrub_logs.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
           name: NEXUS-Build-Logs-${{ github.run_number }}

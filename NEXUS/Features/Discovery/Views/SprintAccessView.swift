@@ -16,7 +16,8 @@ struct SprintAccessView: View {
             }
         }
         #if DEBUG && targetEnvironment(simulator)
-        return FirebaseConfiguration.selected(environment: settings, allowsEmulator: true)
+        let policy = Bundle.main.object(forInfoDictionaryKey: "NexusAllowLocalEmulators") as? String
+        return FirebaseConfiguration.selected(environment: settings, allowsEmulator: policy == "YES")
         #else
         return FirebaseConfiguration.selected(environment: settings, allowsEmulator: false)
         #endif

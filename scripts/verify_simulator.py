@@ -37,9 +37,11 @@ def device_pair(inventory, iphone, ipad):
     return selected
 
 
-def bundle_contents(app):
+def bundle_contents(app, *, hosted=False):
     with (app / "Info.plist").open("rb") as handle:
         info = plistlib.load(handle)
+    if hosted:
+        require(info.get("NexusAllowLocalEmulators") == "NO", "Hosted archive must disable loopback Firebase.")
     require(info.get("CFBundleIdentifier") == BUNDLE_ID, "Unexpected bundle identifier.")
     require(info.get("CFBundleExecutable") == "NEXUS", "Unexpected bundle executable.")
     require(info.get("MinimumOSVersion") == "26.0", "Check the changed minimum OS.")
@@ -94,9 +96,10 @@ def main():
     derived = work / "DerivedData"
     run("xcodebuild", "-project", "NEXUS.xcodeproj", "-scheme", "NEXUS", "-configuration", "Debug",
         "-destination", "generic/platform=iOS Simulator", "-derivedDataPath", derived,
-        "CODE_SIGNING_ALLOWED=NO", "ARCHS=arm64", "ONLY_ACTIVE_ARCH=NO", "build")
+        "CODE_SIGNING_ALLOWED=NO", "ARCHS=arm64", "ONLY_ACTIVE_ARCH=NO",
+        *(["NEXUS_ALLOW_LOCAL_EMULATORS=NO"] if args.package else []), "build")
     app = derived / "Build/Products/Debug-iphonesimulator/NEXUS.app"
-    expected = bundle_contents(app)
+    expected = bundle_contents(app, hosted=args.package)
     binary = app / "NEXUS"
     require("arm64" in output("xcrun", "lipo", "-archs", binary).split(), "Missing ARM64 executable.")
     build_info = output("xcrun", "vtool", "-show-build", binary)
