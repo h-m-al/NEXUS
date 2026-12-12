@@ -87,6 +87,12 @@ nonisolated struct CoachingSchedule: Codable, Equatable {
                   booking.status != .expired || booking.updated == booking.start,
                   booking.status != .requested || booking.updated < booking.start
             else { throw CoachingIssue.invalidArchive }
+            if let plan = booking.practicePlan {
+                guard UUID(uuidString: plan.id)?.uuidString == plan.id,
+                      (try? plan.normalized()) == plan else {
+                    throw CoachingIssue.invalidArchive
+                }
+            }
             if booking.occupiesTime {
                 guard coachEnds[booking.coachID].map({ $0 <= booking.start }) ?? true,
                       playerEnds[booking.playerID].map({ $0 <= booking.start }) ?? true else { throw CoachingIssue.invalidArchive }
