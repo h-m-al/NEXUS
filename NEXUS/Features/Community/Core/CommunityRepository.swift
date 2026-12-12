@@ -30,8 +30,35 @@ nonisolated struct LocalSquadDirectory: Codable {
     // v1 allowed different personas to occupy the same final seat independently.
     // Preserve those entries, close the squad to new joins, and retire exceptions on leave.
     var legacyOverflow: [String: Set<String>] = [:]
+    var waitlists: [String: [SquadWaitlistEntry]] = [:]
+    var nextWaitlistSequence = 0
+
+    init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case version, personas, customSquads, voiceRooms, legacyOverflow, waitlists, nextWaitlistSequence
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        personas = try container.decode([String: CommunitySnapshot].self, forKey: .personas)
+        customSquads = try container.decode([GameLobby].self, forKey: .customSquads)
+        voiceRooms = try container.decode([LoungeRoom].self, forKey: .voiceRooms)
+        legacyOverflow = try container.decode([String: Set<String>].self, forKey: .legacyOverflow)
+        waitlists = try container.decodeIfPresent([String: [SquadWaitlistEntry]].self, forKey: .waitlists) ?? [:]
+        nextWaitlistSequence = try container.decodeIfPresent(Int.self, forKey: .nextWaitlistSequence) ?? 0
+    }
 
     var lobbies: [GameLobby] { GameLobby.samples + customSquads }
+
+    func waitlist(for id: String) -> [SquadWaitlistEntry] {
+        SquadWaitlistEntry.ordered(waitlists[id] ?? [])
+    }
+
+    func waitlistPosition(of personaID: String, in lobbyID: String) -> Int? {
+        waitlist(for: lobbyID).firstIndex(where: { $0.personaID == personaID }).map { $0 + 1 }
+    }
 
     func members(of id: String) -> Set<String> {
         Set(personas.compactMap { $0.value.joinedIDs.contains(id) ? $0.key : nil })
@@ -61,6 +88,18 @@ nonisolated struct LocalSquadDirectory: Codable {
                   GameLobby.samples.contains { $0.id == record.key && $0.occupants < $0.capacity }
                   && record.value.isSubset(of: members(of: record.key))
               }) else { throw CommunityError.invalidArchive }
+        guard nextWaitlistSequence >= 0,
+              waitlists.allSatisfy({ lobbyID, entries in
+                  guard ids.contains(lobbyID) else { return false }
+                  let seated = members(of: lobbyID)
+                  let waitingPersonas = entries.map(\.personaID)
+                  return Set(waitingPersonas).count == waitingPersonas.count
+                      && entries.allSatisfy { entry in
+                          Self.personas.contains(entry.personaID)
+                          && !seated.contains(entry.personaID)
+                          && entry.sequence >= 0
+                      }
+              }) else { throw CommunityError.invalidArchive }
         for lobby in all {
             let joined = members(of: lobby.id)
             if lobby.occupants + joined.count > lobby.capacity,
@@ -74,6 +113,9 @@ protocol SquadDirectoryRepository: CommunityRepository {
     func directoryState() throws -> LocalSquadDirectory
     func create(_ draft: SquadDraft) throws -> GameLobby
     func createRoom(_ room: LoungeRoom) throws
+    @discardableResult
+    func joinWaitlist(lobbyID: String, at date: Date) throws -> Int
+    func leaveWaitlist(lobbyID: String) throws
 }
 
 @MainActor
@@ -146,13 +188,65 @@ final class LocalCommunityRepository: SquadDirectoryRepository {
         for id in snapshot.joinedIDs.subtracting(original.joinedIDs) {
             guard let lobby = state.lobbies.first(where: { $0.id == id }) else { throw CommunityError.unknownLobby }
             guard state.members(of: id).count + lobby.occupants < lobby.capacity else { throw CommunityError.lobbyFull }
+            if var entries = state.waitlists[id] {
+                entries.removeAll { $0.personaID == personaID }
+                state.waitlists[id] = entries.isEmpty ? nil : SquadWaitlistEntry.ordered(entries)
+            }
         }
         state.personas[personaID] = snapshot
         for id in original.joinedIDs.subtracting(snapshot.joinedIDs) {
             state.legacyOverflow[id]?.remove(personaID)
-            if let lobby = state.lobbies.first(where: { $0.id == id }),
-               state.members(of: id).count + lobby.occupants <= lobby.capacity { state.legacyOverflow[id] = nil }
+            if let lobby = state.lobbies.first(where: { $0.id == id }) {
+                if state.members(of: id).count + lobby.occupants <= lobby.capacity {
+                    state.legacyOverflow[id] = nil
+                }
+                if state.members(of: id).count + lobby.occupants < lobby.capacity {
+                    var ordered = state.waitlist(for: id)
+                    let seated = state.members(of: id)
+                    if let nextIndex = ordered.firstIndex(where: {
+                        LocalSquadDirectory.personas.contains($0.personaID) && !seated.contains($0.personaID)
+                    }) {
+                        let promoted = ordered.remove(at: nextIndex)
+                        state.waitlists[id] = ordered.isEmpty ? nil : ordered
+                        var promotedSnapshot = state.snapshot(for: promoted.personaID)
+                        promotedSnapshot.joinedIDs.insert(id)
+                        state.personas[promoted.personaID] = promotedSnapshot
+                    }
+                }
+            }
         }
+        try persist(state)
+    }
+
+    @discardableResult
+    func joinWaitlist(lobbyID: String, at date: Date) throws -> Int {
+        var state = try directoryState()
+        guard let lobby = state.lobbies.first(where: { $0.id == lobbyID }) else { throw CommunityError.unknownLobby }
+        guard !state.snapshot(for: personaID).joinedIDs.contains(lobbyID) else { throw CommunityError.alreadyJoined }
+        if let existingPosition = state.waitlistPosition(of: personaID, in: lobbyID) {
+            return existingPosition
+        }
+        guard state.members(of: lobbyID).count + lobby.occupants >= lobby.capacity else {
+            throw CommunityError.lobbyNotFull
+        }
+        var entries = state.waitlist(for: lobbyID)
+        entries.append(SquadWaitlistEntry(personaID: personaID, requestedAt: date, sequence: state.nextWaitlistSequence))
+        state.nextWaitlistSequence += 1
+        let ordered = SquadWaitlistEntry.ordered(entries)
+        state.waitlists[lobbyID] = ordered
+        try persist(state)
+        return ordered.firstIndex(where: { $0.personaID == personaID }).map { $0 + 1 } ?? ordered.count
+    }
+
+    func leaveWaitlist(lobbyID: String) throws {
+        var state = try directoryState()
+        guard state.lobbies.contains(where: { $0.id == lobbyID }) else { throw CommunityError.unknownLobby }
+        var entries = state.waitlist(for: lobbyID)
+        guard let index = entries.firstIndex(where: { $0.personaID == personaID }) else {
+            throw CommunityError.notWaitlisted
+        }
+        entries.remove(at: index)
+        state.waitlists[lobbyID] = entries.isEmpty ? nil : entries
         try persist(state)
     }
 

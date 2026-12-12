@@ -120,10 +120,44 @@ final class CommunityViewModel {
         if !joined { LocalLoungeService.shared.revokeMembership(persona: personaID, squadID: lobbyID) }
     }
 
+    func waitlist(for lobbyID: String) -> [SquadWaitlistEntry] {
+        directory.waitlist(for: lobbyID)
+    }
+
+    func waitlistPosition(for lobbyID: String) -> Int? {
+        directory.waitlistPosition(of: personaID, in: lobbyID)
+    }
+
+    @discardableResult
+    func joinWaitlist(lobbyID: String, at date: Date = Date()) throws -> Int {
+        guard let shared = repository as? any SquadDirectoryRepository else {
+            throw CommunityError.waitlistUnavailable
+        }
+        try reload()
+        let position = try shared.joinWaitlist(lobbyID: lobbyID, at: date)
+        try reload()
+        return position
+    }
+
+    func leaveWaitlist(lobbyID: String) throws {
+        guard let shared = repository as? any SquadDirectoryRepository else {
+            throw CommunityError.waitlistUnavailable
+        }
+        try reload()
+        try shared.leaveWaitlist(lobbyID: lobbyID)
+        try reload()
+    }
+
     private func commit(_ next: CommunitySnapshot) throws {
         try repository.save(next)
-        snapshot = next
-        directory.personas[personaID] = next
+        if let shared = repository as? any SquadDirectoryRepository {
+            let latest = try shared.directoryState()
+            directory = latest
+            snapshot = latest.snapshot(for: personaID)
+        } else {
+            snapshot = next
+            directory.personas[personaID] = next
+        }
     }
 
     @discardableResult

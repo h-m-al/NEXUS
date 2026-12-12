@@ -89,7 +89,7 @@ nonisolated struct GamerProfile: Codable, Equatable {
 nonisolated enum CommunityError: LocalizedError {
     case invalidPhoto, invalidLobby, creationUnavailable, profileChanged
     case invalidUsername, longBiography, noFavouriteGame
-    case unknownLobby, lobbyFull, alreadyJoined, notJoined, invalidArchive
+    case unknownLobby, lobbyFull, lobbyNotFull, alreadyJoined, notJoined, notWaitlisted, waitlistUnavailable, invalidArchive
 
     var errorDescription: String? {
         switch self {
@@ -102,8 +102,11 @@ nonisolated enum CommunityError: LocalizedError {
         case .noFavouriteGame: return "Choose at least one favourite game."
         case .unknownLobby: return "This lobby is unavailable."
         case .lobbyFull: return "This lobby has no open spots."
+        case .lobbyNotFull: return "This lobby already has an open spot. Join directly instead."
         case .alreadyJoined: return "You have already joined this lobby."
         case .notJoined: return "You are not in this lobby."
+        case .notWaitlisted: return "You are not on the waitlist for this lobby."
+        case .waitlistUnavailable: return "This local store does not support squad waitlists."
         case .invalidArchive: return "The saved community data could not be read. Your file has been preserved."
         }
     }
