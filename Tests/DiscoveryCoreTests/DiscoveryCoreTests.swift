@@ -77,6 +77,21 @@ struct DemoSessionTests {
             #expect(model.message != nil)
         }
     }
+
+    @Test func corruptPersistedRoleIsClearedForNextLaunch() throws {
+        try withDemoDefaults { defaults, _ in
+            let key = "nexus.demo.session.role.v1"
+            defaults.set("root", forKey: key)
+            let service = LocalDemoSessionService(defaults: defaults)
+            let firstLaunch = DemoSessionViewModel(service: service)
+            #expect(firstLaunch.role == nil)
+            #expect(firstLaunch.message != nil)
+            #expect(defaults.object(forKey: key) == nil)
+            let nextLaunch = DemoSessionViewModel(service: service)
+            #expect(nextLaunch.role == nil)
+            #expect(nextLaunch.message == nil)
+        }
+    }
 }
 
 @MainActor
