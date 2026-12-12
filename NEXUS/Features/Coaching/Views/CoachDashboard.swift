@@ -1,0 +1,183 @@
+import Foundation
+import SwiftUI
+
+struct CoachDashboard: View {
+    let studio: CoachingStudio
+
+    var body: some View {
+        let rows = studio.sessions
+        let completed = rows.filter { $0.status == .completed }
+        let requests = rows.filter { $0.status == .requested && $0.start > studio.now }
+        let ending = rows.filter { $0.status == .confirmed && $0.end <= studio.now }
+        let next = rows.first { $0.status == .confirmed && $0.end > studio.now }
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("COACH FAISAL · ORBITCOACH").font(.caption.weight(.semibold)).foregroundStyle(NexusTheme.accent)
+                    Text("\(completed.count) completed").font(.title.weight(.semibold)).foregroundStyle(NexusTheme.gold)
+                    Text("\(completed.reduce(0) { $0 + $1.minutes }) minutes coached on this device")
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+            }
+            if !requests.isEmpty {
+                Section("Needs your response") { sessionLinks(requests) }
+            }
+            if let next {
+                Section("Next session") { sessionLinks([next]) }
+            }
+            if !ending.isEmpty {
+                Section("Ready to complete") { sessionLinks(ending) }
+            }
+            Section("Studio") {
+                NavigationLink { CoachingCalendar(studio: studio) } label: { Label("Schedule and availability", systemImage: "calendar") }
+                NavigationLink { CoachingMilestonesView(studio: studio) } label: { Label("Achievements", systemImage: "trophy") }
+                NavigationLink { CoachPracticeView(personaID: studio.personaID) } label: { Label("Practice library", systemImage: "book") }
+            }
+            Section { Text("The Coach demo manages Faisal’s listing. All requests, rates and activity are local to this device.")
+                    .font(.footnote).foregroundStyle(.secondary) }
+        }
+        .coachingList().navigationTitle("Coach dashboard")
+        .onAppear { studio.reload() }
+    }
+
+    @ViewBuilder private func sessionLinks(_ sessions: [CoachingBooking]) -> some View {
+        ForEach(sessions) { session in
+            NavigationLink { CoachingSessionDetail(studio: studio, id: session.id) } label: {
+                CoachingSessionRow(session: session, coachMode: true)
+            }
+        }
+    }
+}
+
+struct CoachingProgressView: View {
+    @State private var studio: CoachingStudio
+    init(personaID: String) { _studio = State(initialValue: CoachingStudio(personaID: personaID, loadImmediately: false)) }
+    var body: some View {
+        Group {
+            if let issue = studio.loadError {
+                ContentUnavailableView { Label("Progress unavailable", systemImage: "trophy") }
+                    description: { Text(issue) } actions: { Button("Try again") { studio.reload() } }
+            } else if !studio.hasLoaded {
+                ProgressView("Opening achievements")
+            } else if studio.isCoach {
+                CoachingMilestonesView(studio: studio)
+            } else {
+                ContentUnavailableView("Coach achievements", systemImage: "trophy", description: Text("The Coach demo earns milestones by completing its sessions."))
+            }
+        }
+        .onAppear { studio.reload() }
+    }
+}
+
+struct CoachingMilestonesView: View {
+    let studio: CoachingStudio
+
+    var body: some View {
+        let badges = CoachingMilestone.progress(bookings: studio.sessions)
+        List {
+            Section {
+                Text("\(badges.filter(\.earned).count) of \(badges.count) earned")
+                    .font(.title2.bold()).foregroundStyle(NexusTheme.gold)
+            }
+            ForEach(badges) { badge in
+                Section(badge.category) {
+                    Label(badge.title, systemImage: badge.earned ? "checkmark.seal.fill" : badge.symbol)
+                        .font(.headline).foregroundStyle(badge.earned ? NexusTheme.gold : NexusTheme.text)
+                    Text(badge.detail)
+                    ProgressView(value: Double(min(badge.current, badge.goal)), total: Double(badge.goal))
+                        .accessibilityLabel(badge.title)
+                        .accessibilityValue("\(min(badge.current, badge.goal)) of \(badge.goal)")
+                    Text(badge.earned ? "Earned" : "\(badge.current) of \(badge.goal)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .coachingList().navigationTitle("Your coaching journey")
+    }
+}
+
+private struct CoachingDecision {
+    let booking: CoachingBooking
+    let status: CoachingStatus
+}
+
+struct CoachingSessionDetail: View {
+    let studio: CoachingStudio
+    let id: String
+    @State private var action: CoachingDecision?
+    @State private var issue: String?
+    @State private var celebration: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if let session = studio.session(id), let listing = CoachingListing.fixtures.first(where: { $0.id == session.coachID }) {
+                List {
+                    Section {
+                        NexusBadge(session.statusText(at: studio.now))
+                        Text(session.focus).font(.title3.bold())
+                        LabeledContent("Coach", value: listing.name)
+                        LabeledContent("Player", value: session.playerName)
+                    }
+                    Section("Schedule") {
+                        LabeledContent("Starts", value: session.start.formatted(date: .abbreviated, time: .shortened))
+                        LabeledContent("Duration", value: "\(session.minutes) minutes")
+                        LabeledContent("Demo price", value: CoachingListing.amount(session.priceFils))
+                    }
+                    if let celebration {
+                        Section {
+                            Label(celebration, systemImage: "trophy.fill").foregroundStyle(NexusTheme.gold)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                    }
+                    if session.status == .expired || (session.status == .requested && session.start <= studio.now) {
+                        Section { Text("This request expired when its start time passed.") }
+                    }
+                    if (session.status == .requested || session.status == .confirmed), session.start > studio.now {
+                        Section {
+                            if session.status == .requested && studio.isCoach {
+                                Button("Accept request") { action = CoachingDecision(booking: session, status: .confirmed) }
+                            }
+                            NavigationLink("Reschedule") { BookingEditor(studio: studio, listing: listing, original: session) }
+                            Button("Cancel session", role: .destructive) { action = CoachingDecision(booking: session, status: .cancelled) }
+                        }
+                    }
+                    if session.status == .confirmed && session.end <= studio.now && studio.isCoach {
+                        Section {
+                            Button("Mark completed") { action = CoachingDecision(booking: session, status: .completed) }
+                        } footer: {
+                            Text("Completion adds this session’s minutes to your local coaching progress.")
+                        }
+                    }
+                }
+            } else {
+                ContentUnavailableView("Session unavailable", systemImage: "calendar.badge.exclamationmark")
+            }
+        }
+        .coachingList().navigationTitle("Session details").navigationBarTitleDisplayMode(.inline)
+        .onAppear { studio.reload() }
+        .confirmationDialog("Update this local session?", isPresented: Binding(get: { action != nil }, set: { if !$0 { action = nil } }),
+                            titleVisibility: .visible, presenting: action) { selected in
+            Button(selected.status == .cancelled ? "Cancel session" : selected.status == .completed ? "Mark completed" : "Accept request",
+                   role: selected.status == .cancelled ? .destructive : nil) { apply(selected) }
+            Button("Keep current status", role: .cancel) {}
+        }
+        .alert("Could not update session", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(issue ?? "") }
+        .sensoryFeedback(.success, trigger: celebration)
+    }
+
+    private func apply(_ selected: CoachingDecision) {
+        do {
+            try studio.changeStatus(selected.booking, to: selected.status)
+            guard selected.status == .completed else { return }
+            let new = CoachingMilestone.unlocked(completing: selected.booking.id, bookings: studio.sessions)
+            if !new.isEmpty {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                    celebration = "Achievement earned · " + new.map(\.title).joined(separator: ", ")
+                }
+            }
+        } catch { issue = error.localizedDescription }
+    }
+}

@@ -2,21 +2,38 @@ import SwiftUI
 
 struct LobbyListView: View {
     @Bindable var model: CommunityViewModel
+    var preferences: NexusPreferences? = nil
+    var isDiscoverable: (String) -> Bool = { _ in true }
+    var startMuted = true
+    var openConversation: ((String) -> Void)? = nil
+    @State private var creating = false
+    @State private var showTeammates = false
     @State private var leaving: GameLobby?
     @State private var problem: String?
 
     var body: some View {
+        let activePreferences = preferences ?? model.preferences
+        let matches = model.rankedLobbies(using: activePreferences)
         Group {
             if let message = model.loadError {
                 CommunityLoadError(message: message, retry: model.refresh)
+            } else if !model.hasLoaded {
+                ProgressView("Loading community")
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
+                        HStack {
+                            Button("Create squad", systemImage: "plus") { creating = true }
+                                .buttonStyle(.borderedProminent)
+                                .foregroundStyle(NexusTheme.onAccent)
+                            Button("Teammates", systemImage: "person.2") { showTeammates = true }
+                                .buttonStyle(.bordered)
+                        }
                         LobbyFilterControls(model: model)
-                        Text("Demo squads").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Text("Sorted by your gamer profile. Joins are saved on this device.")
+                        Text("Squad directory").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        Text("Squad seats are shared by demo personas on this device.")
                             .font(.subheadline).foregroundStyle(NexusTheme.secondary)
-                        if model.visibleLobbies.isEmpty {
+                        if matches.isEmpty {
                             ContentUnavailableView {
                                 Label("No matching squads", systemImage: "person.2.slash")
                             } description: {
@@ -25,7 +42,7 @@ struct LobbyListView: View {
                                 Button("Clear search and filters") { model.filters = LobbyFilters() }
                             }
                         }
-                        ForEach(model.visibleLobbies) { match in
+                        ForEach(matches) { match in
                             lobbyCard(match)
                         }
                     }
@@ -39,6 +56,16 @@ struct LobbyListView: View {
         .navigationTitle("Find your squad")
         .searchable(text: $model.filters.search, prompt: "Search squads, games or hosts")
         .onAppear(perform: model.refresh)
+        .refreshable { model.refresh() }
+        .sheet(isPresented: $creating) { SquadComposer(model: model) }
+        .sheet(isPresented: $showTeammates) {
+            NavigationStack {
+                TeammateListView(model: model, preferences: activePreferences, discoverable: isDiscoverable,
+                                 openConversation: openConversation.map { open in
+                                    { id in showTeammates = false; open(id) }
+                                 })
+            }
+        }
         .confirmationDialog("Leave this squad?", isPresented: Binding(
             get: { leaving != nil }, set: { if !$0 { leaving = nil } }
         ), titleVisibility: .visible, presenting: leaving) { lobby in
@@ -57,7 +84,7 @@ struct LobbyListView: View {
     private func lobbyCard(_ match: LobbyMatch) -> some View {
         let lobby = match.lobby
         let joined = model.snapshot.joinedIDs.contains(lobby.id)
-        let occupied = lobby.occupants + (joined ? 1 : 0)
+        let occupied = model.occupiedSeats(in: lobby)
         return NexusCard {
             VStack(alignment: .leading, spacing: 9) {
                 NexusBadge(lobby.game.rawValue)
@@ -68,10 +95,15 @@ struct LobbyListView: View {
                     .font(.subheadline.weight(.medium))
                 Label("\(occupied) of \(lobby.capacity) spots filled", systemImage: "person.2")
                 if !match.reasons.isEmpty {
-                    Text("Matches: \(match.reasons.joined(separator: " · "))")
+                    Text("\(match.score) match points · \(match.reasons.joined(separator: " · "))")
                         .font(.footnote).foregroundStyle(NexusTheme.secondary)
                 }
                 if joined {
+                    NavigationLink {
+                        LoungeDetailView(model: model, room: LoungeRoom.squad(lobby), startMuted: startMuted)
+                    } label: {
+                        Label("Open squad lounge", systemImage: "headphones")
+                    }
                     Button("Leave squad") { leaving = lobby }
                         .buttonStyle(.bordered)
                         .accessibilityLabel("Leave \(lobby.title)")
@@ -118,6 +150,12 @@ private struct LobbyFilterControls: View {
                         Picker("Language", selection: $model.filters.language) {
                             Text("Any language").tag(nil as CommunityLanguage?)
                             ForEach(CommunityLanguage.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+                        }
+                    }
+                    LabeledContent("Play style") {
+                        Picker("Play style", selection: $model.filters.style) {
+                            Text("Either style").tag(nil as PlayStyle?)
+                            ForEach(PlayStyle.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                         }
                     }
                     Toggle("Joined squads only", isOn: $model.filters.joinedOnly)

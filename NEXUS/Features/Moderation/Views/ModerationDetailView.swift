@@ -30,12 +30,12 @@ struct ModerationDetailView: View {
                     Section("Reported content") {
                         VStack(alignment: .leading, spacing: 14) {
 
-                            Image(systemName: evidenceIcon(report.kind))
+                            Image(systemName: evidenceIcon(report.evidenceKind))
                                 .font(.system(size: 32))
                                 .foregroundStyle(NexusTheme.accent)
                                 .accessibilityHidden(true)
 
-                            Text(report.kind.title)
+                            Text(report.evidenceKind.title)
                                 .font(.headline)
                                 .foregroundStyle(NexusTheme.text)
 
@@ -86,7 +86,7 @@ struct ModerationDetailView: View {
 
                         LabeledContent(
                             "Type",
-                            value: report.kind.title
+                            value: report.evidenceKind.title
                         )
                         .listRowBackground(NexusTheme.surface)
 
@@ -343,6 +343,9 @@ struct ModerationDetailView: View {
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(NexusTheme.text)
 
+            if let reviewer = report.reviewedBy {
+                LabeledContent("Recorded by", value: reviewer.capitalized + " demo")
+            }
             if let reviewedAt = report.reviewedAt {
 
                 LabeledContent("Reviewed") {
@@ -425,6 +428,9 @@ struct ModerationDetailView: View {
 
         case .comment:
             return "text.bubble"
+
+        case .message:
+            return "envelope"
 
         case .player:
             return "person.crop.circle"

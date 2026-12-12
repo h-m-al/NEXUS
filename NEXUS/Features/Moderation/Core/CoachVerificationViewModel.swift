@@ -40,13 +40,42 @@ final class CoachVerificationViewModel {
 
     private let repository: any CoachVerificationRepository
     private let now: () -> Date
+    private let allowsReview: () -> Bool
 
     init(
         repository: any CoachVerificationRepository,
+        allowsReview: @escaping () -> Bool,
         now: @escaping () -> Date = { Date() }
     ) {
         self.repository = repository
         self.now = now
+        self.allowsReview = allowsReview
+    }
+
+    // Portable fixtures can construct an isolated reviewer without an app session.
+    #if SWIFT_PACKAGE
+    convenience init(repository: any CoachVerificationRepository, now: @escaping () -> Date = { Date() }) {
+        self.init(repository: repository, allowsReview: { true }, now: now)
+    }
+    #endif
+
+    func endReviewSession() {
+        applications = []
+        hasLoaded = false
+        loadFailed = false
+        feedbackMessage = nil
+        errorMessage = nil
+        searchText = ""
+        filter = .pending
+    }
+
+    private func checkAccess() -> Bool {
+        guard allowsReview() else {
+            endReviewSession()
+            errorMessage = "Open the Admin demo to review local records."
+            return false
+        }
+        return true
     }
 
     // MARK: - Statistics
@@ -126,7 +155,7 @@ final class CoachVerificationViewModel {
 
     func loadIfNeeded() {
 
-        guard !hasLoaded else { return }
+        guard checkAccess(), !hasLoaded else { return }
 
         do {
             applications = try repository.loadApplications()
@@ -189,6 +218,7 @@ final class CoachVerificationViewModel {
         feedbackMessage = nil
         errorMessage = nil
 
+        guard checkAccess() else { return false }
         guard hasLoaded else {
             errorMessage = "Load the coach applications first."
             return false
@@ -196,6 +226,12 @@ final class CoachVerificationViewModel {
 
         guard decision != .pending else {
             errorMessage = "Choose a valid verification decision."
+            return false
+        }
+
+        do { applications = try repository.loadApplications() }
+        catch {
+            errorMessage = "The latest records could not be read. Try again before making a decision."
             return false
         }
 
@@ -231,6 +267,7 @@ final class CoachVerificationViewModel {
 
         updatedApplications[index].status = decision
         updatedApplications[index].reviewedAt = reviewDate
+        updatedApplications[index].reviewedBy = "admin"
         updatedApplications[index].reviewNote =
             cleanNote.isEmpty ? nil : cleanNote
 
@@ -265,15 +302,22 @@ final class CoachVerificationViewModel {
 
     @discardableResult
     func resetSampleData() -> Bool {
+        guard checkAccess() else { return false }
 
         let samples = CoachVerificationSampleData.applications(
             referenceDate: now()
         )
 
         do {
-            try repository.saveApplications(samples)
+            let sampleIDs = Set(samples.map(\.id))
+            let otherApplications: [CoachApplication]
+            do { otherApplications = try repository.loadApplications().filter { !sampleIDs.contains($0.id) } }
+            catch is DecodingError where loadFailed { otherApplications = [] }
+            catch CoachVerificationStorageError.invalidRecords where loadFailed { otherApplications = [] }
+            let restored = samples + otherApplications
+            try repository.saveApplications(restored)
 
-            applications = samples
+            applications = restored
             hasLoaded = true
             loadFailed = false
 

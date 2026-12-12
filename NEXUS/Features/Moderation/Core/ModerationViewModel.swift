@@ -26,13 +26,43 @@ final class ModerationViewModel {
 
     private let repository: any ModerationRepository
     private let now: () -> Date
+    private let allowsReview: () -> Bool
 
     init(
         repository: any ModerationRepository,
+        allowsReview: @escaping () -> Bool,
         now: @escaping () -> Date = { Date() }
     ) {
         self.repository = repository
         self.now = now
+        self.allowsReview = allowsReview
+    }
+
+    // Portable fixtures can construct an isolated reviewer without an app session.
+    #if SWIFT_PACKAGE
+    convenience init(repository: any ModerationRepository, now: @escaping () -> Date = { Date() }) {
+        self.init(repository: repository, allowsReview: { true }, now: now)
+    }
+    #endif
+
+    func endReviewSession() {
+        reports = []
+        hasLoaded = false
+        loadFailed = false
+        feedbackMessage = nil
+        errorMessage = nil
+        searchText = ""
+        filter = .pending
+        category = .all
+    }
+
+    private func checkAccess() -> Bool {
+        guard allowsReview() else {
+            endReviewSession()
+            errorMessage = "Open the Admin demo to review local records."
+            return false
+        }
+        return true
     }
 
     // MARK: - Statistics
@@ -85,7 +115,7 @@ final class ModerationViewModel {
                 report.id,
                 report.reason,
                 report.reportedPlayer,
-                report.kind.title,
+                report.evidenceKind.title,
                 report.status.title
             ].contains {
                 $0.localizedCaseInsensitiveContains(query)
@@ -107,7 +137,7 @@ final class ModerationViewModel {
 
     func loadIfNeeded() {
 
-        guard !hasLoaded else { return }
+        guard checkAccess(), !hasLoaded else { return }
 
         do {
             reports = try repository.loadReports()
@@ -161,6 +191,7 @@ final class ModerationViewModel {
         feedbackMessage = nil
         errorMessage = nil
 
+        guard checkAccess() else { return false }
         guard hasLoaded else {
             errorMessage = "Load the reports before reviewing them."
             return false
@@ -168,6 +199,12 @@ final class ModerationViewModel {
 
         guard decision != .pending else {
             errorMessage = "Choose a valid moderation decision."
+            return false
+        }
+
+        do { reports = try repository.reportsForReview(cached: reports) }
+        catch {
+            errorMessage = "The latest records could not be read. Try again before making a decision."
             return false
         }
 
@@ -193,6 +230,7 @@ final class ModerationViewModel {
 
         updatedReports[index].status = decision
         updatedReports[index].reviewedAt = reviewDate
+        updatedReports[index].reviewedBy = "admin"
 
         // Save before updating the displayed state.
 
@@ -232,15 +270,21 @@ final class ModerationViewModel {
 
     @discardableResult
     func resetSampleData() -> Bool {
+        guard checkAccess() else { return false }
 
         let samples = ModerationSampleData.reports(
             referenceDate: now()
         )
 
         do {
-            try repository.saveReports(samples)
+            let submitted: [ModerationReport]
+            do { submitted = try repository.loadReports().filter { $0.submittedBy != nil } }
+            catch is DecodingError where loadFailed { submitted = [] }
+            catch ModerationStorageError.invalidRecords where loadFailed { submitted = [] }
+            let restored = samples + submitted
+            try repository.saveReports(restored)
 
-            reports = samples
+            reports = restored
             hasLoaded = true
             loadFailed = false
             category = .all

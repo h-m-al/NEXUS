@@ -25,12 +25,14 @@ nonisolated enum ReportStatus: String, Codable, CaseIterable, Sendable {
 nonisolated enum ReportKind: String, Codable, Sendable {
     case clip
     case comment
+    case message
     case player
 
     var title: String {
         switch self {
         case .clip: return "Clip"
         case .comment: return "Comment"
+        case .message: return "Direct message"
         case .player: return "Player"
         }
     }
@@ -68,6 +70,11 @@ nonisolated enum ReportFilter: String, CaseIterable, Identifiable, Sendable {
 nonisolated struct ModerationReport: Identifiable, Codable, Equatable, Sendable {
     let id: String
     let kind: ReportKind
+    var evidenceKind: ReportKind {
+        // Early Future archives used a comment with a DM-prefixed subject for submitted messages.
+        if kind == .comment, submittedBy != nil, subjectID?.hasPrefix("dm-") == true { return .message }
+        return kind
+    }
     let reportedPlayer: String
     let reason: String
     let contentPreview: String
@@ -77,6 +84,9 @@ nonisolated struct ModerationReport: Identifiable, Codable, Equatable, Sendable 
 
     var status: ReportStatus
     var reviewedAt: Date?
+    var submittedBy: String? = nil
+    var subjectID: String? = nil
+    var reviewedBy: String? = nil
 }
 
 // MARK: - Fictional Sample Data
@@ -155,6 +165,7 @@ nonisolated enum ModerationCategory: String, CaseIterable, Identifiable {
     case all = "All"
     case clips = "Clips"
     case comments = "Comments"
+    case messages = "Messages"
     case users = "Users"
 
     var id: Self { self }
@@ -168,7 +179,10 @@ nonisolated enum ModerationCategory: String, CaseIterable, Identifiable {
             return report.kind == .clip
 
         case .comments:
-            return report.kind == .comment
+            return report.evidenceKind == .comment
+
+        case .messages:
+            return report.evidenceKind == .message
 
         case .users:
             return report.kind == .player

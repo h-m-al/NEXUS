@@ -14,8 +14,7 @@ struct DemoAccessView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Label("NEXUS", systemImage: "gamecontroller.fill")
-                        .font(.headline).tracking(2).foregroundStyle(NexusTheme.accent)
+                    NexusBrandHeader()
                     Text(mode == .login ? "Welcome back" : "Join the demo")
                         .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                     Text("Explore a local demo identity. Use fictional details. People choosing the same role on this device share its demo data.")
@@ -89,7 +88,12 @@ struct DemoAccessView: View {
                             .controlSize(.large)
                         }
                     }
-                    Text("Email and password are checked for format and discarded after entry. Both paths start the selected role on this device without creating an online account.")
+                    #if DEBUG
+                    if ProcessInfo.processInfo.environment["NEXUS_AUTH_EMULATOR"] == "1" {
+                        NavigationLink("Open local Auth emulator") { EmulatorAccountView() }
+                    }
+                    #endif
+                    Text("Sample credentials stay in this form. Both paths open the selected local persona.")
                         .font(.footnote).foregroundStyle(NexusTheme.secondary)
                 }
                 .padding().frame(maxWidth: 560)
