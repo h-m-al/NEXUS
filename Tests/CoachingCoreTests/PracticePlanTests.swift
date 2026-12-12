@@ -140,4 +140,111 @@ struct PracticePlanTests {
         library.refresh()
         #expect(library.loadError == nil && library.plans == [plan])
     }
+
+    @Test func coachAssignsPlanSnapshotAndBothParticipantsSeeOrderedDrillsAfterReload() throws {
+        let f = PracticeFixture(); defer { f.finish() }
+        let scheduleURL = f.folder.appendingPathComponent("coaching.json")
+        let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let library = f.library("coach")
+        let planA = PracticePlan.new(from: PracticePlan.samples[0])
+        try library.save(planA, replacing: nil)
+
+        let playerStudio = CoachingStudio(personaID: "player", fileURL: scheduleURL, clock: { anchor })
+        let start = try #require(playerStudio.starts(for: CoachingListing.studioID, minutes: 45).first)
+        let bookingID = try playerStudio.request(coachID: CoachingListing.studioID, start: start, minutes: 45, focus: "Retake timing")
+
+        let coachStudio = CoachingStudio(personaID: "coach", fileURL: scheduleURL, clock: { anchor.addingTimeInterval(60) })
+        let requested = try #require(coachStudio.session(bookingID))
+        try coachStudio.changeStatus(requested, to: .confirmed)
+        let confirmed = try #require(coachStudio.session(bookingID))
+
+        try coachStudio.assignPracticePlan(planA, to: confirmed)
+
+        // Both coach and player reload from disk and see the exact ordered drills
+        let reloadedCoach = CoachingStudio(personaID: "coach", fileURL: scheduleURL, clock: { anchor.addingTimeInterval(120) })
+        let reloadedPlayer = CoachingStudio(personaID: "player", fileURL: scheduleURL, clock: { anchor.addingTimeInterval(120) })
+        #expect(reloadedCoach.session(bookingID)?.practicePlan?.steps == planA.steps)
+        #expect(reloadedPlayer.session(bookingID)?.practicePlan?.steps == planA.steps)
+
+        // Editing or deleting the library template does not alter the session snapshot
+        var edited = planA
+        edited.title = "Edited template"
+        edited.steps = ["Different step"]
+        try library.save(edited, replacing: planA)
+        try library.remove(edited)
+
+        reloadedCoach.reload()
+        #expect(reloadedCoach.session(bookingID)?.practicePlan?.title == planA.title)
+        #expect(reloadedCoach.session(bookingID)?.practicePlan?.steps == planA.steps)
+    }
+
+    @Test func sessionsAreIsolatedWhenAssigningDifferentPlans() throws {
+        let f = PracticeFixture(); defer { f.finish() }
+        let scheduleURL = f.folder.appendingPathComponent("coaching.json")
+        let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let planA = PracticePlan.new(from: PracticePlan.samples[0])
+        let planB = PracticePlan.new(from: PracticePlan.samples[1])
+
+        let playerStudio = CoachingStudio(personaID: "player", fileURL: scheduleURL, clock: { anchor })
+        let starts = playerStudio.starts(for: CoachingListing.studioID, minutes: 30)
+        let firstStart = try #require(starts.first)
+        let secondStart = try #require(starts.first { $0.date >= firstStart.date.addingTimeInterval(3600) })
+
+        let idA = try playerStudio.request(coachID: CoachingListing.studioID, start: firstStart, minutes: 30, focus: "Session A")
+        let idB = try playerStudio.request(coachID: CoachingListing.studioID, start: secondStart, minutes: 30, focus: "Session B")
+
+        let coachStudio = CoachingStudio(personaID: "coach", fileURL: scheduleURL, clock: { anchor.addingTimeInterval(60) })
+        try coachStudio.changeStatus(try #require(coachStudio.session(idA)), to: .confirmed)
+        try coachStudio.changeStatus(try #require(coachStudio.session(idB)), to: .confirmed)
+
+        try coachStudio.assignPracticePlan(planA, to: try #require(coachStudio.session(idA)))
+        try coachStudio.assignPracticePlan(planB, to: try #require(coachStudio.session(idB)))
+
+        #expect(coachStudio.session(idA)?.practicePlan?.id == planA.id)
+        #expect(coachStudio.session(idB)?.practicePlan?.id == planB.id)
+    }
+
+    @Test func nonCoachCannotAssignAndCancelledSessionRefusesChanges() throws {
+        let f = PracticeFixture(); defer { f.finish() }
+        let scheduleURL = f.folder.appendingPathComponent("coaching.json")
+        let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+        let plan = PracticePlan.new(from: PracticePlan.samples[0])
+
+        let playerStudio = CoachingStudio(personaID: "player", fileURL: scheduleURL, clock: { anchor })
+        let start = try #require(playerStudio.starts(for: CoachingListing.studioID, minutes: 30).first)
+        let bookingID = try playerStudio.request(coachID: CoachingListing.studioID, start: start, minutes: 30, focus: "Check auth")
+
+        let coachStudio = CoachingStudio(personaID: "coach", fileURL: scheduleURL, clock: { anchor.addingTimeInterval(60) })
+        try coachStudio.changeStatus(try #require(coachStudio.session(bookingID)), to: .confirmed)
+        let confirmed = try #require(coachStudio.session(bookingID))
+
+        playerStudio.reload()
+        #expect(throws: CoachingIssue.permission) { try playerStudio.assignPracticePlan(plan, to: confirmed) }
+
+        let guestStudio = CoachingStudio(personaID: "guest", fileURL: scheduleURL, clock: { anchor.addingTimeInterval(60) })
+        #expect(throws: CoachingIssue.permission) { try guestStudio.assignPracticePlan(plan, to: confirmed) }
+
+        try coachStudio.changeStatus(confirmed, to: .cancelled)
+        let cancelled = try #require(coachStudio.session(bookingID))
+        #expect(throws: CoachingIssue.invalidState) { try coachStudio.assignPracticePlan(plan, to: cancelled) }
+    }
+
+    @Test func legacyBookingWithoutPracticePlanDecodesCleanly() throws {
+        let f = PracticeFixture(); defer { f.finish() }
+        let scheduleURL = f.folder.appendingPathComponent("coaching.json")
+        let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let saved = try JSONEncoder().encode(CoachingSchedule.sample(now: anchor))
+        let archive = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+        let bookings = try #require(archive["bookings"] as? [[String: Any]])
+        #expect(bookings.count == 1 && bookings[0]["practicePlan"] == nil)
+        try FileManager.default.createDirectory(at: f.folder, withIntermediateDirectories: true)
+        try saved.write(to: scheduleURL)
+
+        let studio = CoachingStudio(personaID: "coach", fileURL: scheduleURL, clock: { anchor })
+        let legacy = try #require(studio.session("practice-review"))
+        #expect(legacy.practicePlan == nil)
+    }
 }

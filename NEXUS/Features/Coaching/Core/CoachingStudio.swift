@@ -181,6 +181,35 @@ final class CoachingStudio {
         }
     }
 
+    func assignPracticePlan(_ plan: PracticePlan?, to expected: CoachingBooking) throws {
+        try update { schedule, instant in
+            guard let index = schedule.bookings.firstIndex(where: { $0.id == expected.id }) else {
+                throw CoachingIssue.unavailable
+            }
+            let entry = schedule.bookings[index]
+            guard isCoach && entry.coachID == CoachingListing.studioID else {
+                throw CoachingIssue.permission
+            }
+            guard entry == expected else { throw CoachingIssue.staleRequest }
+            guard entry.status == .confirmed else { throw CoachingIssue.invalidState }
+            guard instant >= entry.updated else { throw CoachingIssue.invalidTime }
+
+            let snapshot: PracticePlan?
+            if let plan {
+                let normalized = try plan.normalized()
+                guard UUID(uuidString: normalized.id)?.uuidString == normalized.id else {
+                    throw PracticeIssue.changed
+                }
+                snapshot = normalized
+            } else {
+                snapshot = nil
+            }
+
+            schedule.bookings[index].practicePlan = snapshot
+            schedule.bookings[index].updated = instant
+        }
+    }
+
     func reschedule(_ expected: CoachingBooking, to start: CoachingStart, minutes: Int) throws {
         try update { schedule, instant in
             guard let i = schedule.bookings.firstIndex(where: { $0.id == expected.id }) else { throw CoachingIssue.unavailable }

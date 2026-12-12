@@ -75,6 +75,7 @@ nonisolated struct CoachingBooking: Identifiable, Codable, Equatable {
     let created: Date
     var updated: Date
     var status: CoachingStatus
+    var practicePlan: PracticePlan?
     var end: Date { start.addingTimeInterval(Double(minutes) * 60) }
     func statusText(at date: Date) -> String {
         status == .requested && date >= start ? "Expired request" : status.rawValue

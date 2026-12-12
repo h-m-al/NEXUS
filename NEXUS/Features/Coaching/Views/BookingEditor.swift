@@ -39,7 +39,10 @@ struct BookingEditor: View {
                         CoachingSessionRow(session: booking, coachMode: studio.isCoach)
                         LabeledContent("Demo price", value: CoachingListing.amount(booking.priceFils))
                     }
-                    Section { Button("Done") { dismiss() } }
+                    Section {
+                        NavigationLink("View session details") { CoachingSessionDetail(studio: studio, id: id) }
+                        Button("Done") { dismiss() }
+                    }
                 }
             } else {
                 Form {

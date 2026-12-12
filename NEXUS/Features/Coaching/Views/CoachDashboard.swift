@@ -107,6 +107,8 @@ struct CoachingSessionDetail: View {
     @State private var action: CoachingDecision?
     @State private var issue: String?
     @State private var celebration: String?
+    @State private var practiceLibrary: CoachPracticeLibrary?
+    @State private var choosingPlan = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -123,6 +125,36 @@ struct CoachingSessionDetail: View {
                         LabeledContent("Starts", value: session.start.formatted(date: .abbreviated, time: .shortened))
                         LabeledContent("Duration", value: "\(session.minutes) minutes")
                         LabeledContent("Demo price", value: CoachingListing.amount(session.priceFils))
+                    }
+                    Section("Practice plan") {
+                        if let plan = session.practicePlan {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(plan.title).font(.headline)
+                                Text(plan.game).font(.subheadline).foregroundStyle(.secondary)
+                                Text(plan.objective).font(.subheadline)
+                            }
+                            .padding(.vertical, 2)
+                            ForEach(Array(plan.steps.enumerated()), id: \.offset) { index, step in
+                                Text("\(index + 1). \(step)")
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Debrief").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                Text(plan.debrief)
+                            }
+                        } else {
+                            Text("No practice plan attached to this session.")
+                                .foregroundStyle(.secondary)
+                        }
+                        if studio.isCoach && session.status == .confirmed && session.coachID == CoachingListing.studioID {
+                            Button(session.practicePlan == nil ? "Attach practice plan" : "Replace practice plan") {
+                                choosingPlan = true
+                            }
+                            if session.practicePlan != nil {
+                                Button("Remove practice plan", role: .destructive) {
+                                    assignPlan(nil, to: session)
+                                }
+                            }
+                        }
                     }
                     if let celebration {
                         Section {
@@ -155,7 +187,48 @@ struct CoachingSessionDetail: View {
             }
         }
         .coachingList().navigationTitle("Session details").navigationBarTitleDisplayMode(.inline)
-        .onAppear { studio.reload() }
+        .onAppear {
+            studio.reload()
+            if studio.isCoach {
+                let library = practiceLibrary ?? CoachPracticeLibrary(personaID: studio.personaID)
+                practiceLibrary = library
+                library.refresh()
+            }
+        }
+        .sheet(isPresented: $choosingPlan) {
+            if let session = studio.session(id), let library = practiceLibrary {
+                NavigationStack {
+                    List {
+                        if library.plans.isEmpty {
+                            Text("No saved practice plans yet. Create one in the Practice library first.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(library.plans) { plan in
+                                Button {
+                                    assignPlan(plan, to: session)
+                                    choosingPlan = false
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(plan.title).font(.headline)
+                                        Text("\(plan.game) · \(plan.steps.count) drills")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .navigationTitle("Choose practice plan")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { choosingPlan = false }
+                        }
+                    }
+                    .onAppear { library.refresh() }
+                }
+            }
+        }
+
         .confirmationDialog("Update this local session?", isPresented: Binding(get: { action != nil }, set: { if !$0 { action = nil } }),
                             titleVisibility: .visible, presenting: action) { selected in
             Button(selected.status == .cancelled ? "Cancel session" : selected.status == .completed ? "Mark completed" : "Accept request",
@@ -180,4 +253,13 @@ struct CoachingSessionDetail: View {
             }
         } catch { issue = error.localizedDescription }
     }
+
+    private func assignPlan(_ plan: PracticePlan?, to booking: CoachingBooking) {
+        do {
+            try studio.assignPracticePlan(plan, to: booking)
+        } catch {
+            issue = error.localizedDescription
+        }
+    }
+
 }
