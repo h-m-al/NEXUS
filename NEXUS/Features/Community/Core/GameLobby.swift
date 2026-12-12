@@ -92,3 +92,21 @@ nonisolated struct SquadDraft {
                          game: game, rank: rank, language: language, style: style, occupants: 0, capacity: capacity)
     }
 }
+
+nonisolated struct SquadWaitlistEntry: Identifiable, Codable, Equatable, Comparable {
+    let personaID: String
+    let requestedAt: Date
+    let sequence: Int
+
+    var id: String { personaID }
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        if lhs.requestedAt != rhs.requestedAt { return lhs.requestedAt < rhs.requestedAt }
+        if lhs.sequence != rhs.sequence { return lhs.sequence < rhs.sequence }
+        return lhs.personaID < rhs.personaID
+    }
+
+    static func ordered(_ entries: [Self]) -> [Self] {
+        entries.sorted()
+    }
+}
