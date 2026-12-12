@@ -26,7 +26,7 @@ struct FirebaseWorkspaceView: View {
             }
             if let account = model.identity {
                 if account.isCoach { Section { Label("Verified coach", systemImage: "checkmark.seal") } }
-                FirebaseAccountDesk(model: model, account: account)
+                FirebaseAccountDesk(model: model, account: account).id(account.userID)
                 Section {
                     Button("Sign out", role: .destructive) { model.endSession() }
                 }
@@ -134,6 +134,7 @@ private struct FirebaseAccountDesk: View {
     @State private var evidence = ""
     @State private var reportID = UUID()
     @State private var receipt = ""
+    @State private var lastSubmittedReceipt: String?
     @State private var name = ""
     @State private var game = ""
     @State private var statement = ""
@@ -151,6 +152,11 @@ private struct FirebaseAccountDesk: View {
             Section {
                 TextField("Item or content ID", text: $subject)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
+                Menu("Choose a catalog highlight") {
+                    ForEach(LocalHighlightRepository.catalog) { clip in
+                        Button(clip.title + " · " + clip.game) { subject = clip.id }
+                    }
+                }
                 TextField("Reason", text: $reason, axis: .vertical)
                 TextField("What happened?", text: $evidence, axis: .vertical).lineLimit(2...6)
                 Button("Submit report") {
@@ -158,6 +164,7 @@ private struct FirebaseAccountDesk: View {
                         let id = reportID
                         try await model.cases.submitReport(id: id, subject: subject, reason: reason, evidence: evidence)
                         receipt = id.uuidString
+                        lastSubmittedReceipt = id.uuidString
                         reportID = UUID()
                         subject = ""; reason = ""; evidence = ""
                         return "Report submitted. Keep your receipt to check the decision."
@@ -166,7 +173,12 @@ private struct FirebaseAccountDesk: View {
             } footer: {
                 Text("Use the item’s stable identifier, such as a highlight ID. Describe what a reviewer should check.")
             }
-            if !receipt.isEmpty { Section("Latest report receipt") { Text(receipt).textSelection(.enabled) } }
+            if let lastSubmittedReceipt {
+                Section("Latest report receipt") {
+                    Text(lastSubmittedReceipt).textSelection(.enabled)
+                    ShareLink(item: lastSubmittedReceipt) { Label("Save or share receipt", systemImage: "square.and.arrow.up") }
+                }
+            }
         case .coach:
             Section("Application") {
                 TextField("Display name", text: $name)
@@ -191,6 +203,7 @@ private struct FirebaseAccountDesk: View {
                     }
                 }.disabled(UUID(uuidString: receipt.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
             }
+            .onChange(of: receipt) { _, _ in result = nil }
             if let result { ConnectedCaseSummary(record: result) }
         case .lounge:
             FirebaseLoungeForm(model: model)
@@ -208,51 +221,32 @@ private struct FirebaseAccountDesk: View {
     }
 }
 
-@MainActor
-private struct FirebaseLoungeForm: View {
-    let model: FirebaseWorkspaceModel
-    @State private var room = ""
-    @State private var membership: FirebaseLoungeService.Membership?
-    var body: some View {
-        Section {
-            TextField("Room ID", text: $room).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Check membership") { refresh() }.disabled(room.isEmpty)
-            if let membership {
-                LabeledContent("Members", value: "\(membership.count)")
-                Button(membership.joined ? "Leave room" : "Join room") {
-                    model.perform {
-                        let service = FirebaseLoungeService(account: model.account)
-                        try await service.setJoined(!membership.joined, room: room)
-                        self.membership = nil
-                        self.membership = try await service.membership(room: room)
-                        return nil
-                    }
-                }
-            }
-        } footer: {
-            Text("Membership is shared with signed-in accounts until you leave. This room does not transmit audio.")
-        }
-        .onChange(of: room) { _, _ in membership = nil; model.clearMessage() }
-    }
-
-    private func refresh() {
-        membership = nil
-        model.perform {
-            membership = try await FirebaseLoungeService(account: model.account).membership(room: room)
-            return nil
-        }
-    }
-}
 
 private struct ConnectedCaseSummary: View {
     let record: ConnectedCase
+    var showReviewer = false
+
     var body: some View {
-        Section("Record") {
+        Section(record.collection == .reports ? "Reported content" : "Coach application") {
             LabeledContent(record.collection == .reports ? "Item" : "Applicant", value: record.subject)
-            Text(record.detail).font(.headline)
-            Text(record.evidence)
-            LabeledContent("Status", value: record.status.capitalized)
+            LabeledContent(record.collection == .reports ? "Reason" : "Game", value: record.detail)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(record.collection == .reports ? "Evidence" : "Coaching experience").font(.subheadline.weight(.semibold))
+                Text(record.evidence).textSelection(.enabled)
+            }
+        }
+        if record.collection == .reports,
+           let clip = LocalHighlightRepository.catalog.first(where: { $0.id == record.subject }) {
+            ReportHighlightPreview(highlight: clip)
+        }
+        Section("Review history") {
+            LabeledContent("Status", value: ReviewStatus(rawValue: record.status)?.label ?? record.status)
+            if let date = record.submittedAt { LabeledContent("Submitted", value: date.formatted()) }
+            if let date = record.reviewedAt { LabeledContent("Decision recorded", value: date.formatted()) }
             if let note = record.reviewNote { LabeledContent("Reviewer note", value: note) }
+            if showReviewer, let reviewer = record.reviewerUID {
+                LabeledContent("Reviewer ID") { Text(reviewer).textSelection(.enabled) }
+            }
         }
     }
 }
@@ -262,8 +256,9 @@ private struct FirebaseReviewerQueue: View {
     let model: FirebaseWorkspaceModel
     let reviewer: String
     @State private var collection = CaseCollection.reports
+    @State private var status = ReviewStatus.pending
     @State private var rows: [ConnectedCase] = []
-    @State private var next: String?
+    @State private var next: FirebaseCaseService.ReviewCursor?
     @State private var loaded = false
     @State private var selected: ConnectedCase?
     @State private var decision = ""
@@ -275,21 +270,43 @@ private struct FirebaseReviewerQueue: View {
             Picker("Queue", selection: $collection) {
                 ForEach(CaseCollection.allCases) { Text($0.title).tag($0) }
             }
+            Picker("Review status", selection: $status) {
+                ForEach(collection.statuses) { option in Text(option.label).tag(option) }
+            }
+            .pickerStyle(.segmented)
             Button(loaded ? "Refresh queue" : "Load queue") { load(more: false) }
-            if loaded && rows.isEmpty { Text("No records in this queue.").foregroundStyle(.secondary) }
+        }
+        Section(status == .pending ? "Oldest submissions first" : "Most recent decisions first") {
+            if loaded && rows.isEmpty {
+                Text("No records match this status.").foregroundStyle(.secondary)
+            }
             ForEach(rows) { item in
                 Button {
                     selected = item; decision = item.collection.decisions[0]; note = ""; model.clearMessage()
                 } label: {
-                    VStack(alignment: .leading) {
-                        Text(item.subject)
-                        Text(item.status.capitalized).font(.footnote).foregroundStyle(.secondary)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.subject).font(.headline)
+                            Text(item.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                            if let time = status == .pending ? item.submittedAt : item.reviewedAt {
+                                Text(time.formatted()).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
                     }
+                    .frame(minHeight: 44)
+                    .accessibilityElement(children: .combine)
                 }
             }
             if next != nil { Button("Load more records") { load(more: true) } }
         }
-        .onChange(of: collection) { _, _ in reset() }
+        .onAppear { if !loaded { load(more: false) } }
+        .onChange(of: collection) { _, _ in
+            reset()
+            if status == .pending { load(more: false) } else { status = .pending }
+        }
+        .onChange(of: status) { _, _ in reset(); load(more: false) }
         .sheet(item: $selected) { item in
             NavigationStack {
                 Form {
@@ -297,7 +314,7 @@ private struct FirebaseReviewerQueue: View {
                     if model.failed, let message = model.notice {
                         Label(message, systemImage: "exclamationmark.circle").foregroundStyle(NexusTheme.danger)
                     }
-                    ConnectedCaseSummary(record: item)
+                    ConnectedCaseSummary(record: item, showReviewer: true)
                     if item.status == "pending" && item.owner != reviewer {
                         Section("Decision") {
                             Picker("Outcome", selection: $decision) {
@@ -328,7 +345,9 @@ private struct FirebaseReviewerQueue: View {
 
     private func load(more: Bool) {
         model.perform {
-            let page = try await model.cases.queue(collection, after: more ? next : nil)
+            let source = collection, filter = status
+            let page = try await model.cases.reviewQueue(source, status: filter, after: more ? next : nil)
+            guard source == collection, filter == status else { return nil }
             if more {
                 let ids = Set(rows.map(\.id))
                 rows.append(contentsOf: page.records.filter { !ids.contains($0.id) })
@@ -340,9 +359,20 @@ private struct FirebaseReviewerQueue: View {
 
     private func save(_ item: ConnectedCase) {
         model.perform {
-            try await model.cases.review(item, decision: decision, note: note)
-            reset()
-            return "Decision recorded. Reload the queue to see the latest records."
+            do {
+                try await model.cases.review(item, decision: decision, note: note)
+            } catch {
+                // The first write may have succeeded before a timeout, or a second reviewer may have finished the case.
+                if let latest = try? await model.cases.record(item.collection, id: item.id), latest.status != "pending" {
+                    rows.removeAll { $0.id == item.id }
+                    selected = nil
+                    return "This case is already closed. Open the recorded outcome to see its decision."
+                }
+                throw error
+            }
+            rows.removeAll { $0.id == item.id }
+            selected = nil
+            return "Decision recorded."
         }
     }
 }

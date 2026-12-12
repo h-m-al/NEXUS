@@ -24,6 +24,14 @@ On Windows use `npm.cmd` if PowerShell's script policy prevents the npm script f
 
 The local project ID is `demo-nexus`. Its RTDB namespace is `demo-nexus-default-rtdb`. Keep the 127.0.0.1 bindings from `firebase.json`. Emulator tokens and the emulator-only owner fixture have no production authority.
 
+## Individual moderation queue indexes
+
+The reviewer’s pending filter orders the oldest creation time first. Each terminal outcome orders the latest decision time first. The app reads at most 26 documents per default 25-row page, with document name as a deterministic tie-breaker. It never downloads the backlog to compute a total. The individual branch includes four composite indexes in `backend/firestore.indexes.json`, referenced by `backend/firebase.json`. Existing data and the original unfiltered listing remain compatible.
+
+For a later approved live installation, review the existing project indexes first and add these four definitions without deleting unrelated indexes. From `backend` an authorized owner can use `firebase deploy --only firestore:indexes --project <approved-development-project-id>` after merging the proposed definitions with the project’s complete manifest. Wait for all four indexes to show Enabled before testing in that project. The local emulator does not enforce production composite-index readiness. No live indexes were deployed during this exercise.
+
+With an otherwise empty local suite running, execute `python tools/verify_firebase_workspace.py --review-queue` from the repository root. The probe uses ordinary Firebase accounts with a reviewer fixture. It covers equal-time pagination, terminal histories and unauthorized users without needing a production project.
+
 ## Cold recovery check
 
 Stop any manual emulator session, then run `npm run test:restart`. The first process creates disposable identities, records a terminal moderation decision and joins a lounge, exports all three service stores, and shuts down. A fresh process imports them and signs in again to verify the original UID, reviewer UID, terminal status, two server timestamps and membership. The driver cleans its uniquely allocated `.runtime` subdirectory. Keep real user data out of this test.

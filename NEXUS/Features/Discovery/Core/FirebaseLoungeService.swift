@@ -32,7 +32,7 @@ struct FirebaseLoungeService {
         try check(status)
     }
 
-    private func endpoint(room: String, uid: String?) throws -> URL {
+    func endpoint(room: String, uid: String?) throws -> URL {
         guard room.range(of: #"^[A-Za-z0-9_-]{1,80}$"#, options: .regularExpression) != nil,
               !room.contains(where: { $0.isNewline }) else { throw CaseServiceIssue.invalidInput("Use 1–80 letters, numbers, hyphens or underscores for the room ID.") }
         let root = account.configuration.databaseOrigin.appendingPathComponent("loungePresence")

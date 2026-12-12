@@ -101,6 +101,8 @@ final class FirebaseIdentityService: AccountIdentityService {
     private let now: () -> Date
     private var epoch = UUID()
     private var token: String?
+    private var renewal: (id: UUID, task: Task<Void, Error>)?
+    private var sessionEndHandlers: [UUID: @MainActor () -> Void] = [:]
     private var refreshToken: String?
     private var expiresAt = Date.distantPast
     private(set) var identity: ExternalIdentity?
@@ -143,17 +145,31 @@ final class FirebaseIdentityService: AccountIdentityService {
 
     func signOut() {
         epoch = UUID()
+        renewal?.task.cancel()
+        renewal = nil
         identity = nil
         token = nil
         refreshToken = nil
         expiresAt = .distantPast
+        let callbacks = Array(sessionEndHandlers.values)
+        sessionEndHandlers.removeAll()
+        for callback in callbacks { callback() }
     }
+
+    func onSessionEnd(_ callback: @escaping @MainActor () -> Void) -> UUID {
+        let id = UUID()
+        sessionEndHandlers[id] = callback
+        return id
+    }
+
+    func removeSessionEndHandler(_ id: UUID) { sessionEndHandlers[id] = nil }
 
     /// All Firestore calls use the same transport and an in-memory end-user token.
     func authorized(_ input: URLRequest) async throws -> (Data, Int) {
         guard identity != nil, let url = input.url,
               url.absoluteString.hasPrefix(configuration.firestoreURL.absoluteString + "/") ||
-              url.absoluteString == configuration.firestoreURL.absoluteString + ":commit" else { throw IdentityIssue.signInAgain }
+              url.absoluteString == configuration.firestoreURL.absoluteString + ":commit" ||
+              url.absoluteString == configuration.firestoreURL.absoluteString + ":runQuery" else { throw IdentityIssue.signInAgain }
         return try await authenticated(input, usingQuery: false)
     }
 
@@ -165,9 +181,18 @@ final class FirebaseIdentityService: AccountIdentityService {
         return try await authenticated(input, usingQuery: true)
     }
 
-    private func authenticated(_ input: URLRequest, usingQuery: Bool) async throws -> (Data, Int) {
+    /// Prepare only an authenticated stream to this project's lounge subtree.
+    func preparePresenceStream(_ input: URLRequest, refreshToken: Bool) async throws -> URLRequest {
+        guard identity != nil, let url = input.url, input.httpMethod == "GET",
+              url.absoluteString.hasPrefix(configuration.databaseOrigin.absoluteString + "/loungePresence/") else {
+            throw IdentityIssue.signInAgain
+        }
+        return try await prepared(input, usingQuery: true, forceRefresh: refreshToken).request
+    }
+
+    private func prepared(_ input: URLRequest, usingQuery: Bool, forceRefresh: Bool) async throws -> (request: URLRequest, epoch: UUID) {
         let expected = epoch
-        if expiresAt.timeIntervalSince(now()) < 60 { try await refresh(expected: expected) }
+        if forceRefresh || expiresAt.timeIntervalSince(now()) < 60 { try await renew(expected: expected) }
         try check(expected)
         guard let token else { throw IdentityIssue.signInAgain }
         var request = input
@@ -182,9 +207,19 @@ final class FirebaseIdentityService: AccountIdentityService {
         } else {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
+        return (request, expected)
+    }
+
+    private func authenticated(_ input: URLRequest, usingQuery: Bool) async throws -> (Data, Int) {
+        let (request, expected) = try await prepared(input, usingQuery: usingQuery, forceRefresh: false)
         let (data, status) = try await execute(request)
         try check(expected)
-        if status == 401 && !usingQuery { signOut(); throw IdentityIssue.signInAgain }
+        // A Firestore request already in flight may have used a token that the lounge has since renewed.
+        if status == 401, !usingQuery, let token,
+           request.value(forHTTPHeaderField: "Authorization") == "Bearer \(token)" {
+            signOut()
+            throw IdentityIssue.signInAgain
+        }
         return (data, status)
     }
 
@@ -207,6 +242,20 @@ final class FirebaseIdentityService: AccountIdentityService {
         refreshToken = reply.refreshToken
         expiresAt = now().addingTimeInterval(TimeInterval(reply.expiresIn ?? "") ?? 3600)
         return account
+    }
+
+    /// A reconnect may overlap a foreground write. Both share the same credential exchange.
+    private func renew(expected: UUID) async throws {
+        try check(expected)
+        if let renewal {
+            try await renewal.task.value
+            return
+        }
+        let id = UUID()
+        let task = Task { @MainActor in try await refresh(expected: expected) }
+        renewal = (id, task)
+        defer { if renewal?.id == id { renewal = nil } }
+        try await task.value
     }
 
     private func refresh(expected: UUID) async throws {

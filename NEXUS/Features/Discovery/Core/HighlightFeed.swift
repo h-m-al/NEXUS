@@ -31,34 +31,34 @@ protocol HighlightRepository {
 
 @MainActor
 struct LocalHighlightRepository: HighlightRepository {
-    func fetchHighlights() throws -> [GamingHighlight] {
-        [
-            GamingHighlight(
-                id: "rl-backboard", game: "Rocket League", creator: "OrbitLine",
-                title: "The second touch", summary: "A teammate reads the backboard while the keeper follows the ball.",
-                breakdown: "OrbitLine sends a high pass against the backboard. The keeper jumps early, leaving the rebound for a late runner. Watch the timing of the second car when you recreate the play.",
-                symbol: "soccerball", sampleLikes: 48
-            ),
-            GamingHighlight(
-                id: "val-retake", game: "VALORANT", creator: "Saffron IGL",
-                title: "Five seconds of patience", summary: "Two defenders wait for each other before retaking a site.",
-                breakdown: "The first defender holds cover until the second arrives. A flash clears the close corner and the pair cross together. The decisive move is the pause before they commit.",
-                symbol: "scope", sampleLikes: 63
-            ),
-            GamingHighlight(
-                id: "ow-peel", game: "Overwatch 2", creator: "PulseRelay",
-                title: "A save behind the point", summary: "A tank turns back to protect a support just as the team regroups.",
-                breakdown: "PulseRelay spots a flanker on the support and briefly gives up space on the objective. Both players survive, then return through cover with the rest of their team.",
-                symbol: "shield.lefthalf.filled", sampleLikes: 37
-            ),
-            GamingHighlight(
-                id: "apex-ring", game: "Apex Legends", creator: "DuneScout",
-                title: "The quiet rotation", summary: "A squad takes the long route to reach the final ring with cover.",
-                breakdown: "DuneScout marks a ridge and rotates before the ring closes. By trading an early fight for better positioning, all three teammates reach the final circle together.",
-                symbol: "mountain.2.fill", sampleLikes: 54
-            )
-        ]
-    }
+    func fetchHighlights() throws -> [GamingHighlight] { Self.catalog }
+
+    static let catalog: [GamingHighlight] = [
+        GamingHighlight(
+            id: "rl-backboard", game: "Rocket League", creator: "OrbitLine",
+            title: "The second touch", summary: "A teammate reads the backboard while the keeper follows the ball.",
+            breakdown: "OrbitLine sends a high pass against the backboard. The keeper jumps early, leaving the rebound for a late runner. Watch the timing of the second car when you recreate the play.",
+            symbol: "soccerball", sampleLikes: 48
+        ),
+        GamingHighlight(
+            id: "val-retake", game: "VALORANT", creator: "Saffron IGL",
+            title: "Five seconds of patience", summary: "Two defenders wait for each other before retaking a site.",
+            breakdown: "The first defender holds cover until the second arrives. A flash clears the close corner and the pair cross together. The decisive move is the pause before they commit.",
+            symbol: "scope", sampleLikes: 63
+        ),
+        GamingHighlight(
+            id: "ow-peel", game: "Overwatch 2", creator: "PulseRelay",
+            title: "A save behind the point", summary: "A tank turns back to protect a support just as the team regroups.",
+            breakdown: "PulseRelay spots a flanker on the support and briefly gives up space on the objective. Both players survive, then return through cover with the rest of their team.",
+            symbol: "shield.lefthalf.filled", sampleLikes: 37
+        ),
+        GamingHighlight(
+            id: "apex-ring", game: "Apex Legends", creator: "DuneScout",
+            title: "The quiet rotation", summary: "A squad takes the long route to reach the final ring with cover.",
+            breakdown: "DuneScout marks a ridge and rotates before the ring closes. By trading an early fight for better positioning, all three teammates reach the final circle together.",
+            symbol: "mountain.2.fill", sampleLikes: 54
+        )
+    ]
 }
 
 nonisolated struct HighlightInteractions: Codable, Equatable {
