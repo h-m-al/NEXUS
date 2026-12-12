@@ -94,7 +94,6 @@ final class DemoSessionViewModel {
         do {
             role = try self.service.restoredRole()
         } catch {
-            self.service.end()
             message = "The saved demo role could not be read. Start a new demo session below."
         }
     }

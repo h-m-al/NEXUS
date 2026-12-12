@@ -1,6 +1,9 @@
 import Foundation
+#if SWIFT_PACKAGE
+import NexusPlatformCore
+#endif
 
-nonisolated struct GameLobby: Identifiable {
+nonisolated struct GameLobby: Identifiable, Codable, Equatable {
     let id: String
     let title: String
     let host: String
@@ -41,6 +44,7 @@ nonisolated struct LobbyFilters: Equatable {
     var rank: CommunityRank?
     var language: CommunityLanguage?
     var joinedOnly = false
+    var style: PlayStyle?
 
     func matches(_ lobby: GameLobby, joinedIDs: Set<String>) -> Bool {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -48,6 +52,7 @@ nonisolated struct LobbyFilters: Equatable {
         return (game == nil || game == lobby.game)
             && (rank == nil || rank == lobby.rank)
             && (language == nil || language == lobby.language)
+            && (style == nil || style == lobby.style)
             && (!joinedOnly || joinedIDs.contains(lobby.id))
             && (query.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(query) })
     }
@@ -59,27 +64,31 @@ nonisolated struct LobbyMatch: Identifiable {
     let reasons: [String]
     var id: String { lobby.id }
 
-    init(_ lobby: GameLobby, profile: GamerProfile) {
+    init(_ lobby: GameLobby, preferences: NexusPreferences) {
         self.lobby = lobby
-        var points = 0
-        var explanations: [String] = []
-        if profile.favouriteGames.contains(lobby.game) {
-            points += 4
-            explanations.append("Favourite game")
+        let match = preferences.match(game: lobby.game.rawValue, language: lobby.language.rawValue,
+                                      rank: lobby.rank.rawValue, style: lobby.style.rawValue)
+        score = match.score
+        reasons = match.reasons
+    }
+}
+
+nonisolated struct SquadDraft {
+    var title = ""
+    var goal = ""
+    var game: CommunityGame = .rocketLeague
+    var rank: CommunityRank = .gold
+    var language: CommunityLanguage = .english
+    var style: PlayStyle = .casual
+    var capacity = 4
+
+    func lobby(host: String) throws -> GameLobby {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (3...50).contains(title.count), (5...200).contains(goal.count), (2...16).contains(capacity) else {
+            throw CommunityError.invalidLobby
         }
-        if profile.preferredLanguage == lobby.language {
-            points += 2
-            explanations.append("\(lobby.language.rawValue) language")
-        }
-        if profile.rank == lobby.rank {
-            points += 1
-            explanations.append("\(lobby.rank.rawValue) rank")
-        }
-        if profile.playStyle == lobby.style {
-            points += 1
-            explanations.append("\(lobby.style.rawValue) play")
-        }
-        score = points
-        reasons = explanations
+        return GameLobby(id: "squad-" + UUID().uuidString, title: title, host: host, goal: goal,
+                         game: game, rank: rank, language: language, style: style, occupants: 0, capacity: capacity)
     }
 }

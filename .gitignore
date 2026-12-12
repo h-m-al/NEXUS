@@ -49,3 +49,10 @@ xcuserdata/
 GoogleService-Info.plist
 firebase-adminsdk-*.json
 *-firebase-adminsdk-*.json
+
+# Sprint 2 developer and emulator state
+/Configuration/Local.xcconfig
+node_modules/
+.firebase/
+*-debug.log*
+__pycache__/

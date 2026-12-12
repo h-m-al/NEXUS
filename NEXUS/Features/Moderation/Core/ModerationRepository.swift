@@ -1,11 +1,20 @@
 import Foundation
+#if SWIFT_PACKAGE
+import NexusPlatformCore
+#endif
 
 // A small boundary between UI logic and storage. A Firebase implementation can
 // replace this local demo later; no Firebase connection is claimed in this sprint.
 @MainActor
 protocol ModerationRepository {
     func loadReports() throws -> [ModerationReport]
+    func reportsForReview(cached: [ModerationReport]) throws -> [ModerationReport]
     func saveReports(_ reports: [ModerationReport]) throws
+}
+
+extension ModerationRepository {
+    // A repository with a single in-memory owner can review its loaded snapshot.
+    func reportsForReview(cached: [ModerationReport]) throws -> [ModerationReport] { cached }
 }
 
 nonisolated enum ModerationStorageError: LocalizedError {
@@ -38,16 +47,20 @@ final class LocalModerationRepository: ModerationRepository {
         self.fileManager = fileManager
     }
 
+    // Intake and other scenes can write the file between displaying and submitting a decision.
+    func reportsForReview(cached: [ModerationReport]) throws -> [ModerationReport] { try loadReports() }
+
     func loadReports() throws -> [ModerationReport] {
         let url = try storageURL()
-        if !fileManager.fileExists(atPath: url.path) {
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             let samples = ModerationSampleData.reports()
             try saveReports(samples)
             return samples
         }
 
         // A malformed file produces an error instead of silently replacing data.
-        let data = try Data(contentsOf: url)
         let archive = try JSONDecoder().decode(ModerationArchive.self, from: data)
         guard archive.schemaVersion == 1 else {
             throw ModerationStorageError.unsupportedVersion
@@ -66,7 +79,7 @@ final class LocalModerationRepository: ModerationRepository {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(archive)
-        try data.write(to: url, options: .atomic)
+        try NexusFiles.write(data, to: url)
     }
 
     private func storageURL() throws -> URL {

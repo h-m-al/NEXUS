@@ -7,9 +7,13 @@ struct CoachVerificationView: View {
 
     @Bindable var viewModel: CoachVerificationViewModel
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showsResetConfirmation = false
 
     var body: some View {
+        let metrics = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
         NavigationStack {
             List {
 
@@ -49,7 +53,7 @@ struct CoachVerificationView: View {
                 if viewModel.hasLoaded {
 
                     Section {
-                        HStack(spacing: 8) {
+                        metrics {
 
                             metric(
                                 value: viewModel.pendingCount,
@@ -81,7 +85,7 @@ struct CoachVerificationView: View {
                                     .tag(filter)
                             }
                         }
-                        .pickerStyle(.segmented)
+                        .modifier(ModerationStatusPresentation(usesList: typeSize.isAccessibilitySize))
                         .listRowBackground(NexusTheme.surface)
                         .accessibilityIdentifier("coach.statusFilter")
                     }
@@ -187,7 +191,7 @@ struct CoachVerificationView: View {
                 Button("Cancel", role: .cancel) { }
 
             } message: {
-                Text("This replaces local demo decisions with the original fictional applications.")
+                Text(viewModel.loadFailed ? "A damaged archive can be replaced with fictional applications. A newer format or inaccessible file will be preserved." : "Restore the fictional applications and their original decisions. Other application records will be kept.")
             }
         }
         .tint(NexusTheme.accent)
@@ -225,7 +229,9 @@ struct CoachVerificationView: View {
             NexusTheme.raised,
             in: RoundedRectangle(cornerRadius: 16)
         )
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(value, format: .number))
     }
 
     // MARK: - Application Row
@@ -443,6 +449,9 @@ private struct CoachApplicationDetailView: View {
                             )
                             .listRowBackground(NexusTheme.surface)
 
+                            if let reviewer = application.reviewedBy {
+                                LabeledContent("Recorded by", value: reviewer.capitalized + " demo")
+                            }
                             if let reviewedAt = application.reviewedAt {
                                 LabeledContent("Reviewed") {
                                     Text(

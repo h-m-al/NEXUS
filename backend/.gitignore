@@ -1,0 +1,6 @@
+node_modules/
+.firebase/
+.runtime/
+*-debug.log
+*.log
+firebase-export-*/

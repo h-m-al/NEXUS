@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function isReviewer() { return signedIn() && request.auth.token.get('moderator', false) == true; }
+    function textWithin(value, maximum) {
+      return value is string && value.size() <= maximum && value.matches('(?s).*\\S.*');
+    }
+    function exactly(data, keys) {
+      return data.keys().hasAll(keys) && data.keys().hasOnly(keys);
+    }
+    function newPending(data) {
+      return data.status == 'pending' && data.createdAt == request.time;
+    }
+    function finalReview(ownerUID, outcomes) {
+      let old = resource.data;
+      let next = request.resource.data;
+      return isReviewer() && request.auth.uid != ownerUID && old.status == 'pending'
+          && next.diff(old).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewNote', 'reviewedAt'])
+          && next.status in outcomes && next.reviewedBy == request.auth.uid
+          && next.reviewedAt == request.time && textWithin(next.reviewNote, 500);
+    }
+    match /moderationReports/{id} {
+      allow create: if signedIn() && id.matches('[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}')
+          && exactly(request.resource.data, ['reporterUID', 'subjectID', 'reason', 'evidence', 'status', 'createdAt'])
+          && isOwner(request.resource.data.reporterUID) && newPending(request.resource.data)
+          && textWithin(request.resource.data.subjectID, 180) && textWithin(request.resource.data.reason, 300)
+          && textWithin(request.resource.data.evidence, 4096);
+      allow get: if isReviewer() || isOwner(resource.data.reporterUID);
+      allow list: if isReviewer();
+      allow update: if finalReview(resource.data.reporterUID, ['actioned', 'dismissed']);
+    }
+    match /coachApplications/{uid} {
+      allow create: if isOwner(uid) && request.resource.data.applicantUID == uid
+          && exactly(request.resource.data, ['applicantUID', 'displayName', 'game', 'statement', 'status', 'createdAt'])
+          && newPending(request.resource.data) && textWithin(request.resource.data.displayName, 100)
+          && textWithin(request.resource.data.game, 100) && textWithin(request.resource.data.statement, 1000);
+      allow get: if isReviewer() || isOwner(uid);
+      allow list: if isReviewer();
+      allow update: if finalReview(uid, ['approved', 'rejected']);
+    }
+    match /privatePreferences/{uid} {
+      allow get: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+          && exactly(request.resource.data, ['personalized', 'discoverable', 'acceptsMessages'])
+          && request.resource.data.personalized is bool && request.resource.data.discoverable is bool
+          && request.resource.data.acceptsMessages is bool;
+    }
+    // Directory publication, booking transitions and role changes are trusted-service responsibilities.
+    match /coachDirectory/{id} {
+      allow read: if signedIn() && resource.data.published == true;
+    }
+    match /bookings/{id} {
+      allow get: if signedIn() && (resource.data.playerUID == request.auth.uid || resource.data.coachUID == request.auth.uid);
+    }
+  }
+}

@@ -6,9 +6,13 @@ import SwiftUI
 struct ModerationQueueView: View {
     @Bindable var viewModel: ModerationViewModel
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showsResetConfirmation = false
 
     var body: some View {
+        let metrics = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
         NavigationStack {
             List {
 
@@ -40,7 +44,7 @@ struct ModerationQueueView: View {
                     // MARK: Statistics
 
                     Section {
-                        HStack(alignment: .top, spacing: 12) {
+                        metrics {
                             metric(
                                 value: viewModel.pendingCount,
                                 label: "Open reports"
@@ -71,7 +75,7 @@ struct ModerationQueueView: View {
                                     .tag(filter)
                             }
                         }
-                        .pickerStyle(.segmented)
+                        .modifier(ModerationStatusPresentation(usesList: typeSize.isAccessibilitySize))
                         .accessibilityIdentifier(
                             "moderation.statusFilter"
                         )
@@ -204,7 +208,7 @@ struct ModerationQueueView: View {
                 Button("Cancel", role: .cancel) { }
             } message: {
                 Text(
-                    "This resets fictional reports on this device. It does not affect live accounts."
+                    viewModel.loadFailed ? "A damaged archive can be replaced with fictional reports, losing its submissions. A newer format or inaccessible file will be preserved." : "Restores the fictional examples. Reports submitted by Player and Coach keep their decisions."
                 )
             }
         }
@@ -308,7 +312,22 @@ struct ModerationQueueView: View {
             NexusTheme.raised,
             in: RoundedRectangle(cornerRadius: 16)
         )
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(label))
+        .accessibilityValue(Text(value, format: .number))
+    }
+}
+
+// The list presents each status on its own row at accessibility text sizes.
+struct ModerationStatusPresentation: ViewModifier {
+    let usesList: Bool
+
+    func body(content: Content) -> some View {
+        if usesList {
+            content.pickerStyle(.navigationLink)
+        } else {
+            content.pickerStyle(.segmented)
+        }
     }
 }
 
@@ -338,7 +357,7 @@ private struct ModerationReportRow: View {
                     )
             }
 
-            Text("\(report.kind.title) · \(report.reportedPlayer)")
+            Text("\(report.evidenceKind.title) · \(report.reportedPlayer)")
                 .font(.headline)
                 .foregroundStyle(NexusTheme.text)
 

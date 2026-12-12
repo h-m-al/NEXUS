@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { before, test } from 'node:test'
+import { application, checkEnvironment, decision, erase, list, presence, read, report, signIn, submit, user, write } from './client.mjs'
+
+let player, peer, reviewer
+before(async () => {
+  checkEnvironment()
+  ;[player, peer, reviewer] = await Promise.all([user(), user(), user({ reviewer: true })])
+})
+const reportPath = () => 'moderationReports/' + randomUUID()
+const denied = async p => assert.equal((await p).status, 403)
+const ok = async p => { const result = await p; assert.equal(result.status, 200); return result.body }
+
+test('Firebase Auth signs the same account in and rejects an incorrect password', async () => {
+  const good = await ok(signIn(player.email, player.password))
+  assert.equal(good.localId, player.uid)
+  assert.equal((await signIn(player.email, randomUUID())).status, 400)
+})
+test('reports persist with a server timestamp and a fresh same-user session can read them', async () => {
+  const path = reportPath()
+  await ok(submit(path, player, report(player.uid)))
+  const fresh = await ok(signIn(player.email, player.password))
+  const saved = await ok(read(path, { token: fresh.idToken }))
+  assert.equal(saved.fields.reason.stringValue, 'Spam')
+  assert.ok(saved.fields.createdAt.timestampValue)
+  await denied(read(path, peer))
+  await denied(read(path))
+})
+test('report creation rejects impersonation, extra privilege fields and invalid inputs', async () => {
+  for (const overrides of [{ reporterUID: peer.uid }, { moderator: true }, { status: 'actioned' },
+    { reason: ' \n\t ' }, { evidence: 'x'.repeat(4097) }, { subjectID: '' }, { reason: true }]) {
+    await denied(submit(reportPath(), player, { ...report(player.uid), ...overrides }))
+  }
+  await denied(submit(reportPath(), undefined, report(player.uid)))
+  await denied(submit('moderationReports/invalid', player, report(player.uid)))
+  await denied(write(reportPath(), player, report(player.uid), { exists: false }))
+})
+test('only trusted reviewers can list either queue; ordinary users cannot grant roles', async () => {
+  for (const collection of ['moderationReports', 'coachApplications']) {
+    await ok(list(collection, reviewer))
+    await denied(list(collection, peer))
+    await denied(list(collection))
+  }
+  for (const c of ['roles', 'users', 'auditEvents', 'coachDirectory', 'bookings']) {
+    await denied(write(c + '/' + player.uid, player, { moderator: true, coach: true }))
+  }
+})
+test('reviewer decisions preserve evidence, reviewer identity and terminal status', async () => {
+  for (const status of ['actioned', 'dismissed']) {
+    const path = reportPath()
+    await ok(submit(path, player, report(player.uid)))
+    const original = await ok(read(path, reviewer))
+    await denied(decision(path, player, status))
+    await denied(decision(path, reviewer, status, { reviewedBy: player.uid }))
+    await denied(decision(path, reviewer, status, { evidence: 'altered' }))
+    await denied(decision(path, reviewer, status, { reviewNote: ' ' }))
+    await ok(decision(path, reviewer, status, {}, original.updateTime))
+    const result = await ok(read(path, player))
+    assert.equal(result.fields.evidence.stringValue, original.fields.evidence.stringValue)
+    assert.equal(result.fields.reviewedBy.stringValue, reviewer.uid)
+    assert.equal(result.fields.status.stringValue, status)
+    assert.ok(result.fields.reviewedAt.timestampValue)
+    await denied(decision(path, reviewer, 'dismissed'))
+    await denied(erase(path, reviewer))
+  }
+})
+test('a reviewer cannot adjudicate their own report or their own coach application', async () => {
+  const path = reportPath(), coach = 'coachApplications/' + reviewer.uid
+  await ok(submit(path, reviewer, report(reviewer.uid)))
+  await denied(decision(path, reviewer, 'actioned'))
+  await ok(submit(coach, reviewer, application(reviewer.uid)))
+  await denied(decision(coach, reviewer, 'approved'))
+})
+test('concurrent reviewer decisions result in a single stable terminal decision', async () => {
+  const path = reportPath()
+  await ok(submit(path, player, report(player.uid)))
+  const original = await ok(read(path, reviewer))
+  const responses = await Promise.all(['actioned', 'dismissed'].map(status =>
+    decision(path, reviewer, status, {}, original.updateTime)))
+  assert.equal(responses.filter(r => r.status === 200).length, 1)
+  assert.ok(responses.every(r => [200, 400, 403, 409, 412].includes(r.status)))
+  const current = await ok(read(path, player))
+  assert.ok(['actioned', 'dismissed'].includes(current.fields.status.stringValue))
+})
+test('coach applications use the applicant UID; decisions never mint coach privileges', async () => {
+  for (const status of ['approved', 'rejected']) {
+    const applicant = await user()
+    const path = 'coachApplications/' + applicant.uid
+    await denied(submit(path, peer, application(peer.uid)))
+    await denied(submit(path, applicant, { ...application(applicant.uid), game: '' }))
+    await ok(submit(path, applicant, application(applicant.uid)))
+    await denied(read(path, peer))
+    await denied(decision(path, applicant, status))
+    await denied(decision(path, reviewer, 'actioned'))
+    await ok(decision(path, reviewer, status))
+    const saved = await ok(read(path, applicant))
+    assert.equal(saved.fields.status.stringValue, status)
+    await denied(write('coachDirectory/' + applicant.uid, applicant, { published: true }))
+  }
+})
+test('private preferences accept only the owner and the original three typed fields', async () => {
+  const path = 'privatePreferences/' + player.uid
+  const flags = { personalized: true, discoverable: false, acceptsMessages: true }
+  await ok(write(path, player, flags))
+  await ok(read(path, player))
+  await denied(read(path, peer))
+  await denied(write(path, peer, flags))
+  await denied(write(path, player, { ...flags, moderator: true }))
+  await denied(write(path, player, { ...flags, personalized: 'true' }))
+  await denied(erase(path, player))
+})
+test('Realtime Database authorizes presence in one named lounge and separates it from audio', async () => {
+  const room = 'room-' + randomUUID()
+  await ok(presence(room, player.uid, player, 'PUT', true))
+  assert.deepEqual(await ok(presence(room, null, peer)), { [player.uid]: true })
+  assert.equal((await presence(room, null)).status, 401)
+  assert.equal((await presence(null, null, player)).status, 401)
+  assert.equal((await presence(room, player.uid, peer, 'PUT', true)).status, 401)
+  assert.equal((await presence(room, player.uid, player, 'PUT', false)).status, 401)
+  assert.equal((await presence('bad room', player.uid, player, 'PUT', true)).status, 401)
+  await ok(presence(room, player.uid, player, 'DELETE'))
+  assert.equal(await ok(presence(room, null, player)), null)
+})

@@ -1,4 +1,7 @@
 import Foundation
+#if SWIFT_PACKAGE
+import NexusPlatformCore
+#endif
 
 // MARK: - Repository Protocol
 
@@ -54,15 +57,15 @@ final class LocalCoachVerificationRepository: CoachVerificationRepository {
 
         let url = try storageURL()
 
-        if !fileManager.fileExists(atPath: url.path) {
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             let samples = CoachVerificationSampleData.applications()
 
             try saveApplications(samples)
 
             return samples
         }
-
-        let data = try Data(contentsOf: url)
 
         let archive = try JSONDecoder().decode(
             CoachVerificationArchive.self,
@@ -107,7 +110,7 @@ final class LocalCoachVerificationRepository: CoachVerificationRepository {
 
         let data = try encoder.encode(archive)
 
-        try data.write(to: url, options: .atomic)
+        try NexusFiles.write(data, to: url)
     }
 
     // MARK: - Storage Location

@@ -1,4 +1,7 @@
 import Foundation
+#if SWIFT_PACKAGE
+import NexusPlatformCore
+#endif
 #if canImport(SwiftUI)
 import Observation
 #endif
@@ -158,6 +161,7 @@ final class HighlightFeedViewModel {
                 try store.save(HighlightInteractions(), personaID: personaID)
             }
             load()
+            NotificationCenter.default.post(name: .nexusHighlightAffinityChanged, object: personaID)
         } catch {
             message = "The saved reactions could not be reset. Try again."
         }
@@ -184,8 +188,45 @@ final class HighlightFeedViewModel {
             try store.save(updated, personaID: personaID)
             interactions = updated
             message = nil
+            NotificationCenter.default.post(name: .nexusHighlightAffinityChanged, object: personaID)
         } catch {
             message = "Your change could not be saved. Reload the feed and try again."
         }
+    }
+}
+
+extension Notification.Name {
+    static let nexusHighlightAffinityChanged = Notification.Name("NEXUS.highlightAffinityChanged")
+}
+
+@MainActor
+enum LocalHighlightAffinity {
+    static func games(personaID: String) throws -> [String] {
+        let reactions = try LocalHighlightInteractionStore().load(personaID: personaID)
+        let ids = reactions.liked.union(reactions.saved)
+        let entries = try LocalHighlightRepository().fetchHighlights()
+        return Array(Set(entries.filter { ids.contains($0.id) }.map(\.game))).sorted()
+    }
+}
+
+nonisolated struct RankedHighlight: Identifiable {
+    let entry: GamingHighlight
+    let match: NexusMatch
+    var id: String { entry.id }
+}
+
+extension HighlightFeedViewModel {
+    func ranked(preferences: NexusPreferences, savedOnly: Bool) -> [RankedHighlight] {
+        let ids = interactions.liked.union(interactions.saved)
+        let signals = Array(Set(highlights.filter { ids.contains($0.id) }.map(\.game)))
+        let policy = NexusPreferences(enabled: preferences.enabled, games: preferences.games, rank: preferences.rank,
+                                      language: preferences.language, style: preferences.style, affinityGames: signals)
+        let results = highlights.enumerated().compactMap { index, entry -> (Int, GamingHighlight, NexusMatch)? in
+            guard !savedOnly || interactions.saved.contains(entry.id) else { return nil }
+            return (index, entry, policy.match(game: entry.game))
+        }
+        return results.sorted { a, b in
+            a.2.score == b.2.score ? a.0 < b.0 : a.2.score > b.2.score
+        }.map { RankedHighlight(entry: $0.1, match: $0.2) }
     }
 }

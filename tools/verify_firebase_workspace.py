@@ -1,0 +1,55 @@
+"""Run the actual Swift Firebase clients against a running demo-nexus Emulator Suite."""
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[1]
+AUTH = "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/"
+
+
+class BlockRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def post(path, data, headers=None):
+    request = urllib.request.Request(AUTH + path, data=json.dumps(data).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", **(headers or {})})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), BlockRedirect())
+    try:
+        with opener.open(request, timeout=10) as response:
+            return json.load(response)
+    except (OSError, urllib.error.URLError) as exc:
+        raise SystemExit("Local emulator setup failed. Start Auth, Firestore and Database for demo-nexus first.") from exc
+
+
+def main():
+    scratch = ROOT / ".build"
+    scratch.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as directory:
+        exe = Path(directory) / ("firebase-smoke.exe" if sys.platform == "win32" else "firebase-smoke")
+        core = ROOT / "NEXUS/Features/Discovery/Core"
+        subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "5", str(core / "FirebaseIdentityService.swift"),
+                        str(core / "FirebaseCaseService.swift"), str(core / "FirebaseLoungeService.swift"),
+                        str(ROOT / "tools/FirebaseWorkspaceSmoke.swift"), "-o", str(exe)], check=True, timeout=180)
+        suffix = uuid4().hex
+        reviewer = f"reviewer-{suffix}@example.test"
+        password = secrets.token_urlsafe(24) + "4A"
+        account = post("accounts:signUp?key=demo-local", {"email": reviewer, "password": password, "returnSecureToken": True})
+        # Emulator-only administrative setup. All tested app calls use ordinary end-user tokens.
+        post("projects/demo-nexus/accounts:update", {"localId": account["localId"], "customAttributes": '{"moderator":true}'},
+             {"Authorization": "Bearer owner"})
+        env = dict(os.environ, NEXUS_SMOKE_PLAYER_EMAIL=f"player-{suffix}@example.test",
+                   NEXUS_SMOKE_REVIEWER_EMAIL=reviewer, NEXUS_SMOKE_PASSWORD=password)
+        subprocess.run([str(exe)], env=env, check=True, timeout=90)
+
+
+if __name__ == "__main__":
+    main()

@@ -34,6 +34,7 @@ nonisolated struct CoachApplication: Identifiable, Codable, Equatable, Sendable 
     var status: CoachVerificationStatus
     var reviewedAt: Date? = nil
     var reviewNote: String? = nil
+    var reviewedBy: String? = nil
 }
 
 // MARK: - Fictional Sample Applications
