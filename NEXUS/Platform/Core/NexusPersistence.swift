@@ -16,7 +16,7 @@ public nonisolated enum NexusFiles {
               }) else { throw CocoaError(.fileWriteInvalidFileName) }
         let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                 appropriateFor: nil, create: false)
-        return base.appendingPathComponent("NEXUS-Future", isDirectory: true).appendingPathComponent(filename)
+        return base.appendingPathComponent("NEXUS-Sprint2", isDirectory: true).appendingPathComponent(filename)
     }
 }
 

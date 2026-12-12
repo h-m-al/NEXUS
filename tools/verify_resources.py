@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only checks for NEXUS Future's packaged resources. Run with Python 3.9+."""
+"""Read-only checks for NEXUS Sprint 2's packaged resources. Run with Python 3.9+."""
 import json
 import math
 import plistlib
@@ -84,11 +84,21 @@ def project_settings():
     require(names == {"Debug", "Release"} and len(configs) == 2, "unexpected target configurations")
     for action in ("TestAction", "LaunchAction", "ProfileAction", "AnalyzeAction", "ArchiveAction"):
         require(scheme.find(action).get("buildConfiguration") in names, f"invalid {action} configuration")
+    products = {objects[item]["productName"] for item in target["packageProductDependencies"]}
+    require(products == {"FirebaseCore", "FirebaseAnalyticsCore"}, "unexpected Firebase products")
+    require(len(root["packageReferences"]) == 1 and objects[root["packageReferences"][0]]["requirement"]
+            == {"kind": "exactVersion", "version": "12.6.0"}, "unexpected Firebase SDK requirement")
+    info = plistlib.loads((ROOT / "Configuration/Info.plist").read_bytes())
+    require(info.get("FIREBASE_ANALYTICS_COLLECTION_ENABLED") is False and
+            info.get("GOOGLE_ANALYTICS_IDFV_COLLECTION_ENABLED") is False and
+            info.get("FirebaseAutomaticScreenReportingEnabled") is False, "analytics defaults changed")
+    require((ASSETS / (info["UILaunchScreen"]["UIImageName"] + ".imageset") / "Contents.json").is_file(),
+            "missing branded launch resource")
     for config in configs:
         settings = config["buildSettings"]
         bundle = settings["PRODUCT_BUNDLE_IDENTIFIER"]
         purpose = settings["INFOPLIST_KEY_NSMicrophoneUsageDescription"]
-        require(bundle == "BP.NEXUS.Future" and settings["GENERATE_INFOPLIST_FILE"] == "YES",
+        require(bundle == "BP.NEXUS.Sprint2" and settings["GENERATE_INFOPLIST_FILE"] == "YES",
                 f"{config['name']} app bundle or generated Info.plist changed")
         require("microphone" in purpose.lower() and "device" in purpose.lower(),
                 f"{config['name']} microphone purpose missing")
@@ -103,7 +113,7 @@ def privacy():
                 and "CA92.1" in item["NSPrivacyAccessedAPITypeReasons"] for item in declarations),
             "missing UserDefaults reason CA92.1")
     require(not settings.get("NSPrivacyTracking") and not settings.get("NSPrivacyTrackingDomains"),
-            "tracking declared in this device-local build")
+            "unexpected cross-app tracking declaration")
     print(f"Privacy manifest: valid plist; UserDefaults CA92.1; {len(declarations)} API declaration(s)")
 
 

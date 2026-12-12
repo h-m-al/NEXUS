@@ -6,7 +6,13 @@
 	objectVersion = 110;
 	objects = {
 
+/* Begin PBXBuildFile section */
+        471000000000000000000005 /* FirebaseAnalyticsCore in Frameworks */ = {isa = PBXBuildFile; productRef = 471000000000000000000003; };
+        471000000000000000000006 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = 471000000000000000000004; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
+        471000000000000000000001 /* Sprint2.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Configuration/Sprint2.xcconfig; sourceTree = "<group>"; };
 		37026F4930B95D6B00F4AD67 /* NEXUS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NEXUS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -22,6 +28,8 @@
 		37026F4630B95D6B00F4AD67 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
+				471000000000000000000005,
+				471000000000000000000006,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -30,6 +38,7 @@
 		37026F4030B95D6B00F4AD67 = {
 			isa = PBXGroup;
 			children = (
+				471000000000000000000001,
 				37026F4B30B95D6B00F4AD67 /* NEXUS */,
 				37026F4A30B95D6B00F4AD67 /* Products */,
 			);
@@ -60,6 +69,7 @@
 				37026F4B30B95D6B00F4AD67 /* NEXUS */,
 			);
 			name = NEXUS;
+			packageProductDependencies = (471000000000000000000003, 471000000000000000000004,);
 			productName = NEXUS;
 			productReference = 37026F4930B95D6B00F4AD67 /* NEXUS.app */;
 			productType = "com.apple.product-type.application";
@@ -90,6 +100,7 @@
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 37026F4A30B95D6B00F4AD67 /* Products */;
+			packageReferences = (471000000000000000000002,);
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
@@ -113,6 +124,15 @@
 			);
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+        471000000000000000000002 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/firebase/firebase-ios-sdk.git"; requirement = {kind = exactVersion; version = 12.6.0; }; };
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+        471000000000000000000003 = {isa = XCSwiftPackageProductDependency; package = 471000000000000000000002; productName = FirebaseAnalyticsCore; };
+        471000000000000000000004 = {isa = XCSwiftPackageProductDependency; package = 471000000000000000000002; productName = FirebaseCore; };
+/* End XCSwiftPackageProductDependency section */
 
 /* Begin XCBuildConfiguration section */
 		37026F5230B95D6D00F4AD67 /* Debug configuration for PBXProject "NEXUS" */ = {
@@ -236,6 +256,7 @@
 		};
 		37026F5530B95D6D00F4AD67 /* Debug configuration for PBXNativeTarget "NEXUS" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 471000000000000000000001;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -245,9 +266,10 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "NEXUS Future";
+				INFOPLIST_KEY_CFBundleDisplayName = "NEXUS";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Check your microphone level in a local NEXUS practice lounge. Audio stays on this device.";
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_FILE = Configuration/Info.plist;
+				OTHER_LDFLAGS = ("$(inherited)", "-ObjC",);
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -269,6 +291,7 @@
 		};
 		37026F5630B95D6D00F4AD67 /* Release configuration for PBXNativeTarget "NEXUS" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 471000000000000000000001;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -278,9 +301,10 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "NEXUS Future";
+				INFOPLIST_KEY_CFBundleDisplayName = "NEXUS";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Check your microphone level in a local NEXUS practice lounge. Audio stays on this device.";
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_FILE = Configuration/Info.plist;
+				OTHER_LDFLAGS = ("$(inherited)", "-ObjC",);
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (

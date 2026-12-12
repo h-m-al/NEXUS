@@ -11,7 +11,7 @@ struct ContentView: View {
             DemoWorkspace(role: role, services: services)
                 .id(role)
         } else {
-            DemoAccessView(model: services.session)
+            SprintAccessView(model: services.session)
         }
     }
 }

@@ -49,11 +49,12 @@ struct NexusSettingsView: View {
                 if let error = model.error { Text(error).foregroundStyle(NexusTheme.danger) }
             }
             Section {
+                NavigationLink("Usage data") { AnalyticsPrivacyView() }
                 NavigationLink("About NEXUS") {
                     List {
-                        LabeledContent("Product", value: "NEXUS Future")
+                        LabeledContent("Product", value: "NEXUS Sprint 2")
                         LabeledContent("Mode", value: "On-device demonstration")
-                        Text("Game discovery, squads and coaching for the Bahrain Polytechnic IT8108 project. This build keeps demo activity on the device.")
+                        Text("Game discovery, squads and coaching for the Bahrain Polytechnic IT8108 project. Demo records stay on the device. Connected features and optional usage data have separate controls.")
                     }.navigationTitle("About NEXUS")
                 }
                 Button("Restore default preferences", role: .destructive) { confirmation = .reset }

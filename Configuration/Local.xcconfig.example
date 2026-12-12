@@ -1,0 +1,5 @@
+// Copy to Local.xcconfig for a team-authorized build. Replace only with public identifiers.
+NEXUS_FIREBASE_PROJECT_ID =
+NEXUS_FIREBASE_WEB_API_KEY =
+NEXUS_FIREBASE_DATABASE_URL =
+NEXUS_CLOUDINARY_CLOUD =

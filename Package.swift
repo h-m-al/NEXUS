@@ -3,7 +3,7 @@ import PackageDescription
 
 // Xcode builds the synchronized NEXUS folder as one app. SwiftPM checks the same core files by feature.
 let package = Package(
-    name: "NEXUSFuture",
+    name: "NEXUSSprint2",
     platforms: [.macOS(.v14), .iOS("26.0")],
     targets: [
         .target(name: "NexusPlatformCore", path: "NEXUS/Platform/Core"),

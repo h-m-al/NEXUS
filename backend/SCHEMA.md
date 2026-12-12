@@ -1,0 +1,33 @@
+# Shared service contracts
+
+Field names and collection casing below are the names enforced by `firestore.rules` and `database.rules.json`. Firebase UIDs establish identities. Demo personas and editable profile fields cannot authorize a backend operation.
+
+## Firestore
+
+| Path | Creation fields | Read and review |
+| --- | --- | --- |
+| `moderationReports/{UUID}` | `reporterUID` equals the signed-in UID. `subjectID` 1â€“180, `reason` 1â€“300 and `evidence` 1â€“4096 characters. `status` is `pending`. `createdAt` is server time. | Owner can get a known document. A trusted reviewer can get or list reports and decide `actioned` or `dismissed`. |
+| `coachApplications/{applicantUID}` | `applicantUID` equals both the path and signed-in UID. `displayName` and `game` 1â€“100, `statement` 1â€“1000 characters. `status` is `pending`. `createdAt` is server time. | Owner can get their document. A trusted reviewer can get or list applications and decide `approved` or `rejected`. There is one application document per UID in this release. |
+| `privatePreferences/{uid}` | Exactly three booleans, `personalized`, `discoverable` and `acceptsMessages`. | Owner-only get, create and update. No list or delete. |
+| `coachDirectory/{id}` | The trusted emulator fulfillment command publishes exactly `displayName`, `game` and `published: true` at the approved applicant UID. Application statements and review notes remain private. | Signed-in readers can access published documents. Queries must constrain `published == true`. |
+| `bookings/{id}` | Booking writes are reserved for a trusted service. | A known booking is readable only to its player or coach. There is no client list permission. |
+
+Creation requires exactly the listed fields. All text fields must contain a non-whitespace character. Stronger human moderation, content retention and abuse quotas belong in a trusted service before public release.
+
+**Review transition.** The `moderator` Boolean custom claim comes from the trusted administrator. The reviewer UID must differ from the reporter or applicant UID. Only a pending document can transition, once. Besides the new status, set `reviewedBy` equal to the authenticated reviewer UID, `reviewNote` to 1â€“500 nonblank characters and `reviewedAt` to server time. Sender, evidence, applicant details and creation time are immutable. A client cannot delete a record or award itself a role. The decision fields retain the reviewer and review time in the original document. The operator-only `tools/fulfill-demo-coach.mjs` materializes an approved directory record and issues a distinct `coach: true` claim. A fresh sign-in picks up the role. No separate audit-events service has been deployed.
+
+**REST clients.** Use a Firebase ID token in the Authorization header. For create, use the Firestore `documents:commit` endpoint with `currentDocument.exists=false` and an `updateTransforms` entry with `setToServerValue=REQUEST_TIME` for `createdAt`. Use an update mask for the reviewer fields, the document's last observed `updateTime` as a precondition, and a server timestamp transform for `reviewedAt`. A stale decision should reload the document before retry. List queues with a bounded page size and page token; the server enforces the reviewer claim. Ordinary users read a known report by its UUID and their own application by UID. Missing/unauthorized documents can be indistinguishable for privacy.
+
+## Realtime Database
+
+Path `/loungePresence/{roomID}/{uid}` stores the Boolean `true` while that user is present. Room IDs consist of up to 80 ASCII letters, digits, hyphens or underscores. A signed-in account may read one known room. Only the matching UID may write or remove its entry. The root and the complete room directory are private. There is no ranking, recording or audio payload in this structure. The connected workspace treats this as explicit membership: select Leave to remove the entry. Signing out or stopping the app does not prove a member went offline. A production live-presence display needs a disconnect/expiry strategy and room-specific membership policy if rooms become private.
+
+## Media
+
+A reviewed public clip maps a stable catalog ID to `nexus/sprint2/<catalog-id>` in the Cloudinary `video/upload` namespace. Keep the public cloud name in client configuration and the signed preset and server credentials in the trusted operator environment. Provider-generated `version` identifies a particular upload result. A URL string alone does not establish a live playback test.
+
+## Team-owned follow-on collections
+
+Public user profiles, booking writes, private messages, calendar writes, achievements and user-uploaded clips require a separately reviewed schema before allowing client access. They default to denied in this ruleset. Reuse the client UID, ownership, typed-field, terminal-transition and stale-write patterns where relevant.
+
+[Firestore field rules](https://firebase.google.com/docs/firestore/security/rules-fields) Â· [Realtime Database rules](https://firebase.google.com/docs/database/security/core-syntax)

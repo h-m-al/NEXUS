@@ -15,6 +15,13 @@ struct TacticalClipView: View {
     let activate: () -> Void
     @State private var player: AVPlayer?
     @State private var failed = false
+    @State private var usingCloud = false
+
+    private var remoteURL: URL? {
+        let cloud = ProcessInfo.processInfo.environment["NEXUS_CLOUDINARY_CLOUD"]
+            ?? (Bundle.main.object(forInfoDictionaryKey: "NexusCloudinaryCloud") as? String)
+        return HighlightDelivery.cloudURL(assetID: assetID, cloud: cloud)
+    }
 
     private func resource(_ name: String, _ ext: String) -> URL? {
         Bundle.main.url(forResource: name, withExtension: ext)
@@ -28,17 +35,22 @@ struct TacticalClipView: View {
                 VideoPlayer(player: player)
                     .accessibilityLabel("Tactical animation: \(title)")
                     .onReceive(item.publisher(for: \.status).receive(on: RunLoop.main)) { status in
-                        if status == .failed { stop(); failed = true }
+                        if status == .failed, self.player?.currentItem === item {
+                            stop()
+                            failed = true
+                        }
                     }
             } else {
                 if let poster = UIImage(named: assetID + "-poster.jpg") ?? UIImage(named: "Media/" + assetID + "-poster.jpg") {
                     Image(uiImage: poster).resizable().scaledToFit().accessibilityHidden(true)
                 }
-                if failed {
-                    Button("Retry clip", action: start)
-                        .buttonStyle(.borderedProminent).accessibilityLabel("Clip unavailable. Retry \(title)")
+                if active && failed {
+                    VStack {
+                        Button("Retry clip") { start() }
+                        if usingCloud { Button("Play bundled copy") { start(offline: true) } }
+                    }.buttonStyle(.borderedProminent)
                 } else if active {
-                    Button(action: start) {
+                    Button { start() } label: {
                         Image(systemName: "play.circle.fill")
                             .font(.system(size: 48)).symbolRenderingMode(.palette)
                             .foregroundStyle(.white, Color.black.opacity(0.75)).padding(8)
@@ -68,8 +80,11 @@ struct TacticalClipView: View {
         .onDisappear { stop() }
     }
 
-    private func start() {
-        guard active, let url = resource(assetID, "mp4") else { failed = true; return }
+    private func start(offline: Bool = false) {
+        let remote = offline ? nil : remoteURL
+        usingCloud = remote != nil
+        guard active, let url = remote ?? resource(assetID, "mp4") else { failed = true; return }
+        UsageAnalytics.shared.clipPlaybackRequested()
         failed = false
         activate()
         let next = AVPlayer(url: url)

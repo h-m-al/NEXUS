@@ -74,7 +74,7 @@ def main():
         main_file.write_text(SWIFT, encoding="utf-8")
         binary = folder / ("probe.exe" if sys.platform == "win32" else "probe")
         subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "5",
-                        str(ROOT / "NEXUS/Features/Discovery/Core/EmulatorIdentity.swift"),
+                        str(ROOT / "NEXUS/Features/Discovery/Core/FirebaseIdentityService.swift"),
                         str(main_file), "-o", str(binary)], check=True, timeout=120)
         try:
             server = ThreadingHTTPServer((HOST, PORT), Fixture)

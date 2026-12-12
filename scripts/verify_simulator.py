@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Future simulator app, launch it on two selected devices and optionally zip it."""
+"""Build the Sprint 2 simulator app, launch it on two selected devices and optionally zip it."""
 import argparse
 import hashlib
 import json
@@ -13,7 +13,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BUNDLE_ID = "BP.NEXUS.Future"
+BUNDLE_ID = "BP.NEXUS.Sprint2"
 CLIP_IDS = ("rl-backboard", "val-retake", "ow-peel", "apex-ring")
 
 
@@ -51,6 +51,8 @@ def bundle_contents(app):
                 and "CA92.1" in row.get("NSPrivacyAccessedAPITypeReasons", [])
                 for row in privacy.get("NSPrivacyAccessedAPITypes", [])),
             "Missing app-owned UserDefaults declaration.")
+    require(info.get("UILaunchScreen", {}).get("UIImageName") == "NexusLaunchLogo", "Missing branded launch.")
+    require(info.get("FIREBASE_ANALYTICS_COLLECTION_ENABLED") is False, "Unsafe analytics default.")
     files = ["NEXUS", "Info.plist", "PrivacyInfo.xcprivacy", "Assets.car"]
     for stem in CLIP_IDS:
         for name in (stem + ".mp4", stem + "-poster.jpg"):
@@ -79,7 +81,7 @@ def main():
             "Run in a native Terminal on an Apple silicon Mac with full Xcode.")
     scheme = ROOT / "NEXUS.xcodeproj/xcshareddata/xcschemes/NEXUS.xcscheme"
     require(scheme.is_file() and (ROOT / "NEXUS/PrivacyInfo.xcprivacy").is_file(),
-            "Expected the Future source tree and shared NEXUS scheme.")
+            "Expected the Sprint 2 source tree and shared NEXUS scheme.")
     devices = device_pair(json.loads(output("xcrun", "simctl", "list", "devices", "available", "-j")),
                           args.iphone, args.ipad)
     build = ROOT / "build"
@@ -92,7 +94,6 @@ def main():
     derived = work / "DerivedData"
     run("xcodebuild", "-project", "NEXUS.xcodeproj", "-scheme", "NEXUS", "-configuration", "Debug",
         "-destination", "generic/platform=iOS Simulator", "-derivedDataPath", derived,
-        "-disableAutomaticPackageResolution", "-skipPackageUpdates",
         "CODE_SIGNING_ALLOWED=NO", "ARCHS=arm64", "ONLY_ACTIVE_ARCH=NO", "build")
     app = derived / "Build/Products/Debug-iphonesimulator/NEXUS.app"
     expected = bundle_contents(app)
@@ -108,7 +109,7 @@ def main():
         run("xcrun", "simctl", "install", udid, app)
         run("xcrun", "simctl", "launch", "--terminate-running-process", udid, BUNDLE_ID)
     if args.package:
-        archive = work / "NEXUS-Future-simulator.zip"
+        archive = work / "NEXUS-Sprint2-simulator.zip"
         run("ditto", "-c", "-k", "--norsrc", "--keepParent", app, archive)
         with zipfile.ZipFile(archive) as zipped:
             packaged = set(zipped.namelist())

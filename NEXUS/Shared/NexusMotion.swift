@@ -13,13 +13,16 @@ struct NexusBrandHeader: View {
 
     var body: some View {
         HStack(spacing: 11) {
-            Image("NexusMark").renderingMode(.template).resizable().scaledToFit()
-                .foregroundStyle(NexusTheme.accent)
-                .frame(width: 42, height: 42)
-                .background(NexusTheme.raised, in: RoundedRectangle(cornerRadius: 11))
+            Image("NexusMark").renderingMode(.original).resizable().scaledToFit()
+                .frame(width: 30, height: 30)
+                .frame(width: 48, height: 48)
+                .background(Color(red: 0.11, green: 0.11, blue: 0.12), in: RoundedRectangle(cornerRadius: 12))
                 .scaleEffect(reduced || appeared ? 1 : 0.87)
                 .accessibilityHidden(true)
-            Text("NEXUS").font(.title3.weight(.heavy)).tracking(2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("NEXUS").font(.title.bold())
+                Text("Good company. Better games.").font(.subheadline).foregroundStyle(NexusTheme.secondary)
+            }
         }
         .onAppear { withAnimation(NexusMotion.response(reduced: reduced)) { appeared = true } }
     }

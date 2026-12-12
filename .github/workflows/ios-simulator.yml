@@ -1,4 +1,4 @@
-name: NEXUS simulator build
+name: NEXUS Sprint 2 simulator build
 
 # Preparing this file locally does not start a build.
 # First run: after owner approval, push this branch with [ios-build] in
@@ -7,7 +7,7 @@ name: NEXUS simulator build
 on:
   push:
     branches:
-      - sprint1/almeshari-moderation
+      - sprint2/integration
   workflow_dispatch:
 
 permissions:
@@ -20,7 +20,7 @@ concurrency:
 jobs:
   simulator:
     if: >-
-      github.ref == 'refs/heads/sprint1/almeshari-moderation' &&
+      github.ref == 'refs/heads/sprint2/integration' &&
       (github.event_name == 'workflow_dispatch' ||
        contains(github.event.head_commit.message, '[ios-build]'))
     runs-on: xcode-27
@@ -91,6 +91,11 @@ jobs:
           print('Bundle:', info.get('CFBundleIdentifier'))
           print('Minimum OS:', info.get('MinimumOSVersion'))
           print('Platforms:', platforms)
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          from scripts.verify_simulator import bundle_contents
+          bundle_contents(Path('build/DerivedData/Build/Products/Debug-iphonesimulator/NEXUS.app'))
           PY
           ditto -c -k --keepParent "$APP" build/artifacts/NEXUS-simulator.zip
           unzip -tq build/artifacts/NEXUS-simulator.zip
