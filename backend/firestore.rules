@@ -4,6 +4,15 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
     function isReviewer() { return signedIn() && request.auth.token.get('moderator', false) == true; }
+    function isUUID(id) {
+      return id.matches('[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}');
+    }
+    function validCoachID(value) {
+      return value is string && value.size() >= 1 && value.size() <= 128 && value.matches('[A-Za-z0-9_-]+');
+    }
+    function validSlotStart(epoch) {
+      return epoch is int && epoch > 0 && epoch % 900 == 0 && epoch * 1000 > request.time.toMillis();
+    }
     function textWithin(value, maximum) {
       return value is string && value.size() <= maximum && value.matches('(?s).*\\S.*');
     }
@@ -21,8 +30,34 @@ service cloud.firestore {
           && next.status in outcomes && next.reviewedBy == request.auth.uid
           && next.reviewedAt == request.time && textWithin(next.reviewNote, 500);
     }
+    function lockMatches(coachUID, bucketEpoch, bookingID, playerUID, startEpoch) {
+      let lock = getAfter(/databases/$(database)/documents/slotLocks/$(coachUID + '__' + string(bucketEpoch))).data;
+      return lock.bookingID == bookingID
+          && lock.coachUID == coachUID
+          && lock.playerUID == playerUID
+          && lock.startEpoch == startEpoch
+          && lock.bucketEpoch == bucketEpoch
+          && lock.createdAt == request.time;
+    }
+    function allLocksHeld(data, bookingID) {
+      return lockMatches(data.coachUID, data.startEpoch, bookingID, data.playerUID, data.startEpoch)
+          && lockMatches(data.coachUID, data.startEpoch + 900, bookingID, data.playerUID, data.startEpoch)
+          && (data.minutes < 45 || lockMatches(data.coachUID, data.startEpoch + 1800, bookingID, data.playerUID, data.startEpoch))
+          && (data.minutes < 60 || lockMatches(data.coachUID, data.startEpoch + 2700, bookingID, data.playerUID, data.startEpoch));
+    }
+    function lockBelongsToBooking(lock) {
+      let booking = getAfter(/databases/$(database)/documents/bookings/$(lock.bookingID)).data;
+      return booking.requestID == lock.bookingID
+          && booking.coachUID == lock.coachUID
+          && booking.playerUID == lock.playerUID
+          && booking.startEpoch == lock.startEpoch
+          && booking.minutes in [30, 45, 60]
+          && lock.bucketEpoch >= booking.startEpoch
+          && lock.bucketEpoch < booking.startEpoch + booking.minutes * 60
+          && booking.createdAt == request.time;
+    }
     match /moderationReports/{id} {
-      allow create: if signedIn() && id.matches('[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}')
+      allow create: if signedIn() && isUUID(id)
           && exactly(request.resource.data, ['reporterUID', 'subjectID', 'reason', 'evidence', 'status', 'createdAt'])
           && isOwner(request.resource.data.reporterUID) && newPending(request.resource.data)
           && textWithin(request.resource.data.subjectID, 180) && textWithin(request.resource.data.reason, 300)
@@ -47,12 +82,41 @@ service cloud.firestore {
           && request.resource.data.personalized is bool && request.resource.data.discoverable is bool
           && request.resource.data.acceptsMessages is bool;
     }
-    // Directory publication, booking transitions and role changes are trusted-service responsibilities.
+    // Directory publication and role changes remain trusted-service responsibilities.
     match /coachDirectory/{id} {
       allow read: if signedIn() && resource.data.published == true;
     }
+    // Coaching bookings are created only atomically alongside canonical 15-minute slotLocks.
     match /bookings/{id} {
       allow get: if signedIn() && (resource.data.playerUID == request.auth.uid || resource.data.coachUID == request.auth.uid);
+      allow create: if signedIn() && isUUID(id)
+          && exactly(request.resource.data, ['requestID', 'coachUID', 'playerUID', 'slotID', 'startEpoch', 'minutes', 'focus', 'status', 'createdAt'])
+          && request.resource.data.requestID == id
+          && isOwner(request.resource.data.playerUID)
+          && validCoachID(request.resource.data.coachUID)
+          && request.resource.data.coachUID != request.auth.uid
+          && textWithin(request.resource.data.slotID, 128)
+          && validSlotStart(request.resource.data.startEpoch)
+          && request.resource.data.minutes is int
+          && request.resource.data.minutes in [30, 45, 60]
+          && textWithin(request.resource.data.focus, 160)
+          && request.resource.data.status == 'requested'
+          && request.resource.data.createdAt == request.time
+          && allLocksHeld(request.resource.data, id);
+    }
+    match /slotLocks/{lockID} {
+      allow create: if signedIn()
+          && exactly(request.resource.data, ['bookingID', 'coachUID', 'playerUID', 'startEpoch', 'bucketEpoch', 'createdAt'])
+          && isUUID(request.resource.data.bookingID)
+          && validCoachID(request.resource.data.coachUID)
+          && request.resource.data.coachUID != request.auth.uid
+          && isOwner(request.resource.data.playerUID)
+          && validSlotStart(request.resource.data.startEpoch)
+          && request.resource.data.bucketEpoch is int
+          && request.resource.data.bucketEpoch % 900 == 0
+          && lockID == request.resource.data.coachUID + '__' + string(request.resource.data.bucketEpoch)
+          && request.resource.data.createdAt == request.time
+          && lockBelongsToBooking(request.resource.data);
     }
   }
 }
