@@ -97,6 +97,57 @@ struct MailboxWorkflowTests {
             }
         }
     }
+
+    @Test func senderSeesReadReceiptOnlyAfterRecipientOpensAndPreservesOriginalTimestamp() throws {
+        try withSocialArchive { file in
+            var clock = Date(timeIntervalSince1970: 1_765_500_000)
+            let player = LocalMailboxService(personaID: "player", fileURL: file, now: { clock })
+            let coach = LocalMailboxService(personaID: "coach", fileURL: file, now: { clock })
+
+            try player.send("Review clip 2?")
+            let beforeOpen = try #require(player.thread().messages.first)
+            #expect(!beforeOpen.isRead)
+            #expect(beforeOpen.readAt == nil)
+            #expect(!beforeOpen.showsReadReceipt(to: .player))
+
+            clock = clock.addingTimeInterval(60)
+            try player.markReceivedMessagesRead()
+            #expect(try player.thread().messages.first?.readAt == nil)
+
+            let firstOpenTime = clock.addingTimeInterval(120)
+            clock = firstOpenTime
+            try coach.markReceivedMessagesRead()
+
+            let afterOpen = try #require(LocalMailboxService(personaID: "player", fileURL: file).thread().messages.first)
+            #expect(afterOpen.isRead)
+            #expect(afterOpen.readAt == firstOpenTime)
+            #expect(afterOpen.showsReadReceipt(to: .player))
+
+            clock = firstOpenTime.addingTimeInterval(300)
+            try coach.markReceivedMessagesRead()
+            let afterRetry = try #require(player.thread().messages.first)
+            #expect(afterRetry.readAt == firstOpenTime)
+        }
+    }
+
+    @Test func thirdIdentityCannotReadOrAcknowledgeAndLegacyArchiveLoads() throws {
+        try withSocialArchive { file in
+            let player = LocalMailboxService(personaID: "player", fileURL: file)
+            let admin = LocalMailboxService(personaID: "admin", fileURL: file)
+            try player.send("Keep private")
+            #expect(throws: SocialError.invalidPersona) { _ = try admin.thread() }
+            #expect(throws: SocialError.invalidPersona) { try admin.markReceivedMessagesRead() }
+            #expect(try player.thread().messages.first?.readAt == nil)
+
+            let legacyJSON = #"{"version":1,"messages":[{"id":"11111111-1111-1111-1111-111111111111","sender":"player","recipient":"coach","sentAt":0,"text":"Legacy message","isRead":true}],"blockedBy":[]}"#
+            try Data(legacyJSON.utf8).write(to: file)
+            let loaded = try #require(player.thread().messages.first)
+            #expect(loaded.text == "Legacy message")
+            #expect(loaded.isRead)
+            #expect(loaded.readAt == nil)
+            #expect(loaded.showsReadReceipt(to: .player))
+        }
+    }
 }
 
 @MainActor

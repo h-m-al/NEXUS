@@ -54,5 +54,25 @@ service cloud.firestore {
     match /bookings/{id} {
       allow get: if signedIn() && (resource.data.playerUID == request.auth.uid || resource.data.coachUID == request.auth.uid);
     }
+    match /directMessages/{id} {
+      allow create: if signedIn()
+          && id.matches('[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}')
+          && exactly(request.resource.data, ['threadID', 'senderUID', 'recipientUID', 'body', 'sentAt'])
+          && isOwner(request.resource.data.senderUID)
+          && textWithin(request.resource.data.recipientUID, 128)
+          && request.resource.data.recipientUID != request.auth.uid
+          && textWithin(request.resource.data.threadID, 120)
+          && textWithin(request.resource.data.body, 2000)
+          && request.resource.data.sentAt == request.time;
+      allow get: if signedIn()
+          && (resource.data.senderUID == request.auth.uid || resource.data.recipientUID == request.auth.uid);
+      allow update: if signedIn()
+          && resource.data.recipientUID == request.auth.uid
+          && !resource.data.keys().hasAny(['readAt', 'readBy'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt', 'readBy'])
+          && request.resource.data.keys().hasAll(['readAt', 'readBy'])
+          && request.resource.data.readBy == request.auth.uid
+          && request.resource.data.readAt == request.time;
+    }
   }
 }
