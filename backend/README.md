@@ -36,6 +36,8 @@ To exercise private squad preferences with the Swift app clients, start the same
 
 With the same Swift emulator flag enabled, run `swift test --filter ConnectedHighlightJourneyTests` for private likes, bookmarks and a catalog clip report resolved by a separate moderator.
 
+With the emulator flag enabled, `swift test --filter ConnectedSquadJourneyTests` races two accounts for the last place in Bahrain doubles and checks the linked lounge after a player leaves the squad. Use a fresh emulator suite or an empty Bahrain doubles roster.
+
 ## Cold recovery check
 
 Stop any manual emulator session, then run `npm run test:restart`. The first process creates disposable identities, records a terminal moderation decision and joins a lounge, exports all three service stores, and shuts down. A fresh process imports them and signs in again to verify the original UID, reviewer UID, terminal status, two server timestamps and membership. The driver cleans its uniquely allocated `.runtime` subdirectory. Keep real user data out of this test.

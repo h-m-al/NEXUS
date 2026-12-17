@@ -3,13 +3,15 @@ import SwiftUI
 @MainActor
 struct FirebasePreferencesForm: View {
     let model: FirebaseWorkspaceModel
+    var showSettings = true
     let openRoom: (String) -> Void
+    @State private var selectedSquad: GameLobby?
     @State private var saved: PrivatePreferencesRecord?
     @State private var draft = SquadPreferences()
 
     var body: some View {
-        Section("Profile & privacy") {
-            if let saved {
+        Section(showSettings ? "Profile & privacy" : "Squad finder") {
+            if showSettings, let saved {
                 Toggle("Personalize squad suggestions", isOn: $draft.personalized)
                 Picker("Favourite game", selection: $draft.favouriteGame) {
                     Text("No preference").tag(String?.none)
@@ -29,23 +31,26 @@ struct FirebasePreferencesForm: View {
         }
         .task { if saved == nil { reload() } }
 
-        if let saved {
+        if let selectedSquad {
+            FirebaseSquadDetail(model: model, squad: selectedSquad, back: { self.selectedSquad = nil }, openRoom: openRoom)
+                .id(selectedSquad.id)
+        } else if let saved {
             Section {
                 ForEach(LobbyMatch.catalog(using: saved.squad.matching)) { match in
                     Button {
-                        openRoom(LoungeRoom.squad(match.lobby).id)
+                        selectedSquad = match.lobby
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(match.lobby.title).font(.headline)
                             Text(([match.lobby.game.rawValue] + match.reasons).joined(separator: " · "))
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
-                    }.accessibilityHint("Open this lounge and see its members")
+                    }.accessibilityHint("View the squad and its available seats")
                 }
             } header: {
-                Text(saved.squad.personalized ? "Recommended squad lounges" : "Squad lounges")
+                Text(saved.squad.personalized ? "Recommended squads" : "Squads")
             } footer: {
-                Text("Choose a lounge from the squad catalog to see its current members.")
+                Text("Choose a squad to see its available seats. Members can open its lounge.")
             }
         }
     }

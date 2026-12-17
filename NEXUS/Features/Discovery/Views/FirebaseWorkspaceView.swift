@@ -130,6 +130,7 @@ private struct FirebaseAccountDesk: View {
         case lounge = "Lounge membership", sessions = "Coaching sessions", review = "Review queue"
         case messages = "Messages", gamer = "Gamer profile", profile = "Squads & preferences"
         case highlights = "Highlights"
+        case squads = "Squad finder"
     }
     let model: FirebaseWorkspaceModel
     let account: ExternalIdentity
@@ -227,8 +228,8 @@ private struct FirebaseAccountDesk: View {
                 reportID = UUID()
                 area = .report
             }
-        case .profile:
-            FirebasePreferencesForm(model: model) { room in
+        case .profile, .squads:
+            FirebasePreferencesForm(model: model, showSettings: area == .profile) { room in
                 selectedRoom = room
                 area = .lounge
             }

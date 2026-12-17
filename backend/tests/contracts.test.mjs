@@ -124,6 +124,22 @@ test('coach applications use the applicant UID; decisions never mint coach privi
     await denied(write('coachDirectory/' + applicant.uid, applicant, { published: true }))
   }
 })
+test('squad rosters allow only self-membership and reject invalid IDs or owner impersonation', async () => {
+  const path = 'squadRosters/ow-dive'
+  await denied(read(path))
+  await denied(list('squadRosters', player))
+  await denied(write('squadRosters/unknown', player, { members: [player.uid] }))
+  await denied(write(path, player, { members: [peer.uid] }))
+  await ok(write(path, player, { members: [player.uid] }))
+  await denied(write(path, player, { members: [player.uid, peer.uid] }))
+  await denied(write(path, player, { members: [player.uid, player.uid] }))
+  await ok(write(path, peer, { members: [player.uid, peer.uid] }))
+  await denied(write(path, reviewer, { members: [peer.uid] }))
+  await denied(write(path, peer, { members: [peer.uid] }))
+  await denied(erase(path, player))
+  await ok(write(path, peer, { members: [player.uid] }))
+  await ok(write(path, player, { members: [] }))
+})
 test('highlight reactions belong to the viewer and refer only to playable catalog clips', async () => {
   const collection = 'privateHighlightReactions/' + player.uid + '/clips'
   const path = collection + '/ow-peel'

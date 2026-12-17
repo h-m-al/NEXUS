@@ -48,6 +48,7 @@ export async function user({ reviewer = false } = {}) {
 }
 
 function firestoreValue(value) {
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(firestoreValue) } }
   if (typeof value === 'boolean') return { booleanValue: value }
   if (typeof value === 'number') return { integerValue: String(value) }
   return { stringValue: value }
