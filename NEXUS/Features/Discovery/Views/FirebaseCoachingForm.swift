@@ -1,0 +1,198 @@
+import SwiftUI
+
+@MainActor
+struct FirebaseCoachingForm: View {
+    let model: FirebaseWorkspaceModel
+    let account: ExternalIdentity
+
+    private enum Page: String, CaseIterable {
+        case browse = "Browse coaches", mine = "My sessions", desk = "Coach dashboard"
+    }
+    @State private var page = Page.browse
+    @State private var coaches: [FirebaseBookingService.Coach] = []
+    @State private var coach: FirebaseBookingService.Coach?
+    @State private var openings: [FirebaseBookingService.Opening] = []
+    @State private var opening: FirebaseBookingService.Opening?
+    @State private var sessions: [ConnectedBooking] = []
+    @State private var search = ""
+    @State private var focus = ""
+    @State private var requestID = UUID()
+    @State private var confirming = false
+    @State private var publishDate = Date.now.addingTimeInterval(86400)
+    @State private var minutes = 45
+    @State private var cancelBooking: ConnectedBooking?
+    @State private var loaded = false
+
+    var body: some View {
+        Section {
+            Picker("Coaching", selection: $page) {
+                ForEach(Page.allCases.filter { $0 != .desk || account.isCoach }, id: \.self) {
+                    Text($0.rawValue).tag($0)
+                }
+            }
+            Button("Refresh", systemImage: "arrow.clockwise") { refresh() }
+        }
+        .onAppear { refresh() }
+        .onChange(of: page) { _, _ in
+            loaded = false; sessions = []; openings = []; coach = nil; resetRequest(); refresh()
+        }
+
+        if page == .browse {
+            browser
+        } else {
+            if page == .desk { availability }
+            Section(page == .desk ? "Booking requests and sessions" : "My sessions") {
+                if loaded && sessions.isEmpty { Text("No sessions yet.").foregroundStyle(.secondary) }
+                ForEach(sessions) { booking in sessionRow(booking) }
+            }
+            .confirmationDialog("Cancel this session?", isPresented: Binding(
+                get: { cancelBooking != nil }, set: { if !$0 { cancelBooking = nil } }),
+                presenting: cancelBooking) { booking in
+                    Button("Cancel session", role: .destructive) { change(booking, .cancel) }
+                } message: { _ in Text("The opening will be available to book again.") }
+        }
+    }
+
+    @ViewBuilder private var browser: some View {
+        if let coach {
+            Section(coach.name) {
+                Label(coach.game, systemImage: "gamecontroller")
+                Button("Back to coaches") {
+                    self.coach = nil; openings = []; resetRequest(); refresh()
+                }
+            }
+            Section("Choose an opening") {
+                if loaded && openings.isEmpty { Text("No upcoming openings.").foregroundStyle(.secondary) }
+                ForEach(openings) { item in
+                    Button {
+                        if opening != item { opening = item; requestID = UUID() }
+                    } label: {
+                        Label(slotLabel(item), systemImage: opening == item ? "checkmark.circle.fill" : "circle")
+                    }
+                }
+            }
+            if let opening {
+                Section("Training focus") {
+                    TextField("What would you like to practise?", text: $focus, axis: .vertical)
+                        .onChange(of: focus) { _, _ in requestID = UUID() }
+                    Button("Confirm booking") { confirming = true }
+                        .disabled(focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || focus.unicodeScalars.count > 160)
+                }
+                .confirmationDialog("Confirm booking", isPresented: $confirming, titleVisibility: .visible) {
+                    Button("Send booking request") {
+                        model.perform {
+                            _ = try await model.bookings.reserve(requestID: requestID, coachUID: coach.id,
+                                slotID: opening.id, start: opening.start, minutes: opening.minutes, focus: focus)
+                            resetRequest(); self.coach = nil; page = .mine
+                            return "Booking requested. Your coach can now confirm it."
+                        }
+                    }
+                } message: { Text("\(coach.name) · \(slotLabel(opening))\n\(focus)") }
+            }
+        } else {
+            Section("Coach marketplace") {
+                TextField("Search coach or game", text: $search)
+                let visible = coaches.filter {
+                    $0.id != account.userID && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)
+                        || $0.game.localizedCaseInsensitiveContains(search))
+                }
+                if loaded && visible.isEmpty { Text("No matching coaches.").foregroundStyle(.secondary) }
+                ForEach(visible) { item in
+                    Button {
+                        coach = item; loaded = false; openings = []; resetRequest(); refresh()
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Label(item.name, systemImage: "checkmark.seal")
+                            Text(item.game).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var availability: some View {
+        Section("Availability") {
+            DatePicker("Start time", selection: $publishDate, in: Date.now...)
+            Picker("Duration", selection: $minutes) {
+                ForEach([30, 45, 60], id: \.self) { Text("\($0) minutes").tag($0) }
+            }
+            let start = Date(timeIntervalSince1970: ceil(publishDate.timeIntervalSince1970 / 900) * 900)
+            Text("Time zone: " + TimeZone.current.identifier).font(.footnote).foregroundStyle(.secondary)
+            Button("Publish \(start.formatted(date: .abbreviated, time: .shortened))") {
+                model.perform {
+                    try await model.bookings.publish(start: start, minutes: minutes)
+                    openings = try await model.bookings.openings(coach: account.userID)
+                    return "Opening published."
+                }
+            }
+            ForEach(openings) { item in
+                HStack {
+                    Text(slotLabel(item))
+                    Spacer()
+                    Button("Withdraw") {
+                        model.perform {
+                            try await model.bookings.withdraw(opening: item)
+                            openings.removeAll { $0.id == item.id }
+                            return "Opening withdrawn."
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func sessionRow(_ booking: ConnectedBooking) -> some View {
+        let date = Date(timeIntervalSince1970: Double(booking.startEpoch))
+        let other = page == .desk ? booking.playerUID : booking.coachUID
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(booking.focus).font(.headline)
+            Text("\(date.formatted(date: .abbreviated, time: .shortened)) · \(booking.minutes) minutes")
+            Text(page == .desk ? "Player " + other : "Coach " + (coaches.first { $0.id == other }?.name ?? other))
+                .font(.footnote).foregroundStyle(.secondary)
+            Text(booking.status == "requested" ? (date <= .now ? "Request expired" : "Pending coach confirmation") : booking.status.capitalized)
+                .font(.subheadline.weight(.semibold)).accessibilityLabel("Status: " + booking.status)
+            if page == .desk && booking.status == "requested" && date > .now {
+                Button("Accept request") { change(booking, .confirm) }.buttonStyle(.borderedProminent)
+            }
+            if page == .desk && booking.status == "confirmed" && date.addingTimeInterval(Double(booking.minutes * 60)) <= .now {
+                Button("Mark completed") { change(booking, .complete) }.buttonStyle(.bordered)
+            }
+            if ["requested", "confirmed"].contains(booking.status) && date > .now {
+                Button("Cancel session", role: .destructive) { cancelBooking = booking }.buttonStyle(.bordered)
+            }
+        }.padding(.vertical, 4)
+    }
+
+    private func slotLabel(_ item: FirebaseBookingService.Opening) -> String {
+        "\(item.start.formatted(date: .abbreviated, time: .shortened)) · \(item.minutes) minutes"
+    }
+
+    private func resetRequest() {
+        opening = nil; focus = ""; requestID = UUID(); confirming = false
+    }
+
+    private func change(_ booking: ConnectedBooking, _ action: FirebaseBookingService.Action) {
+        model.perform {
+            let saved = try await model.bookings.change(booking, to: action)
+            if let index = sessions.firstIndex(where: { $0.id == saved.id }) { sessions[index] = saved }
+            if action == .cancel && page == .desk { openings = try await model.bookings.openings(coach: account.userID) }
+            return "Session \(saved.status)."
+        }
+    }
+
+    private func refresh() {
+        model.perform {
+            if page == .browse, let coach {
+                openings = try await model.bookings.openings(coach: coach.id)
+                if let opening, !openings.contains(opening) { resetRequest() }
+            } else {
+                coaches = try await model.bookings.coaches()
+                if page != .browse { sessions = try await model.bookings.sessions(asCoach: page == .desk) }
+                if page == .desk { openings = try await model.bookings.openings(coach: account.userID) }
+            }
+            loaded = true
+            return nil
+        }
+    }
+}

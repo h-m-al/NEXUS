@@ -1,0 +1,56 @@
+import Foundation
+
+@main
+struct FirebaseBookingSmoke {
+    struct CheckFailed: Error { let description: String }
+    static func check(_ ok: Bool, _ description: String) throws {
+        guard ok else { throw CheckFailed(description: description) }
+        print("PASS " + description)
+    }
+
+    @MainActor static func main() async throws {
+        let env = ProcessInfo.processInfo.environment
+        func required(_ name: String) throws -> String {
+            guard let value = env[name] else { throw CheckFailed(description: "Missing " + name) }
+            return value
+        }
+        let coachAccount = FirebaseIdentityService(configuration: .emulator)
+        let playerAccount = FirebaseIdentityService(configuration: .emulator)
+        let otherAccount = FirebaseIdentityService(configuration: .emulator)
+        let coachIdentity = try await coachAccount.signIn(email: required("NEXUS_COACH_EMAIL"), password: required("NEXUS_COACH_PASSWORD"))
+        let playerMail = try required("NEXUS_PLAYER_EMAIL"), password = try required("NEXUS_PLAYER_PASSWORD")
+        _ = try await playerAccount.signIn(email: playerMail, password: password)
+        _ = try await otherAccount.signIn(email: required("NEXUS_OTHER_EMAIL"), password: required("NEXUS_OTHER_PASSWORD"))
+        let coach = FirebaseBookingService(account: coachAccount), player = FirebaseBookingService(account: playerAccount)
+        let other = FirebaseBookingService(account: otherAccount), uid = coachIdentity.userID
+        let start = Date(timeIntervalSince1970: ceil(Date.now.addingTimeInterval(86400).timeIntervalSince1970 / 900) * 900)
+        try await coach.publish(start: start, minutes: 60)
+        try check(try await player.coaches().contains { $0.id == uid }, "Player finds the approved coach in the marketplace")
+        guard let slot = try await player.openings(coach: uid).first(where: { $0.start == start }) else {
+            throw CheckFailed(description: "Published opening missing")
+        }
+        let request = UUID()
+        let result = try await player.reserve(requestID: request, coachUID: uid, slotID: slot.id, start: start, minutes: slot.minutes, focus: "VOD review")
+        let again = try await player.reserve(requestID: request, coachUID: uid, slotID: slot.id, start: start, minutes: slot.minutes, focus: "VOD review")
+        try check(result.booking.status == "requested" && again.replayed && result.booking == again.booking, "Player requests a published hour and retry returns the same receipt")
+        guard let pending = try await coach.sessions(asCoach: true).first(where: { $0 == result.booking }) else {
+            throw CheckFailed(description: "Coach did not receive the request")
+        }
+        let accepted = try await coach.change(pending, to: .confirm)
+        playerAccount.signOut()
+        _ = try await playerAccount.signIn(email: playerMail, password: password)
+        let playerSessions = try await player.sessions(asCoach: false), coachSessions = try await coach.sessions(asCoach: true)
+        try check(accepted.status == "confirmed" && playerSessions.contains(accepted) && coachSessions.contains(accepted),
+                  "After fresh sign-in, coach and player see the same confirmed session, time and focus")
+        do {
+            _ = try await other.booking(id: accepted.id)
+            throw CheckFailed(description: "Unrelated account saw a booking")
+        } catch BookingServiceIssue.denied {}
+        try check(try await other.sessions(asCoach: false).isEmpty, "Unrelated account cannot see either participant’s session")
+        let cancelled = try await player.change(accepted, to: .cancel)
+        let reopened = try await other.openings(coach: uid)
+        try check(cancelled.status == "cancelled" && reopened.contains(slot), "Player cancellation reopens the full hour")
+        let next = try await other.reserve(requestID: UUID(), coachUID: uid, slotID: slot.id, start: start, minutes: 60, focus: "Aim training")
+        try check(next.booking.id != accepted.id && next.booking.status == "requested", "Another player can book the released time")
+    }
+}

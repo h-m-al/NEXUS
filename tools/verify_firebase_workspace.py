@@ -34,8 +34,11 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--review-queue", action="store_true", help="run the individual moderation and verification probe")
+    parser.add_argument("--booking", action="store_true", help="run the two-account Swift booking journey")
     args = parser.parse_args()
     source = "IndividualReviewQueueSmoke.swift" if args.review_queue else "FirebaseWorkspaceSmoke.swift"
+    if args.booking:
+        source = "FirebaseBookingSmoke.swift"
     scratch = ROOT / ".build"
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch) as directory:
@@ -43,7 +46,10 @@ def main():
         core = ROOT / "NEXUS/Features/Discovery/Core"
         subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "5", str(core / "FirebaseIdentityService.swift"),
                         str(core / "FirebaseCaseService.swift"), str(core / "FirebaseLoungeService.swift"),
-                        str(ROOT / "tools" / source), "-o", str(exe)], check=True, timeout=180)
+                        str(core / "FirebaseBookingService.swift"), str(ROOT / "tools" / source), "-o", str(exe)], check=True, timeout=180)
+        if args.booking:
+            subprocess.run(["node", str(ROOT / "backend/tools/run-booking-probe.mjs"), str(exe)], check=True, timeout=130)
+            return
         suffix = uuid4().hex
         reviewer = f"reviewer-{suffix}@example.test"
         password = secrets.token_urlsafe(24) + "4A"

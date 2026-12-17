@@ -125,7 +125,7 @@ private struct FirebaseAccessForm: View {
 
 @MainActor
 private struct FirebaseAccountDesk: View {
-    enum Area: String, CaseIterable { case report = "Report content", coach = "Coach application", receipt = "Check a report", lounge = "Lounge membership", review = "Review queue" }
+    enum Area: String, CaseIterable { case report = "Report content", coach = "Coach application", receipt = "Check a report", lounge = "Lounge membership", sessions = "Coaching sessions", review = "Review queue" }
     let model: FirebaseWorkspaceModel
     let account: ExternalIdentity
     @State private var area = Area.report
@@ -213,6 +213,8 @@ private struct FirebaseAccountDesk: View {
             if let result { ConnectedCaseSummary(record: result) }
         case .lounge:
             FirebaseLoungeForm(model: model)
+        case .sessions:
+            FirebaseCoachingForm(model: model, account: account)
         case .review:
             if account.isReviewer { FirebaseReviewerQueue(model: model, reviewer: account.userID) }
         }

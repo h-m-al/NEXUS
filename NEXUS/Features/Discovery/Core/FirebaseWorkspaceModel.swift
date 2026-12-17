@@ -10,6 +10,7 @@ import Observation
 final class FirebaseWorkspaceModel {
     let account: FirebaseIdentityService
     var cases: FirebaseCaseService { FirebaseCaseService(account: account) }
+    var bookings: FirebaseBookingService { FirebaseBookingService(account: account) }
     private(set) var identity: ExternalIdentity?
     private(set) var busy = false
     private(set) var notice: String?
