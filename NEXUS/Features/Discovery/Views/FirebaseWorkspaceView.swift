@@ -128,7 +128,7 @@ private struct FirebaseAccountDesk: View {
     enum Area: String, CaseIterable {
         case report = "Report content", coach = "Coach application", receipt = "Check a report"
         case lounge = "Lounge membership", sessions = "Coaching sessions", review = "Review queue"
-        case profile = "Profile & privacy"
+        case messages = "Messages", profile = "Profile & privacy"
     }
     let model: FirebaseWorkspaceModel
     let account: ExternalIdentity
@@ -221,6 +221,8 @@ private struct FirebaseAccountDesk: View {
                 selectedRoom = room
                 area = .lounge
             }
+        case .messages:
+            FirebaseInboxForm(model: model, viewer: account.userID)
         case .lounge:
             FirebaseLoungeForm(model: model, initialRoom: selectedRoom)
         case .sessions:

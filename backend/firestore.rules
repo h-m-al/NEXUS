@@ -138,6 +138,42 @@ service cloud.firestore {
       allow list: if isReviewer();
       allow update: if finalReview(uid, ['approved', 'rejected']);
     }
+    // Inbox membership is private. Another account can send only after its recipient opens Messages.
+    match /mailboxes/{uid} {
+      allow get: if isOwner(uid);
+      allow create, update: if isOwner(uid) && exactly(request.resource.data, ['active'])
+          && request.resource.data.active == true;
+      match /blocked/{peer} {
+        allow get, delete: if isOwner(uid) && peer != uid;
+        allow create, update: if isOwner(uid) && peer != uid && exactly(request.resource.data, ['blocked'])
+            && request.resource.data.blocked == true;
+      }
+    }
+
+    function contactAllowed(sender, recipient) {
+      return !exists(/databases/$(database)/documents/mailboxes/$(sender)/blocked/$(recipient))
+          && !exists(/databases/$(database)/documents/mailboxes/$(recipient)/blocked/$(sender));
+    }
+    function acceptsMail(uid) {
+      let prefs = /databases/$(database)/documents/privatePreferences/$(uid);
+      return exists(/databases/$(database)/documents/mailboxes/$(uid))
+          && (!exists(prefs) || get(prefs).data.acceptsMessages == true);
+    }
+    match /directMessages/{id} {
+      allow create: if signedIn() && id.matches('[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}')
+          && exactly(request.resource.data, ['senderUID', 'recipientUID', 'body', 'sentAt'])
+          && isOwner(request.resource.data.senderUID) && request.resource.data.recipientUID != request.auth.uid
+          && request.resource.data.recipientUID.matches('[^/]{1,128}')
+          && textWithin(request.resource.data.body, 2000) && request.resource.data.sentAt == request.time
+          && exists(/databases/$(database)/documents/mailboxes/$(request.auth.uid))
+          && acceptsMail(request.resource.data.recipientUID)
+          && contactAllowed(request.auth.uid, request.resource.data.recipientUID);
+      allow read: if signedIn() && (isOwner(resource.data.senderUID) || isOwner(resource.data.recipientUID));
+      allow update: if isOwner(resource.data.recipientUID) && !('readAt' in resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt'])
+          && request.resource.data.readAt == request.time && contactAllowed(resource.data.senderUID, request.auth.uid);
+    }
+
     match /privatePreferences/{uid} {
       allow get: if isOwner(uid);
       allow create, update: if isOwner(uid)

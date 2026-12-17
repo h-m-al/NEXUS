@@ -9,6 +9,8 @@ Field names and collection casing below are the names enforced by `firestore.rul
 | `moderationReports/{UUID}` | `reporterUID` equals the signed-in UID. Optional `reportedUID` identifies a different player. `subjectID` 1â€“180, `reason` 1â€“300 and `evidence` 1â€“4096 characters. `status` is `pending`. `createdAt` is server time. | Owner can get a known document. A trusted reviewer can get or list reports and decide `actioned` or `dismissed`. Player reports also support a seven-day lounge suspension as described below. |
 | `coachApplications/{applicantUID}` | `applicantUID` equals both the path and signed-in UID. `displayName` and `game` 1â€“100, `statement` 1â€“1000 characters. `status` is `pending`. `createdAt` is server time. | Owner can get their document. A trusted reviewer can get or list applications and decide `approved` or `rejected`. There is one application document per UID in this release. |
 | `privatePreferences/{uid}` | Three required booleans, `personalized`, `discoverable` and `acceptsMessages`. Optional `favouriteGame` matches one of the four squad catalog games. | Owner-only get, create and update. No list or delete. |
+| `mailboxes/{uid}` and its `blocked/{peer}` documents | A user opens their own inbox with `active: true`. An owner can set `blocked: true` or remove their own block. | Only the owner can read these settings. Either participant’s block prevents sending and new read receipts. |
+| `directMessages/{UUID}` | The sender writes their own `senderUID`, the other account’s `recipientUID`, a nonblank `body` up to 2,000 characters and server `sentAt`. Both inboxes must exist and the recipient must accept messages. | Only the two participants can read or query their messages. The recipient can set server `readAt` once. Clients cannot edit or delete the message. |
 | `coachDirectory/{id}` | The trusted emulator fulfillment command publishes exactly `displayName`, `game` and `published: true` at the approved applicant UID. Application statements and review notes remain private. | Signed-in readers can access published documents. Queries must constrain `published == true`. |
 | `bookings/{id}` | Booking writes are reserved for a trusted service. | A known booking is readable only to its player or coach. There is no client list permission. |
 
@@ -38,6 +40,6 @@ A reviewed public clip maps a stable catalog ID to `nexus/sprint2/<catalog-id>` 
 
 ## Team-owned follow-on collections
 
-Public user profiles, booking writes, private messages, calendar writes, achievements and user-uploaded clips require a separately reviewed schema before allowing client access. They default to denied in this ruleset. Reuse the client UID, ownership, typed-field, terminal-transition and stale-write patterns where relevant.
+Public user profiles, booking writes, calendar writes, achievements and user-uploaded clips require a separately reviewed schema before allowing client access. They default to denied in this ruleset. Reuse the client UID, ownership, typed-field, terminal-transition and stale-write patterns where relevant.
 
 [Firestore field rules](https://firebase.google.com/docs/firestore/security/rules-fields) Â· [Realtime Database rules](https://firebase.google.com/docs/database/security/core-syntax)

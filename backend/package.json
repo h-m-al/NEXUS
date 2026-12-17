@@ -7,7 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "firebase emulators:exec --only auth,firestore,database --project demo-nexus \"node --test tests/contracts.test.mjs tests/reviewer.test.mjs tests/coach.test.mjs tests/media.test.mjs tests/bookings.test.mjs\"",
+    "test": "firebase emulators:exec --only auth,firestore,database --project demo-nexus \"node --test tests/contracts.test.mjs tests/reviewer.test.mjs tests/coach.test.mjs tests/media.test.mjs tests/bookings.test.mjs tests/messages.test.mjs\"",
     "start": "firebase emulators:start --only auth,firestore,database --project demo-nexus",
     "test:media": "node --test tests/media.test.mjs",
     "test:restart": "node tools/test-restart.mjs"
