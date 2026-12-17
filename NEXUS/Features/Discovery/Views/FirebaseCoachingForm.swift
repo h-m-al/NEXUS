@@ -47,20 +47,7 @@ struct FirebaseCoachingForm: View {
             Button("Refresh", systemImage: "arrow.clockwise") { refresh() }
         }
         .sheet(item: $detailBooking) { booking in
-            NavigationStack {
-                List {
-                    Section {
-                        Text(booking.focus).font(.headline)
-                        LabeledContent("Status", value: booking.status.capitalized)
-                    }
-                    ConnectedPracticePlanSection(account: model.account, booking: booking)
-                }
-                .coachingList()
-                .navigationTitle("Session details")
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { detailBooking = nil } }
-                }
-            }
+            ConnectedPracticeSessionDetails(model: model, bookingID: booking.id)
         }
         .onAppear { refresh() }
         .onChange(of: page) { _, _ in

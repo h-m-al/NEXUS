@@ -3,9 +3,60 @@ import Foundation
 import SwiftUI
 
 @MainActor
-struct ConnectedPracticePlanSection: View {
+struct ConnectedPracticeSessionDetails: View {
+    let model: FirebaseWorkspaceModel
+    let bookingID: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var booking: ConnectedBooking?
+    @State private var issue: String?
+    @State private var revision = UUID()
+    @State private var changingPlan = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let booking {
+                    Section {
+                        Text(booking.focus).font(.headline)
+                        LabeledContent("Status", value: booking.status.capitalized)
+                    }
+                    ConnectedPracticePlanSection(account: model.account, booking: booking, changing: $changingPlan)
+                } else if let issue {
+                    Text(issue).foregroundStyle(NexusTheme.danger)
+                } else {
+                    ProgressView("Loading session")
+                }
+                Button("Refresh details") {
+                    booking = nil
+                    issue = nil
+                    revision = UUID()
+                }.disabled(changingPlan || (booking == nil && issue == nil))
+            }
+            .coachingList()
+            .navigationTitle("Session details")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .task(id: revision) {
+                do {
+                    let current = try await model.bookings.booking(id: bookingID)
+                    try Task.checkCancellation()
+                    booking = current
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    if error as? IdentityIssue == .signInAgain { model.endSession() }
+                    else { issue = error.localizedDescription }
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private struct ConnectedPracticePlanSection: View {
     let account: FirebaseIdentityService
     let booking: ConnectedBooking
+    @Binding var changing: Bool
     @State private var snapshot: SessionPracticeSnapshot?
     @State private var library: CoachPracticeLibrary?
     @State private var loaded = false
@@ -33,7 +84,6 @@ struct ConnectedPracticePlanSection: View {
             }
             if let issue { Text(issue).foregroundStyle(NexusTheme.danger) }
             if busy { ProgressView() }
-            Button("Refresh plan") { Task { await reload() } }.disabled(busy)
             if canEdit, loaded, library != nil {
                 Button(snapshot == nil ? "Attach practice plan" : "Replace practice plan") { choosing = true }
                 if let snapshot {
@@ -113,8 +163,12 @@ struct ConnectedPracticePlanSection: View {
     private func change(_ action: () async throws -> SessionPracticeSnapshot?) async {
         guard loaded, !busy else { return }
         busy = true
+        changing = true
         issue = nil
-        defer { busy = false }
+        defer {
+            busy = false
+            changing = false
+        }
         do { snapshot = try await action() }
         catch {
             loaded = false
