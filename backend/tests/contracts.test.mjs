@@ -124,7 +124,7 @@ test('coach applications use the applicant UID; decisions never mint coach privi
     await denied(write('coachDirectory/' + applicant.uid, applicant, { published: true }))
   }
 })
-test('private preferences accept only the owner and the original three typed fields', async () => {
+test('private preferences accept legacy flags and an optional favourite game for the owner', async () => {
   const path = 'privatePreferences/' + player.uid
   const flags = { personalized: true, discoverable: false, acceptsMessages: true }
   await ok(write(path, player, flags))
@@ -133,6 +133,11 @@ test('private preferences accept only the owner and the original three typed fie
   await denied(write(path, peer, flags))
   await denied(write(path, player, { ...flags, moderator: true }))
   await denied(write(path, player, { ...flags, personalized: 'true' }))
+  await ok(write(path, player, { ...flags, favouriteGame: 'Overwatch 2' }))
+  assert.equal((await ok(read(path, player))).fields.favouriteGame.stringValue, 'Overwatch 2')
+  await denied(write(path, player, { ...flags, favouriteGame: 'Other game' }))
+  await denied(write(path, player, { personalized: true, favouriteGame: 'VALORANT' }))
+  await ok(write(path, player, flags))
   await denied(erase(path, player))
 })
 test('Realtime Database authorizes presence in one named lounge and separates it from audio', async () => {

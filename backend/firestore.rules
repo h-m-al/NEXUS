@@ -141,7 +141,9 @@ service cloud.firestore {
     match /privatePreferences/{uid} {
       allow get: if isOwner(uid);
       allow create, update: if isOwner(uid)
-          && exactly(request.resource.data, ['personalized', 'discoverable', 'acceptsMessages'])
+          && request.resource.data.keys().hasAll(['personalized', 'discoverable', 'acceptsMessages'])
+          && request.resource.data.keys().hasOnly(['personalized', 'discoverable', 'acceptsMessages', 'favouriteGame'])
+          && (!('favouriteGame' in request.resource.data) || request.resource.data.favouriteGame in ['Rocket League', 'VALORANT', 'Overwatch 2', 'Apex Legends'])
           && request.resource.data.personalized is bool && request.resource.data.discoverable is bool
           && request.resource.data.acceptsMessages is bool;
     }

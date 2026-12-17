@@ -64,6 +64,10 @@ nonisolated struct LobbyMatch: Identifiable {
     let reasons: [String]
     var id: String { lobby.id }
 
+    static func catalog(using preferences: NexusPreferences) -> [Self] {
+        GameLobby.samples.map { Self($0, preferences: preferences) }.sorted { $0.score > $1.score }
+    }
+
     init(_ lobby: GameLobby, preferences: NexusPreferences) {
         self.lobby = lobby
         let match = preferences.match(game: lobby.game.rawValue, language: lobby.language.rawValue,

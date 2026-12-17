@@ -32,6 +32,8 @@ For a later approved live installation, review the existing project indexes firs
 
 With an otherwise empty local suite running, execute `python tools/verify_firebase_workspace.py --review-queue` from the repository root. The probe uses ordinary Firebase accounts with a reviewer fixture. It covers equal-time pagination, terminal histories and unauthorized users without needing a production project.
 
+To exercise private squad preferences with the Swift app clients, start the same three local emulators with `npm start`. From the source root run `NEXUS_TEST_EMULATORS=1 swift test --filter PrivatePreferencesJourneyTests`. In PowerShell, set `$env:NEXUS_TEST_EMULATORS='1'` first. The test registers two disposable accounts, restores the first account's preferences after sign-in and joins its suggested room.
+
 ## Cold recovery check
 
 Stop any manual emulator session, then run `npm run test:restart`. The first process creates disposable identities, records a terminal moderation decision and joins a lounge, exports all three service stores, and shuts down. A fresh process imports them and signs in again to verify the original UID, reviewer UID, terminal status, two server timestamps and membership. The driver cleans its uniquely allocated `.runtime` subdirectory. Keep real user data out of this test.

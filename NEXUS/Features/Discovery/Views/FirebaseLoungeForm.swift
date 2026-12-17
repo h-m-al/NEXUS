@@ -16,6 +16,12 @@ struct FirebaseLoungeForm: View {
     @State private var labels: [String: Int] = [:]
     @State private var nextLabel = 1
 
+    init(model: FirebaseWorkspaceModel, initialRoom: String = "") {
+        self.model = model
+        _room = State(initialValue: initialRoom)
+        _subscription = State(initialValue: initialRoom.isEmpty ? nil : Subscription(room: initialRoom))
+    }
+
     private var active: Subscription? { scenePhase == .active ? subscription : nil }
     private var cleanRoom: String { room.trimmingCharacters(in: .whitespacesAndNewlines) }
 
