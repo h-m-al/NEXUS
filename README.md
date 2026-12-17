@@ -1,4 +1,6 @@
-# NEXUS · Sprint 2
+# NEXUS · Sprint 3
+
+The [Sprint 3 session record](docs/SPRINT3_SESSION.md) covers the 13 features, the two-account coaching walkthrough, local test results and the two-iPhone voice blocker. The sections below describe the Sprint 2 baseline.
 
 NEXUS is a native iPhone and iPad gaming community app. In the **connected workspace**, a Firebase account can submit a moderation report, apply for coach verification and watch named lounge membership update across signed-in accounts. Authorized reviewers can filter cases by status, inspect evidence and review history, and record a final decision. Known highlight IDs support an optional bundled clip preview. The **local demo** provides working sample personas for discovery, messaging, LFG, lounges, coaching, calendars, achievements and settings.
 
