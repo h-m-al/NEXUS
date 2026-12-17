@@ -217,6 +217,13 @@ nonisolated struct RankedHighlight: Identifiable {
 
 extension HighlightFeedViewModel {
     func ranked(preferences: NexusPreferences, savedOnly: Bool) -> [RankedHighlight] {
+        RankedHighlight.feed(highlights, interactions: interactions, preferences: preferences, savedOnly: savedOnly)
+    }
+}
+
+extension RankedHighlight {
+    static func feed(_ highlights: [GamingHighlight], interactions: HighlightInteractions,
+                     preferences: NexusPreferences, savedOnly: Bool) -> [Self] {
         let ids = interactions.liked.union(interactions.saved)
         let signals = Array(Set(highlights.filter { ids.contains($0.id) }.map(\.game)))
         let policy = NexusPreferences(enabled: preferences.enabled, games: preferences.games, rank: preferences.rank,

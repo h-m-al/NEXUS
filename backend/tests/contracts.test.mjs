@@ -124,6 +124,19 @@ test('coach applications use the applicant UID; decisions never mint coach privi
     await denied(write('coachDirectory/' + applicant.uid, applicant, { published: true }))
   }
 })
+test('highlight reactions belong to the viewer and refer only to playable catalog clips', async () => {
+  const collection = 'privateHighlightReactions/' + player.uid + '/clips'
+  const path = collection + '/ow-peel'
+  await ok(write(path, player, { saved: true }))
+  await ok(write(path, player, { liked: false, saved: true }))
+  await ok(list(collection, player))
+  await denied(list(collection, peer))
+  await denied(read(path, reviewer))
+  await denied(write(path, peer, { liked: true }))
+  await denied(write(path, player, { saved: 'true' }))
+  await denied(write(path, player, { saved: true, author: player.uid }))
+  await denied(write(collection + '/unknown', player, { saved: true }))
+})
 test('private preferences accept legacy flags and an optional favourite game for the owner', async () => {
   const path = 'privatePreferences/' + player.uid
   const flags = { personalized: true, discoverable: false, acceptsMessages: true }

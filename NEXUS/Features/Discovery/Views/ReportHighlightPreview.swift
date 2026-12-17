@@ -10,7 +10,7 @@ struct ReportHighlightPreview: View {
         Section {
             Text(highlight.title).font(.headline)
             TacticalClipView(assetID: highlight.id, title: highlight.title, active: scenePhase == .active,
-                             selected: true, muted: $muted, activate: {}, isReviewPreview: true)
+                             selected: true, muted: $muted, activate: {}, bundledPlaybackOnly: true)
         } header: {
             Text("Referenced highlight")
         } footer: {

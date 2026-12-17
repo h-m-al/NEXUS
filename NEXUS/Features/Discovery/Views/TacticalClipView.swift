@@ -13,7 +13,7 @@ struct TacticalClipView: View {
     let selected: Bool
     @Binding var muted: Bool
     let activate: () -> Void
-    var isReviewPreview = false
+    var bundledPlaybackOnly = false
     @State private var player: AVPlayer?
     @State private var failed = false
     @State private var usingCloud = false
@@ -82,10 +82,10 @@ struct TacticalClipView: View {
     }
 
     private func start(offline: Bool = false) {
-        let remote = (offline || isReviewPreview) ? nil : remoteURL
+        let remote = (offline || bundledPlaybackOnly) ? nil : remoteURL
         usingCloud = remote != nil
         guard active, let url = remote ?? resource(assetID, "mp4") else { failed = true; return }
-        if !isReviewPreview { UsageAnalytics.shared.clipPlaybackRequested() }
+        if !bundledPlaybackOnly { UsageAnalytics.shared.clipPlaybackRequested() }
         failed = false
         activate()
         let next = AVPlayer(url: url)

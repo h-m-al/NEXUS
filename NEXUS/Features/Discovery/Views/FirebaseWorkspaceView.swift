@@ -129,6 +129,7 @@ private struct FirebaseAccountDesk: View {
         case report = "Report content", coach = "Coach application", receipt = "Check a report"
         case lounge = "Lounge membership", sessions = "Coaching sessions", review = "Review queue"
         case messages = "Messages", profile = "Profile & privacy"
+        case highlights = "Highlights"
     }
     let model: FirebaseWorkspaceModel
     let account: ExternalIdentity
@@ -216,6 +217,15 @@ private struct FirebaseAccountDesk: View {
             }
             .onChange(of: receipt) { _, _ in result = nil }
             if let result { ConnectedCaseSummary(record: result) }
+        case .highlights:
+            FirebaseHighlightsForm(model: model) { clip in
+                subject = clip.id
+                reportedUID = ""
+                reason = ""
+                evidence = ""
+                reportID = UUID()
+                area = .report
+            }
         case .profile:
             FirebasePreferencesForm(model: model) { room in
                 selectedRoom = room
