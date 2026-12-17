@@ -122,14 +122,17 @@ nonisolated struct CoachingMilestone: Identifiable {
     }
 
     static func progress(bookings: [CoachingBooking]) -> [Self] {
-        let completed = bookings.filter { $0.status == .completed }
-        let minutes = completed.reduce(0) { $0 + $1.minutes }
+        progress(completedMinutes: bookings.filter { $0.status == .completed }.map(\.minutes))
+    }
+
+    static func progress(completedMinutes: [Int]) -> [Self] {
+        let minutes = completedMinutes.reduce(0, +)
         return [
-            Self(id: "first", title: "First whistle", category: "Practice", detail: "Complete your first local coaching session.", symbol: "whistle",
-                 current: completed.count, goal: 1),
-            Self(id: "lessons", title: "Repeatable results", category: "Consistency", detail: "Complete five local sessions.", symbol: "repeat",
-                 current: completed.count, goal: 5),
-            Self(id: "hours", title: "Time on task", category: "Experience", detail: "Coach for 180 minutes across completed local sessions.", symbol: "clock",
+            Self(id: "first", title: "First whistle", category: "Practice", detail: "Complete your first coaching session.", symbol: "whistle",
+                 current: completedMinutes.count, goal: 1),
+            Self(id: "lessons", title: "Repeatable results", category: "Consistency", detail: "Complete five sessions.", symbol: "repeat",
+                 current: completedMinutes.count, goal: 5),
+            Self(id: "hours", title: "Time on task", category: "Experience", detail: "Coach for 180 minutes across completed sessions.", symbol: "clock",
                  current: minutes, goal: 180)
         ]
     }

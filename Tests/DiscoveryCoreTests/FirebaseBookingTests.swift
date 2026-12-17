@@ -4,6 +4,19 @@ import Testing
 
 @Suite @MainActor
 struct FirebaseBookingTests {
+    @Test func dayBoundaryAndMilestonesUseRealSessionIDsAndCompletedCoachMinutes() throws {
+        func booking(_ id: String, coach: String = "coach-a", status: String = "completed") -> ConnectedBooking {
+            ConnectedBooking(id: id, coachUID: coach, playerUID: "player", slotID: "slot", startEpoch: 1_900_000_800,
+                             minutes: 45, focus: "Review", status: status, createdAt: "")
+        }
+        let done = booking("one")
+        let inputs = [done, done, booking("two"), booking("pending", status: "confirmed"), booking("away", coach: "coach-b")]
+        #expect(ConnectedBooking.completedMinutes(for: "coach-a", sessions: inputs) == [45, 45])
+        #expect(done.overlaps(DateInterval(start: done.start.addingTimeInterval(1800), duration: 3600)))
+        #expect(!done.overlaps(DateInterval(start: done.end, duration: 3600)))
+        #expect(!done.overlaps(DateInterval(start: done.start.addingTimeInterval(-3600), duration: 3600)))
+    }
+
     @Test func idempotentRetryReturnsOriginalBookingAndContestedSlotFailsCleanly() async throws {
         let requestID = UUID()
         let start = Date(timeIntervalSince1970: 1_900_000_800)

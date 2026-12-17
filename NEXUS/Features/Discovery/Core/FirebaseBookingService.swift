@@ -13,6 +13,22 @@ nonisolated struct ConnectedBooking: Identifiable, Equatable, Sendable {
     let focus: String
     let status: String
     let createdAt: String
+
+    var start: Date { Date(timeIntervalSince1970: Double(startEpoch)) }
+    var end: Date { start.addingTimeInterval(Double(minutes) * 60) }
+
+    func overlaps(_ interval: DateInterval?) -> Bool {
+        guard let interval else { return true }
+        return start < interval.end && interval.start < end
+    }
+
+    static func completedMinutes(for coach: String, sessions: [Self]) -> [Int] {
+        var seen = Set<String>()
+        return sessions.compactMap { session in
+            guard session.coachUID == coach, session.status == "completed", seen.insert(session.id).inserted else { return nil }
+            return session.minutes
+        }
+    }
 }
 
 nonisolated struct BookingReservationOutcome: Equatable, Sendable {

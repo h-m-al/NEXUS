@@ -23,6 +23,15 @@ struct FirebaseBookingSmoke {
         _ = try await otherAccount.signIn(email: required("NEXUS_OTHER_EMAIL"), password: required("NEXUS_OTHER_PASSWORD"))
         let coach = FirebaseBookingService(account: coachAccount), player = FirebaseBookingService(account: playerAccount)
         let other = FirebaseBookingService(account: otherAccount), uid = coachIdentity.userID
+        let historical = try await coach.booking(id: required("NEXUS_HISTORICAL_BOOKING"))
+        let completed = try await coach.change(historical, to: .complete)
+        let replay = try await coach.change(historical, to: .complete)
+        let freshSessions = try await coach.sessions(asCoach: true)
+        let seenByPlayer = try await player.booking(id: completed.id)
+        try check(completed.status == "completed" && completed == replay && seenByPlayer == completed,
+                  "The player sees the coach complete an elapsed session")
+        try check(ConnectedBooking.completedMinutes(for: uid, sessions: freshSessions) == [45],
+                  "Replaying completion counts once toward coaching achievements")
         let start = Date(timeIntervalSince1970: ceil(Date.now.addingTimeInterval(86400).timeIntervalSince1970 / 900) * 900)
         try await coach.publish(start: start, minutes: 60)
         try check(try await player.coaches().contains { $0.id == uid }, "Player finds the approved coach in the marketplace")

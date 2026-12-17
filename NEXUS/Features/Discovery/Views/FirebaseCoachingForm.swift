@@ -22,6 +22,18 @@ struct FirebaseCoachingForm: View {
     @State private var minutes = 45
     @State private var cancelBooking: ConnectedBooking?
     @State private var loaded = false
+    @Environment(\.calendar) private var calendar
+    @State private var period = Period.all
+    @State private var displayDate = Date.now
+    private enum Period: String, CaseIterable { case day = "Day", week = "Week", all = "All" }
+
+    private var interval: DateInterval? {
+        switch period {
+        case .all: return nil
+        case .day: return calendar.dateInterval(of: .day, for: displayDate)
+        case .week: return calendar.dateInterval(of: .weekOfYear, for: displayDate)
+        }
+    }
 
     var body: some View {
         Section {
@@ -41,9 +53,28 @@ struct FirebaseCoachingForm: View {
             browser
         } else {
             if page == .desk { availability }
+            if page == .desk && loaded {
+                Section("Achievements") {
+                    let durations = ConnectedBooking.completedMinutes(for: account.userID, sessions: sessions)
+                    ForEach(CoachingMilestone.progress(completedMinutes: durations)) { badge in
+                        LabeledContent {
+                            Text(badge.earned ? "Earned" : "\(badge.current) / \(badge.goal)")
+                        } label: { Label(badge.title, systemImage: badge.symbol) }
+                        .accessibilityHint(badge.detail)
+                    }
+                }
+            }
+            Section("Calendar") {
+                Picker("Show sessions", selection: $period) {
+                    ForEach(Period.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                if period != .all { DatePicker("Date", selection: $displayDate, displayedComponents: .date) }
+                Text("Times in " + calendar.timeZone.identifier).font(.footnote).foregroundStyle(.secondary)
+            }
             Section(page == .desk ? "Booking requests and sessions" : "My sessions") {
-                if loaded && sessions.isEmpty { Text("No sessions yet.").foregroundStyle(.secondary) }
-                ForEach(sessions) { booking in sessionRow(booking) }
+                let visible = sessions.filter { $0.overlaps(interval) }
+                if loaded && visible.isEmpty { Text("No sessions in this period.").foregroundStyle(.secondary) }
+                ForEach(visible) { booking in sessionRow(booking) }
             }
             .confirmationDialog("Cancel this session?", isPresented: Binding(
                 get: { cancelBooking != nil }, set: { if !$0 { cancelBooking = nil } }),
@@ -147,7 +178,8 @@ struct FirebaseCoachingForm: View {
         let other = page == .desk ? booking.playerUID : booking.coachUID
         return VStack(alignment: .leading, spacing: 6) {
             Text(booking.focus).font(.headline)
-            Text("\(date.formatted(date: .abbreviated, time: .shortened)) · \(booking.minutes) minutes")
+            Text(date, format: .dateTime.weekday(.abbreviated).month().day())
+            Text(CoachingDates.windowLabel(start: date, end: booking.end, calendar: calendar))
             Text(page == .desk ? "Player " + other : "Coach " + (coaches.first { $0.id == other }?.name ?? other))
                 .font(.footnote).foregroundStyle(.secondary)
             Text(booking.status == "requested" ? (date <= .now ? "Request expired" : "Pending coach confirmation") : booking.status.capitalized)
