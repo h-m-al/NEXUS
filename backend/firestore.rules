@@ -181,6 +181,19 @@ service cloud.firestore {
           && request.resource.data.keys().hasAny(['liked', 'saved'])
           && request.resource.data.get('liked', false) is bool && request.resource.data.get('saved', false) is bool;
     }
+    match /gamerProfiles/{uid} {
+      function sharing() {
+        return get(/databases/$(database)/documents/privatePreferences/$(uid)).data.discoverable == true;
+      }
+      allow get: if isOwner(uid) || (signedIn() && sharing());
+      allow create, update: if isOwner(uid)
+          && exactly(request.resource.data, ['handle','bio','rank','language','style'])
+          && request.resource.data.handle.matches('[A-Za-z0-9_]{3,20}')
+          && request.resource.data.bio is string && request.resource.data.bio.size() <= 180
+          && request.resource.data.rank in ['Bronze','Silver','Gold','Platinum','Diamond']
+          && request.resource.data.language in ['Arabic','English','French']
+          && request.resource.data.style in ['Casual','Competitive'];
+    }
     match /privatePreferences/{uid} {
       allow get: if isOwner(uid);
       allow create, update: if isOwner(uid)

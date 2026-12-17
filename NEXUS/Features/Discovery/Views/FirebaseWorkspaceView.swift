@@ -128,13 +128,14 @@ private struct FirebaseAccountDesk: View {
     enum Area: String, CaseIterable {
         case report = "Report content", coach = "Coach application", receipt = "Check a report"
         case lounge = "Lounge membership", sessions = "Coaching sessions", review = "Review queue"
-        case messages = "Messages", profile = "Profile & privacy"
+        case messages = "Messages", gamer = "Gamer profile", profile = "Squads & preferences"
         case highlights = "Highlights"
     }
     let model: FirebaseWorkspaceModel
     let account: ExternalIdentity
     @State private var area = Area.report
     @State private var selectedRoom = ""
+    @State private var messagePeer = ""
     @State private var subject = ""
     @State private var reportedUID = ""
     @State private var reason = ""
@@ -231,8 +232,13 @@ private struct FirebaseAccountDesk: View {
                 selectedRoom = room
                 area = .lounge
             }
+        case .gamer:
+            FirebaseGamerProfileForm(model: model, uid: account.userID) { peer in
+                messagePeer = peer
+                area = .messages
+            }
         case .messages:
-            FirebaseInboxForm(model: model, viewer: account.userID)
+            FirebaseInboxForm(model: model, viewer: account.userID, initialPeer: messagePeer)
         case .lounge:
             FirebaseLoungeForm(model: model, initialRoom: selectedRoom)
         case .sessions:

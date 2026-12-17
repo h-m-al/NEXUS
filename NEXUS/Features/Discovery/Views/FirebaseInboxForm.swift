@@ -14,6 +14,12 @@ struct FirebaseInboxForm: View {
     @State private var errorText: String?
     @Environment(\.scenePhase) private var phase
 
+    init(model: FirebaseWorkspaceModel, viewer: String, initialPeer: String = "") {
+        self.model = model
+        self.viewer = viewer
+        _recipient = State(initialValue: initialPeer)
+    }
+
     private struct Contact: Identifiable, Equatable { let id: String }
     private var service: FirebaseDirectMessages { .init(account: model.account, viewer: viewer) }
     private var recent: [ConnectedMessage] {
