@@ -5,7 +5,7 @@ import { verifiedCoach } from '../tests/booking-fixture.mjs'
 
 // Run against an already-started local emulator. Credentials live only in the child process.
 checkEnvironment()
-const [coach, otherCoach] = await Promise.all([verifiedCoach(), verifiedCoach()])
+const [coach, otherCoach] = await Promise.all([verifiedCoach('VALORANT'), verifiedCoach('Rocket League')])
 const credentials = ({ email, password }) => ({ email, password })
 const env = {
   ...process.env, GIT_ALLOW_PROTOCOL: 'file',

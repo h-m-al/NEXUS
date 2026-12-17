@@ -15,6 +15,7 @@ struct FirebaseCoachingForm: View {
     @State private var opening: FirebaseBookingService.Opening?
     @State private var sessions: [ConnectedBooking] = []
     @State private var search = ""
+    @State private var preferences = SquadPreferences()
     @State private var focus = ""
     @State private var requestID = UUID()
     @State private var confirming = false
@@ -140,10 +141,7 @@ struct FirebaseCoachingForm: View {
         } else {
             Section("Coach marketplace") {
                 TextField("Search coach or game", text: $search)
-                let visible = coaches.filter {
-                    $0.id != account.userID && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)
-                        || $0.game.localizedCaseInsensitiveContains(search))
-                }
+                let visible = preferences.coaches(coaches, viewer: account.userID, search: search)
                 if loaded && visible.isEmpty { Text("No matching coaches.").foregroundStyle(.secondary) }
                 ForEach(visible) { item in
                     Button {
@@ -152,6 +150,9 @@ struct FirebaseCoachingForm: View {
                         VStack(alignment: .leading) {
                             Label(item.name, systemImage: "checkmark.seal")
                             Text(item.game).font(.subheadline).foregroundStyle(.secondary)
+                            ForEach(preferences.matching.match(game: item.game).reasons, id: \.self) { reason in
+                                Text(reason).font(.caption).foregroundStyle(NexusTheme.accent)
+                            }
                         }
                     }
                 }
@@ -237,6 +238,7 @@ struct FirebaseCoachingForm: View {
                 openings = try await model.bookings.openings(coach: coach.id)
                 if let opening, !openings.contains(opening) { resetRequest() }
             } else {
+                if page == .browse { preferences = try await FirebasePrivatePreferences(account: model.account).load().squad }
                 coaches = try await model.bookings.coaches()
                 if page != .browse { sessions = try await model.bookings.sessions(asCoach: page == .desk) }
                 if page == .desk { openings = try await model.bookings.openings(coach: account.userID) }
