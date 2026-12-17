@@ -33,6 +33,47 @@ struct MailboxWorkflowTests {
         }
     }
 
+    @Test func onlyTheRecipientCanAcknowledgeAndTheReceiptSurvivesRelaunch() throws {
+        try withSocialArchive { file in
+            let player = LocalMailboxService(personaID: "player", fileURL: file)
+            let opened = Date(timeIntervalSince1970: 1800000000)
+            let coach = LocalMailboxService(personaID: "coach", fileURL: file, now: { opened })
+            try player.send("Ready?")
+            try player.markReceivedMessagesRead()
+            let sent = try #require(player.thread().messages.first)
+            #expect(sent.receiptLabel(for: "player") == "Sent" && sent.readAt == nil)
+            #expect(sent.receiptLabel(for: "coach") == nil)
+            #expect(throws: SocialError.self) { try LocalMailboxService(personaID: "admin", fileURL: file).markReceivedMessagesRead() }
+            try coach.setBlocked(true)
+            try coach.markReceivedMessagesRead()
+            #expect(try player.thread().messages.first?.isRead == false)
+            try coach.setBlocked(false)
+            try coach.markReceivedMessagesRead()
+            try coach.send("Yes")
+            let reopened = LocalMailboxService(personaID: "player", fileURL: file)
+            let messages = try reopened.thread().messages
+            #expect(messages[0].receiptLabel(for: "player") == "Read" && messages[0].readAt == opened)
+            #expect(messages[1].receiptLabel(for: "player") == nil && !messages[1].isRead)
+            try LocalMailboxService(personaID: "coach", fileURL: file).markReceivedMessagesRead()
+            #expect(try reopened.thread().messages[0].readAt == opened)
+        }
+    }
+
+    @Test func legacyReadMessagesHaveNoInventedReadTime() throws {
+        try withSocialArchive { file in
+            let player = LocalMailboxService(personaID: "player", fileURL: file)
+            try player.send("Existing message")
+            var archive = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            var entries = try #require(archive["messages"] as? [[String: Any]])
+            entries[0]["isRead"] = true
+            entries[0].removeValue(forKey: "readAt")
+            archive["messages"] = entries
+            try JSONSerialization.data(withJSONObject: archive).write(to: file)
+            let preserved = try #require(player.thread().messages.first)
+            #expect(preserved.readAt == nil && preserved.receiptLabel(for: "player") == "Read")
+        }
+    }
+
     @Test func reciprocalBlockingAndIndependentUnblock() throws {
         try withSocialArchive { file in
             let player = LocalMailboxService(personaID: "player", fileURL: file)

@@ -17,6 +17,12 @@ nonisolated struct LocalMessage: Identifiable, Codable, Equatable {
     let sentAt: Date
     let text: String
     var isRead: Bool
+    var readAt: Date? = nil
+
+    func receiptLabel(for viewer: String) -> String? {
+        guard viewer == sender.rawValue else { return nil }
+        return isRead ? "Read" : "Sent"
+    }
 
     var reportExcerpt: String { String(text.prefix(400)) }
 
@@ -71,6 +77,8 @@ nonisolated struct MailArchive: Codable {
                   $0.sender.peer == $0.recipient && (1...2000).contains($0.text.count)
                   && $0.text == $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
                   && $0.sentAt.timeIntervalSinceReferenceDate.isFinite
+                  && ($0.readAt.map { $0.timeIntervalSinceReferenceDate.isFinite } ?? true)
+                  && ($0.readAt == nil || $0.isRead)
               }) else { throw SocialError.corruptRecords }
     }
 }
@@ -134,11 +142,16 @@ struct LocalMailboxService: MailboxService {
         let actor = try viewer()
         let store = try storage()
         var records = try store.load()
+        guard records.blockedBy.isEmpty else { return }
         let unread = records.messages.indices.filter {
             records.messages[$0].recipient == actor && !records.messages[$0].isRead
         }
         guard !unread.isEmpty else { return }
-        for index in unread { records.messages[index].isRead = true }
+        let opened = now()
+        for index in unread {
+            records.messages[index].isRead = true
+            records.messages[index].readAt = opened
+        }
         try store.save(records)
         NotificationCenter.default.post(name: .nexusMailboxChanged, object: nil)
     }

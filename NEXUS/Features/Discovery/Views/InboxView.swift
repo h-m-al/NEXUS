@@ -209,6 +209,13 @@ private struct MailConversationView: View {
                 .background(own ? NexusTheme.accent : NexusTheme.surface, in: RoundedRectangle(cornerRadius: 15))
             HStack(spacing: 8) {
                 Text(message.sentAt, format: .dateTime.month().day().hour().minute())
+                if let receipt = message.receiptLabel(for: service.personaID) {
+                    if let readAt = message.readAt {
+                        Text("\(receipt) · \(readAt.formatted(date: .abbreviated, time: .shortened))")
+                    } else {
+                        Text(receipt)
+                    }
+                }
                 if !own, onReport != nil {
                     Button("Report", systemImage: "flag") { report = message }
                         .accessibilityLabel("Report this message")
