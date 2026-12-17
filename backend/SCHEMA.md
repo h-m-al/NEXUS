@@ -14,13 +14,20 @@ Field names and collection casing below are the names enforced by `firestore.rul
 | `mailboxes/{uid}` and its `blocked/{peer}` documents | A user opens their own inbox with `active: true`. An owner can set `blocked: true` or remove their own block. | Only the owner can read these settings. Either participant’s block prevents sending and new read receipts. |
 | `directMessages/{UUID}` | The sender writes their own `senderUID`, the other account’s `recipientUID`, a nonblank `body` up to 2,000 characters and server `sentAt`. Both inboxes must exist and the recipient must accept messages. | Only the two participants can read or query their messages. The recipient can set server `readAt` once. Clients cannot edit or delete the message. |
 | `coachDirectory/{id}` | The trusted emulator fulfillment command publishes exactly `displayName`, `game` and `published: true` at the approved applicant UID. Application statements and review notes remain private. | Signed-in readers can access published documents. Queries must constrain `published == true`. |
-| `bookings/{id}` | Booking writes are reserved for a trusted service. | A known booking is readable only to its player or coach. There is no client list permission. |
+| `coachDirectory/{uid}/openings/{startEpoch}` | A published verified coach offers 30, 45 or 60 minutes at a future quarter-hour. Public fields are `startEpoch`, `minutes` and the Boolean `available`. | The reservation UUID stays private. The coach may withdraw an unreserved opening. |
+| `participantLocks/{uid}__{quarter}` | Atomic private locks for each participant across both coaching and playing. | No client reads. Cancellation releases both users' time together. |
+| `coachDirectory/{uid}/occupied/{quarter}` | A busy quarter contains only `busy: true`. | A signed-in player can check quarters covered by a published opening or on their own calendar. No listing or participant disclosure. |
+| `bookings/{id}` | A player reserves a matching published opening, creating both participants' locks and occupied quarters in the same commit. | Only the participants may read or query the receipt. Only the verified assigned coach may confirm before the start or complete after the end. Either participant can cancel before the start. |
 
 Creation accepts the listed fields, including the optional reported player ID. All text fields must contain a non-whitespace character. Stronger human moderation, content retention and abuse quotas belong in a trusted service before public release.
 
 **Review transition.** The `moderator` Boolean custom claim comes from the trusted administrator. The reviewer UID must differ from the reporter, reported player or applicant UID as applicable. Only a pending document can transition, once. Besides the new status, set `reviewedBy` equal to the authenticated reviewer UID, `reviewNote` to 1â€“500 nonblank characters and `reviewedAt` to server time. Sender, evidence, applicant details and creation time are immutable. A client cannot delete a record or award itself a role. The decision fields retain the reviewer and review time in the original document. The operator-only `tools/fulfill-demo-coach.mjs` materializes an approved directory record and issues a distinct `coach: true` claim. A fresh sign-in picks up the role. No separate audit-events service has been deployed.
 
 **REST clients.** Use a Firebase ID token in the Authorization header. For create, use the Firestore `documents:commit` endpoint with `currentDocument.exists=false` and an `updateTransforms` entry with `setToServerValue=REQUEST_TIME` for `createdAt`. Use an update mask for the reviewer fields, the document's last observed `updateTime` as a precondition, and a server timestamp transform for `reviewedAt`. A stale decision should reload the document before retry. List queues with a bounded page size and page token; the server enforces the reviewer claim. Ordinary users read a known report by its UUID and their own application by UID. Missing/unauthorized documents can be indistinguishable for privacy.
+
+### Retained booking fixtures
+
+Fresh demo emulators use the availability schema above. For a retained emulator export from earlier in this sprint, keep the original export and stop booking clients during conversion. Run `node backend/tools/migrate-demo-bookings.mjs` to check for legacy openings. Re-run with `--apply` to convert them on loopback. Each opening and its private locks change atomically. An interrupted run can resume. Conflicting dual-role bookings require a choice by the fixture owner before conversion. Earlier role-specific locks remain inaccessible and unused. Historical booking receipts keep their original identifiers.
 
 ## Realtime Database
 
@@ -42,6 +49,6 @@ A reviewed public clip maps a stable catalog ID to `nexus/sprint2/<catalog-id>` 
 
 ## Team-owned follow-on collections
 
-Public user profiles, booking writes, calendar writes, achievements and user-uploaded clips require a separately reviewed schema before allowing client access. They default to denied in this ruleset. Reuse the client UID, ownership, typed-field, terminal-transition and stale-write patterns where relevant.
+Publishing player-uploaded highlights requires a media approval and delivery workflow. The current connected feed uses bundled catalog clips. Coaching achievements are derived from completed session IDs.
 
 [Firestore field rules](https://firebase.google.com/docs/firestore/security/rules-fields) Â· [Realtime Database rules](https://firebase.google.com/docs/database/security/core-syntax)

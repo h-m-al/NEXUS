@@ -187,8 +187,8 @@ struct FirebaseCoachingForm: View {
             Text(CoachingDates.windowLabel(start: date, end: booking.end, calendar: calendar))
             Text(page == .desk ? "Player " + other : "Coach " + (coaches.first { $0.id == other }?.name ?? other))
                 .font(.footnote).foregroundStyle(.secondary)
-            Text(booking.status == "requested" ? (date <= .now ? "Request expired" : "Pending coach confirmation") : booking.status.capitalized)
-                .font(.subheadline.weight(.semibold)).accessibilityLabel("Status: " + booking.status)
+            let status = booking.status == "requested" ? (date <= .now ? "Request expired" : "Pending coach confirmation") : booking.status.capitalized
+            Text(status).font(.subheadline.weight(.semibold)).accessibilityLabel("Status: " + status)
             Button("Session details") { detailBooking = booking }.buttonStyle(.bordered)
             if page == .desk && booking.status == "requested" && date > .now {
                 Button("Accept request") { change(booking, .confirm) }.buttonStyle(.borderedProminent)

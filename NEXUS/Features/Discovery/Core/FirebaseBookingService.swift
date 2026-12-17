@@ -121,14 +121,42 @@ struct FirebaseBookingService {
 
     func openings(coach: String) async throws -> [Opening] {
         guard FirebaseIdentityService.validUID(coach) else { throw BookingServiceIssue.invalidResponse }
-        return try await documents(collection: "openings", parent: "coachDirectory/" + coach,
-                                   field: "bookingID", value: ["stringValue": ""]).map { doc in
+        let candidates = try await documents(collection: "openings", parent: "coachDirectory/" + coach,
+                                             field: "available", value: ["booleanValue": true]).map { doc in
             guard let raw = doc.fields["startEpoch"]?.integerValue, let start = Int(raw),
-                  let length = doc.fields["minutes"]?.integerValue, let minutes = Int(length) else {
-                throw BookingServiceIssue.invalidResponse
-            }
+                  let length = doc.fields["minutes"]?.integerValue, let minutes = Int(length),
+                  [30, 45, 60].contains(minutes), doc.id == raw else { throw BookingServiceIssue.invalidResponse }
             return Opening(id: doc.id, start: Date(timeIntervalSince1970: Double(start)), minutes: minutes)
         }.filter { $0.start > Date() }.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+        var available: [Opening] = []
+        for opening in candidates {
+            if try await isFree(opening, coach: coach) { available.append(opening) }
+        }
+        return available
+    }
+
+    private func isFree(_ opening: Opening, coach: String) async throws -> Bool {
+        let start = Int(opening.start.timeIntervalSince1970)
+        guard let viewer = account.identity?.userID else { throw IdentityIssue.signInAgain }
+        let participants = Set([coach, viewer])
+        let paths = participants.flatMap { uid in
+            (0..<(opening.minutes / 15)).map { documentPrefix + "coachDirectory/\(uid)/occupied/\(start + $0 * 900)" }
+        }
+        var request = URLRequest(url: URL(string: configuration.firestoreURL.absoluteString + ":batchGet")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["documents": paths])
+        struct Row: Decodable {
+            struct Marker: Decodable { let name: String }
+            let found: Marker?
+            let missing: String?
+        }
+        let data = try await send(request)
+        let rows = try decode([Row].self, data: data)
+        guard Set(rows.compactMap { $0.found?.name ?? $0.missing }) == Set(paths) else {
+            throw BookingServiceIssue.invalidResponse
+        }
+        return rows.allSatisfy { $0.missing != nil }
     }
 
     func publish(start: Date, minutes: Int) async throws {
@@ -142,7 +170,7 @@ struct FirebaseBookingService {
         let path = "coachDirectory/\(coach.userID)/openings/\(epoch)"
         try await commit([["update": ["name": documentPrefix + path,
             "fields": ["startEpoch": ["integerValue": String(epoch)], "minutes": ["integerValue": String(minutes)],
-                       "bookingID": ["stringValue": ""]]], "currentDocument": ["exists": false]]])
+                       "available": ["booleanValue": true]]], "currentDocument": ["exists": false]]])
     }
 
     func withdraw(opening: Opening) async throws {
@@ -172,11 +200,13 @@ struct FirebaseBookingService {
             "updateTransforms": [["fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"]]
         ]]
         if action == .cancel {
-            writes.append(markOpening(coach: booking.coachUID, slot: booking.slotID, bookingID: ""))
+            writes.append(markOpening(coach: booking.coachUID, slot: booking.slotID, available: true))
             for index in 0..<(booking.minutes / 15) {
                 let bucket = booking.startEpoch + index * 900
-                writes.append(["delete": documentPrefix + "slotLocks/\(booking.coachUID)__\(bucket)"])
-                writes.append(["delete": documentPrefix + "playerLocks/\(booking.playerUID)__\(bucket)"])
+                for uid in [booking.coachUID, booking.playerUID] {
+                    writes.append(["delete": documentPrefix + "participantLocks/\(uid)__\(bucket)"])
+                    writes.append(["delete": documentPrefix + "coachDirectory/\(uid)/occupied/\(bucket)"])
+                }
             }
         }
         do { try await commit(writes) }
@@ -187,10 +217,10 @@ struct FirebaseBookingService {
         return try await self.booking(id: booking.id)
     }
 
-    private func markOpening(coach: String, slot: String, bookingID: String) -> [String: Any] {
+    private func markOpening(coach: String, slot: String, available: Bool) -> [String: Any] {
         ["update": ["name": documentPrefix + "coachDirectory/\(coach)/openings/\(slot)",
-                    "fields": ["bookingID": ["stringValue": bookingID]]],
-         "updateMask": ["fieldPaths": ["bookingID"]], "currentDocument": ["exists": true]]
+                    "fields": ["available": ["booleanValue": available]]],
+         "updateMask": ["fieldPaths": ["available"]], "currentDocument": ["exists": true]]
     }
 
     private func documents(collection: String, parent: String = "", field: String, value: [String: Any]) async throws -> [WireDocument] {
@@ -239,7 +269,7 @@ struct FirebaseBookingService {
             "status": ["stringValue": "requested"]
         ]
         var ops: [[String: Any]] = [createOp(path: "bookings/\(requestID)", fields: bookingFields)]
-        ops.append(markOpening(coach: coachUID, slot: slotID, bookingID: requestID))
+        ops.append(markOpening(coach: coachUID, slot: slotID, available: false))
         for index in 0..<(minutes / 15) {
             let bucket = startEpoch + index * 900
             let lockFields: [String: Any] = [
@@ -249,8 +279,12 @@ struct FirebaseBookingService {
                 "startEpoch": ["integerValue": String(startEpoch)],
                 "bucketEpoch": ["integerValue": String(bucket)]
             ]
-            ops.append(createOp(path: "slotLocks/\(coachUID)__\(bucket)", fields: lockFields))
-            ops.append(createOp(path: "playerLocks/\(playerUID)__\(bucket)", fields: lockFields))
+            for uid in [coachUID, playerUID] {
+                ops.append(createOp(path: "participantLocks/\(uid)__\(bucket)", fields: lockFields))
+                ops.append(["update": ["name": documentPrefix + "coachDirectory/\(uid)/occupied/\(bucket)",
+                                       "fields": ["busy": ["booleanValue": true]]],
+                            "currentDocument": ["exists": false]])
+            }
         }
         return ops
     }

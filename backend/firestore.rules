@@ -31,8 +31,8 @@ service cloud.firestore {
           && next.reviewedAt == request.time && textWithin(next.reviewNote, 500);
     }
     function lockMatches(coachUID, bucketEpoch, bookingID, playerUID, startEpoch) {
-      let lock = getAfter(/databases/$(database)/documents/slotLocks/$(coachUID + '__' + string(bucketEpoch))).data;
-      return getAfter(/databases/$(database)/documents/playerLocks/$(playerUID + '__' + string(bucketEpoch))).data.bookingID == bookingID
+      let lock = getAfter(/databases/$(database)/documents/participantLocks/$(coachUID + '__' + string(bucketEpoch))).data;
+      return getAfter(/databases/$(database)/documents/participantLocks/$(playerUID + '__' + string(bucketEpoch))).data.bookingID == bookingID
           && lock.bookingID == bookingID
           && lock.coachUID == coachUID
           && lock.playerUID == playerUID
@@ -66,9 +66,9 @@ service cloud.firestore {
     function openingPath(b) {
       return /databases/$(database)/documents/coachDirectory/$(b.coachUID)/openings/$(b.slotID);
     }
-    function openingReserved(b, id) {
+    function openingReserved(b) {
       let opening = getAfter(openingPath(b)).data;
-      return opening.startEpoch == b.startEpoch && opening.minutes == b.minutes && opening.bookingID == id;
+      return opening.startEpoch == b.startEpoch && opening.minutes == b.minutes && opening.available == false;
     }
     function participant(b) {
       return signedIn() && (isOwner(b.playerUID) || isOwner(b.coachUID));
@@ -78,8 +78,8 @@ service cloud.firestore {
       return b.status == 'cancelled' && b.updatedAt == request.time && participant(b);
     }
     function freed(b, epoch) {
-      return !existsAfter(/databases/$(database)/documents/slotLocks/$(b.coachUID + '__' + string(epoch)))
-          && !existsAfter(/databases/$(database)/documents/playerLocks/$(b.playerUID + '__' + string(epoch)));
+      return !existsAfter(/databases/$(database)/documents/participantLocks/$(b.coachUID + '__' + string(epoch)))
+          && !existsAfter(/databases/$(database)/documents/participantLocks/$(b.playerUID + '__' + string(epoch)));
     }
     function bookingChange(id) {
       let old = resource.data;
@@ -92,7 +92,7 @@ service cloud.firestore {
                   && (old.startEpoch + old.minutes * 60) * 1000 <= request.time.toMillis())
               || (old.status in ['requested','confirmed'] && next.status == 'cancelled'
                   && old.startEpoch * 1000 > request.time.toMillis()
-                  && getAfter(openingPath(old)).data.bookingID == ''
+                  && getAfter(openingPath(old)).data.available == true
                   && freed(old, old.startEpoch) && freed(old, old.startEpoch + 900)
                   && (old.minutes < 45 || freed(old, old.startEpoch + 1800))
                   && (old.minutes < 60 || freed(old, old.startEpoch + 2700))));
@@ -251,25 +251,56 @@ service cloud.firestore {
     // Directory publication and role changes remain trusted-service responsibilities.
     match /coachDirectory/{id} {
       allow read: if signedIn() && resource.data.published == true;
-      match /openings/{slot} {
-        function claimed() {
-          let nextID = request.resource.data.bookingID;
-          let b = getAfter(/databases/$(database)/documents/bookings/$(nextID)).data;
-          return resource.data.bookingID == '' && isUUID(nextID) && b.playerUID == request.auth.uid
-              && b.coachUID == id && b.slotID == slot && b.status == 'requested' && b.createdAt == request.time;
+      match /occupied/{quarter} {
+        function covers(start, target) {
+          let path = /databases/$(database)/documents/coachDirectory/$(id)/openings/$(string(start));
+          return exists(path) && target < start + get(path).data.minutes * 60
+              && get(path).data.available in [true, false];
         }
-        allow read: if signedIn() && publishedCoach(id);
-        allow create: if verifiedCoach(id) && slot.matches('[A-Za-z0-9_-]{1,128}')
-            && exactly(request.resource.data, ['startEpoch','minutes','bookingID'])
+        function offered() {
+          let t = int(quarter);
+          return publishedCoach(id) && (covers(t, t) || covers(t - 900, t)
+              || covers(t - 1800, t) || covers(t - 2700, t));
+        }
+        function privateLock() {
+          return /databases/$(database)/documents/participantLocks/$(id + '__' + quarter);
+        }
+        // Only a single quarter of a published opening, or the user's own time, can be checked.
+        allow get: if signedIn() && quarter.matches('[0-9]{1,12}') && (isOwner(id) || offered());
+        allow create: if signedIn() && exactly(request.resource.data, ['busy']) && request.resource.data.busy == true
+            && getAfter(privateLock()).data.playerUID == request.auth.uid && getAfter(privateLock()).data.createdAt == request.time;
+        allow delete: if signedIn() && !existsAfter(privateLock());
+      }
+      match /openings/{slot} {
+        function firstLock() {
+          return /databases/$(database)/documents/participantLocks/$(id + '__' + string(resource.data.startEpoch));
+        }
+        function claimed() {
+          let lock = getAfter(firstLock()).data;
+          let b = getAfter(/databases/$(database)/documents/bookings/$(lock.bookingID)).data;
+          return resource.data.available == true && request.resource.data.available == false
+              && b.coachUID == id && b.slotID == slot && b.playerUID == request.auth.uid
+              && b.status == 'requested' && b.createdAt == request.time;
+        }
+        function released() {
+          let lock = get(firstLock()).data;
+          let b = getAfter(/databases/$(database)/documents/bookings/$(lock.bookingID)).data;
+          return resource.data.available == false && request.resource.data.available == true
+              && b.coachUID == id && b.slotID == slot && participant(b)
+              && b.status == 'cancelled' && b.updatedAt == request.time;
+        }
+        // Rows from the earlier emulator schema may contain a reservation UUID.
+        allow read: if signedIn() && publishedCoach(id) && resource.data.available in [true, false];
+        allow create: if verifiedCoach(id) && slot == string(request.resource.data.startEpoch)
+            && exactly(request.resource.data, ['startEpoch','minutes','available'])
             && validSlotStart(request.resource.data.startEpoch) && request.resource.data.minutes in [30,45,60]
-            && request.resource.data.bookingID == '';
-        allow update: if signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bookingID'])
-            && ((request.resource.data.bookingID == '' && isUUID(resource.data.bookingID) && cancelled(resource.data.bookingID))
-                || (isUUID(request.resource.data.bookingID) && claimed()));
-        allow delete: if verifiedCoach(id) && resource.data.bookingID == '';
+            && request.resource.data.available == true;
+        allow update: if signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['available'])
+            && (claimed() || released());
+        allow delete: if verifiedCoach(id) && resource.data.available == true;
       }
     }
-    // Coaching bookings are created only atomically alongside canonical 15-minute slotLocks.
+    // Coaching bookings are created only atomically alongside canonical 15-minute participant locks.
     match /bookings/{id} {
       allow get, list: if participant(resource.data);
       allow update: if bookingChange(id);
@@ -280,7 +311,7 @@ service cloud.firestore {
           && validCoachID(request.resource.data.coachUID)
           && request.resource.data.coachUID != request.auth.uid
           && request.resource.data.slotID.matches('[A-Za-z0-9_-]{1,128}')
-          && publishedCoach(request.resource.data.coachUID) && openingReserved(request.resource.data, id)
+          && publishedCoach(request.resource.data.coachUID) && openingReserved(request.resource.data)
           && validSlotStart(request.resource.data.startEpoch)
           && request.resource.data.minutes is int
           && request.resource.data.minutes in [30, 45, 60]
@@ -289,7 +320,7 @@ service cloud.firestore {
           && request.resource.data.createdAt == request.time
           && allLocksHeld(request.resource.data, id);
     }
-    function validLock(lockID, participantUID) {
+    function validLock(lockID) {
       return signedIn()
           && exactly(request.resource.data, ['bookingID', 'coachUID', 'playerUID', 'startEpoch', 'bucketEpoch', 'createdAt'])
           && isUUID(request.resource.data.bookingID)
@@ -299,17 +330,18 @@ service cloud.firestore {
           && validSlotStart(request.resource.data.startEpoch)
           && request.resource.data.bucketEpoch is int
           && request.resource.data.bucketEpoch % 900 == 0
-          && lockID == participantUID + '__' + string(request.resource.data.bucketEpoch)
+          && lockID in [request.resource.data.coachUID + '__' + string(request.resource.data.bucketEpoch),
+                        request.resource.data.playerUID + '__' + string(request.resource.data.bucketEpoch)]
           && request.resource.data.createdAt == request.time
           && lockBelongsToBooking(request.resource.data);
     }
-    match /slotLocks/{lockID} {
-      allow create: if validLock(lockID, request.resource.data.coachUID);
-      allow delete: if signedIn() && cancelled(resource.data.bookingID);
-    }
-    match /playerLocks/{lockID} {
-      allow create: if validLock(lockID, request.resource.data.playerUID);
-      allow delete: if signedIn() && cancelled(resource.data.bookingID);
+    match /participantLocks/{lockID} {
+      function marker(lock) {
+        let uid = lockID == lock.coachUID + '__' + string(lock.bucketEpoch) ? lock.coachUID : lock.playerUID;
+        return /databases/$(database)/documents/coachDirectory/$(uid)/occupied/$(string(lock.bucketEpoch));
+      }
+      allow create: if validLock(lockID) && getAfter(marker(request.resource.data)).data.busy == true;
+      allow delete: if signedIn() && cancelled(resource.data.bookingID) && !existsAfter(marker(resource.data));
     }
   }
 }

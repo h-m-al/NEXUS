@@ -169,6 +169,7 @@ final class FirebaseIdentityService: AccountIdentityService {
         guard identity != nil, let url = input.url,
               url.absoluteString.hasPrefix(configuration.firestoreURL.absoluteString + "/") ||
               url.absoluteString == configuration.firestoreURL.absoluteString + ":commit" ||
+              url.absoluteString == configuration.firestoreURL.absoluteString + ":batchGet" ||
               url.absoluteString == configuration.firestoreURL.absoluteString + ":runQuery" else { throw IdentityIssue.signInAgain }
         return try await authenticated(input, usingQuery: false)
     }

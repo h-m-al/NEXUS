@@ -38,6 +38,9 @@ struct FirebaseBookingSmoke {
         guard let slot = try await player.openings(coach: uid).first(where: { $0.start == start }) else {
             throw CheckFailed(description: "Published opening missing")
         }
+        let overlap = start.addingTimeInterval(1800)
+        try await coach.publish(start: overlap, minutes: 30)
+        try await other.publish(start: overlap, minutes: 30)
         let request = UUID()
         let result = try await player.reserve(requestID: request, coachUID: uid, slotID: slot.id, start: start, minutes: slot.minutes, focus: "VOD review")
         let again = try await player.reserve(requestID: request, coachUID: uid, slotID: slot.id, start: start, minutes: slot.minutes, focus: "VOD review")
@@ -45,6 +48,11 @@ struct FirebaseBookingSmoke {
         guard let pending = try await coach.sessions(asCoach: true).first(where: { $0 == result.booking }) else {
             throw CheckFailed(description: "Coach did not receive the request")
         }
+        try check(try await other.openings(coach: uid).isEmpty,
+                  "The overlapping opening disappears for a different prospect")
+        let otherUID = try required("NEXUS_OTHER_UID")
+        try check(try await coach.openings(coach: otherUID).isEmpty,
+                  "A verified coach cannot choose another lesson during their own teaching hour")
         let accepted = try await coach.change(pending, to: .confirm)
         playerAccount.signOut()
         _ = try await playerAccount.signIn(email: playerMail, password: password)
@@ -59,6 +67,15 @@ struct FirebaseBookingSmoke {
         let cancelled = try await player.change(accepted, to: .cancel)
         let reopened = try await other.openings(coach: uid)
         try check(cancelled.status == "cancelled" && reopened.contains(slot), "Player cancellation reopens the full hour")
+        try check(reopened.contains { $0.start == overlap } && reopened.count == 2,
+                  "Cancellation restores both published openings, including the overlapping half-hour")
+        let studySlot = try await coach.openings(coach: otherUID).first
+        guard let studySlot else { throw CheckFailed(description: "Coach’s learning time did not reopen") }
+        let study = try await coach.reserve(requestID: UUID(), coachUID: otherUID, slotID: studySlot.id,
+                                            start: studySlot.start, minutes: studySlot.minutes, focus: "Learn rotations")
+        try check(try await player.openings(coach: uid).isEmpty,
+                  "Players do not see a coach’s teaching openings overlapping their private learning session")
+        _ = try await coach.change(study.booking, to: .cancel)
         let next = try await other.reserve(requestID: UUID(), coachUID: uid, slotID: slot.id, start: start, minutes: 60, focus: "Aim training")
         try check(next.booking.id != accepted.id && next.booking.status == "requested", "Another player can book the released time")
     }

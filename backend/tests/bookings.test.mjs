@@ -4,6 +4,7 @@ import { before, test } from 'node:test'
 import { checkEnvironment, erase, list, read, user, write } from './client.mjs'
 
 import { verifiedCoach } from './booking-fixture.mjs'
+import { planBookingMigration } from '../tools/migrate-demo-bookings.mjs'
 
 const project = 'demo-nexus'
 const database = 'projects/' + project + '/databases/(default)'
@@ -22,7 +23,7 @@ function futureQuarterHour(hoursAhead = 24) {
 
 function nextUtcMidnightBeforeQuarterHour() {
   const day = 86400
-  const nextMidnight = (Math.floor(Date.now() / 1000 / day) + 2) * day
+  const nextMidnight = (Math.floor(Date.now() / 1000 / day) + 10) * day
   return nextMidnight - 900 // 23:45 UTC
 }
 
@@ -61,28 +62,29 @@ function reservationWrites({ requestID, coachUID, playerUID, slotID, startEpoch,
     requestID, coachUID, playerUID, slotID, startEpoch, minutes, focus, status
   })
   const bucketCount = Math.max(2, Math.floor(minutes / 15))
-  const lockOps = []
+  const locks = []
   for (let i = 0; i < bucketCount; i++) {
     const bucketEpoch = startEpoch + i * 900
-    lockOps.push(createOp(`slotLocks/${coachUID}__${bucketEpoch}`, {
-      bookingID: requestID, coachUID, playerUID, startEpoch, bucketEpoch
-    }))
+    for (const uid of new Set([coachUID, playerUID])) {
+      locks.push(createOp(`participantLocks/${uid}__${bucketEpoch}`, {
+        bookingID: requestID, coachUID, playerUID, startEpoch, bucketEpoch
+      }))
+      locks.push({ update: { name: database + `/documents/coachDirectory/${uid}/occupied/${bucketEpoch}`,
+        fields: { busy: { booleanValue: true } } }, currentDocument: { exists: false } })
+    }
   }
-  const playerOps = lockOps.map(op => ({
-    ...op, update: { ...op.update, name: op.update.name.replace('/slotLocks/' + coachUID + '__', '/playerLocks/' + playerUID + '__') }
-  }))
   const opening = {
     update: { name: database + '/documents/coachDirectory/' + coachUID + '/openings/' + slotID,
-      fields: { bookingID: { stringValue: requestID } } },
-    updateMask: { fieldPaths: ['bookingID'] }, currentDocument: { exists: true }
+      fields: { available: { booleanValue: false } } },
+    updateMask: { fieldPaths: ['available'] }, currentDocument: { exists: true }
   }
-  return [bookingOp, ...lockOps, ...playerOps, opening]
+  return [bookingOp, ...locks, opening]
 }
 
 async function reserveIdempotent(actor, params) {
-  params = { ...params, slotID: params.slotID + '-' + params.startEpoch }
+  params = { ...params, slotID: String(params.startEpoch) }
   const path = 'coachDirectory/' + coach.uid + '/openings/' + params.slotID
-  await write(path, coach, { startEpoch: params.startEpoch, minutes: params.minutes, bookingID: '' }, { exists: false })
+  await write(path, coach, { startEpoch: params.startEpoch, minutes: params.minutes, available: true }, { exists: false })
   const res = await commitBatch(actor, reservationWrites(params))
   if (res.status === 200) {
     const saved = await read('bookings/' + params.requestID, actor)
@@ -128,7 +130,7 @@ test('first request persists an authenticated booking readable only by player an
   assert.equal((await read('bookings/' + requestID, outsider)).status, 403)
   assert.equal((await read('bookings/' + requestID)).status, 403)
   assert.equal((await list('bookings', playerA)).status, 403)
-  assert.equal((await list('slotLocks', playerA)).status, 403)
+  assert.equal((await list('participantLocks', playerA)).status, 403)
   assert.equal((await erase('bookings/' + requestID, outsider)).status, 403)
   assert.equal((await erase('bookings/' + requestID, playerA)).status, 403)
   assert.equal((await write('bookings/' + requestID, outsider, { status: 'cancelled' }, { mask: ['status'] })).status, 403)
@@ -206,27 +208,27 @@ test('concurrent requests for the same or overlapping slot leave strictly one wi
 test('wrong owner, orphan writes, invalid/expired slots and midnight date-boundary overlaps are refused', async () => {
   const validStart = futureQuarterHour(60)
 
-  assert.equal((await write('coachDirectory/' + coach.uid + '/openings/slot-1', coach,
-    { startEpoch: validStart, minutes: 30, bookingID: '' }, { exists: false })).status, 200)
+  assert.equal((await write('coachDirectory/' + coach.uid + '/openings/' + validStart, coach,
+    { startEpoch: validStart, minutes: 30, available: true }, { exists: false })).status, 200)
 
   // Wrong owner impersonation and self-booking.
   assert.equal((await commitBatch(playerB, reservationWrites({
     requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
-    slotID: 'slot-1', startEpoch: validStart, minutes: 30, focus: 'Impersonated'
+    slotID: String(validStart), startEpoch: validStart, minutes: 30, focus: 'Impersonated'
   }))).status, 403)
   assert.equal((await commitBatch(coach, reservationWrites({
     requestID: randomUUID(), coachUID: coach.uid, playerUID: coach.uid,
-    slotID: 'slot-1', startEpoch: validStart, minutes: 30, focus: 'Self book'
+    slotID: String(validStart), startEpoch: validStart, minutes: 30, focus: 'Self book'
   }))).status, 403)
   assert.equal((await commitBatch(undefined, reservationWrites({
     requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
-    slotID: 'slot-1', startEpoch: validStart, minutes: 30, focus: 'Anonymous'
+    slotID: String(validStart), startEpoch: validStart, minutes: 30, focus: 'Anonymous'
   }))).status, 403)
 
-  // Orphan booking without slotLocks, or orphan lock without booking.
+  // Orphan booking without both participant locks, or orphan lock without booking.
   const orphanOps = reservationWrites({
     requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
-    slotID: 'slot-1', startEpoch: validStart, minutes: 30, focus: 'Orphan test'
+    slotID: String(validStart), startEpoch: validStart, minutes: 30, focus: 'Orphan test'
   })
   assert.equal((await commitBatch(playerA, [orphanOps[0]])).status, 403)
   assert.equal((await commitBatch(playerA, [orphanOps[1]])).status, 403)
@@ -235,19 +237,19 @@ test('wrong owner, orphan writes, invalid/expired slots and midnight date-bounda
   const pastStart = Math.floor((Date.now() / 1000 - 3600) / 900) * 900
   assert.equal((await commitBatch(playerA, reservationWrites({
     requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
-    slotID: 'slot-1', startEpoch: pastStart, minutes: 30, focus: 'Expired'
+    slotID: String(validStart), startEpoch: pastStart, minutes: 30, focus: 'Expired'
   }))).status, 403)
   assert.equal((await commitBatch(playerA, reservationWrites({
     requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
-    slotID: 'slot-1', startEpoch: validStart + 60, minutes: 30, focus: 'Off quarter hour'
+    slotID: String(validStart), startEpoch: validStart + 60, minutes: 30, focus: 'Off quarter hour'
   }))).status, 403)
   assert.equal((await commitBatch(playerA, reservationWrites({
     requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
-    slotID: 'slot-1', startEpoch: validStart, minutes: 15, focus: 'Bad duration'
+    slotID: String(validStart), startEpoch: validStart, minutes: 15, focus: 'Bad duration'
   }))).status, 403)
   assert.equal((await commitBatch(playerA, reservationWrites({
     requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
-    slotID: 'slot-1', startEpoch: validStart, minutes: 30, focus: '   '
+    slotID: String(validStart), startEpoch: validStart, minutes: 30, focus: '   '
   }))).status, 403)
 
   // Midnight UTC boundary overlap: 23:45 (30m -> ends 00:15 next day) blocks 00:00 next day.
@@ -285,9 +287,9 @@ test('only the verified assigned coach can confirm; the receipt is private and c
 
 test('a player cannot reserve overlapping times with different coaches or book unpublished availability', async () => {
   const second = await verifiedCoach(), startEpoch = futureQuarterHour(100)
-  const slot = 'another-coach'
+  const slot = String(startEpoch)
   const opening = 'coachDirectory/' + second.uid + '/openings/' + slot
-  const fields = { startEpoch, minutes: 45, bookingID: '' }
+  const fields = { startEpoch, minutes: 45, available: true }
   const params = { coachUID: second.uid, slotID: slot, startEpoch, minutes: 45, focus: 'Positioning' }
   assert.equal((await write(opening, playerA, fields, { exists: false })).status, 403)
   assert.notEqual((await commitBatch(playerA, reservationWrites({ ...params, playerUID: playerA.uid, requestID: randomUUID() }))).status, 200)
@@ -296,4 +298,62 @@ test('a player cannot reserve overlapping times with different coaches or book u
     playerUID: playerA.uid, requestID: randomUUID() })).status, 200)
   assert.notEqual((await commitBatch(playerA, reservationWrites({ ...params, playerUID: playerA.uid, requestID: randomUUID() }))).status, 200)
   assert.equal((await commitBatch(playerB, reservationWrites({ ...params, playerUID: playerB.uid, requestID: randomUUID() }))).status, 200)
+})
+
+test('a verified coach can occupy each quarter in only one role, and a public opening never discloses a reservation ID', async () => {
+  const teacher = await verifiedCoach()
+  const startEpoch = futureQuarterHour(125)
+  const slotID = String(startEpoch)
+  const fields = { startEpoch, minutes: 60, available: true }
+  for (const owner of [teacher, coach]) {
+    assert.equal((await write('coachDirectory/' + owner.uid + '/openings/' + slotID, owner, fields, { exists: false })).status, 200)
+  }
+  const study = { requestID: randomUUID(), playerUID: coach.uid, coachUID: teacher.uid, slotID, startEpoch, minutes: 60, focus: 'Learn' }
+  const teach = { ...study, requestID: randomUUID(), playerUID: playerA.uid, coachUID: coach.uid, focus: 'Teach' }
+  const results = await Promise.all([commitBatch(coach, reservationWrites(study)), commitBatch(playerA, reservationWrites(teach))])
+  assert.equal(results.filter(item => item.status === 200).length, 1, JSON.stringify(results))
+  const winning = results[0].status === 200 ? study : teach
+  const prefix = 'coachDirectory/' + winning.coachUID + '/'
+  const publicFields = (await read(prefix + 'openings/' + slotID, outsider)).body.fields
+  assert.deepEqual(Object.keys(publicFields).sort(), ['available', 'minutes', 'startEpoch'])
+  assert.equal(publicFields.available.booleanValue, false)
+  const occupied = await read(prefix + 'occupied/' + startEpoch, outsider)
+  assert.deepEqual(occupied.body.fields, { busy: { booleanValue: true } })
+  assert.equal((await read(prefix + 'occupied/' + (startEpoch + 3600), outsider)).status, 403)
+  assert.equal((await list(prefix + 'occupied', outsider)).status, 403)
+  assert.equal((await read('participantLocks/' + coach.uid + '__' + startEpoch, outsider)).status, 403)
+  assert.equal((await erase(prefix + 'occupied/' + startEpoch, outsider)).status, 403)
+  assert.equal((await read('bookings/' + winning.requestID, outsider)).status, 403)
+})
+
+test('retained emulator openings migrate once while keeping the booking receipt private', async () => {
+  const oldCoach = await verifiedCoach()
+  const startEpoch = futureQuarterHour(300)
+  const oldSlot = 'legacy-fixture'
+  const requestID = randomUUID()
+  const admin = { token: 'owner' }
+  const base = 'coachDirectory/' + oldCoach.uid
+  const old = base + '/openings/' + oldSlot
+  const receipt = 'bookings/' + requestID
+  const bookingFields = { requestID, coachUID: oldCoach.uid, playerUID: outsider.uid, slotID: oldSlot,
+    startEpoch, minutes: 30, focus: 'Retained', status: 'requested' }
+  assert.equal((await write(receipt, admin, bookingFields, { timestamp: 'createdAt', exists: false })).status, 200)
+  assert.equal((await write(old, admin, { startEpoch, minutes: 30, bookingID: requestID }, { exists: false })).status, 200)
+  assert.equal((await read(old, playerA)).status, 403)
+  const [legacy, receiptDoc] = await Promise.all([read(old, admin), read(receipt, admin)])
+  const plans = planBookingMigration([legacy.body], [receiptDoc.body])
+  assert.equal(plans.length, 1)
+  const conflict = { ...receiptDoc.body, name: database + '/documents/bookings/' + randomUUID(),
+    fields: { ...receiptDoc.body.fields, playerUID: { stringValue: oldCoach.uid }, coachUID: { stringValue: playerB.uid } } }
+  assert.throws(() => planBookingMigration([legacy.body], [receiptDoc.body, conflict]), /overlapping retained bookings/)
+  assert.equal((await commitBatch(admin, plans[0])).status, 200)
+  const now = await read(base + '/openings/' + startEpoch, playerA)
+  assert.equal(now.body.fields.bookingID, undefined)
+  assert.equal(now.body.fields.available.booleanValue, false)
+  assert.equal((await read(base + '/occupied/' + startEpoch, playerA)).body.fields.busy.booleanValue, true)
+  const updated = await read(receipt, outsider)
+  assert.equal(updated.body.fields.slotID.stringValue, String(startEpoch))
+  assert.equal(updated.body.fields.requestID.stringValue, requestID)
+  assert.equal(updated.body.fields.createdAt.timestampValue, receiptDoc.body.fields.createdAt.timestampValue)
+  assert.deepEqual(planBookingMigration([now.body], [updated.body]), [])
 })
