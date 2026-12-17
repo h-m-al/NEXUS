@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { before, test } from 'node:test'
-import { application, checkEnvironment, decision, erase, list, presence, read, report, signIn, submit, user, write } from './client.mjs'
+import { application, checkEnvironment, decision, erase, list, loungeSuspension, presence, read, report, signIn, submit, user, write } from './client.mjs'
 
 let player, peer, reviewer
 before(async () => {
@@ -72,6 +72,31 @@ test('a reviewer cannot adjudicate their own report or their own coach applicati
   await ok(submit(coach, reviewer, application(reviewer.uid)))
   await denied(decision(coach, reviewer, 'approved'))
 })
+test('a lounge decision binds the moderator, reported UID, timestamps and reserved outcome', async () => {
+  const path = reportPath()
+  await ok(submit(path, player, { ...report(player.uid), reportedUID: peer.uid }))
+  const reserve = (actor, extra = {}) => {
+    const fields = { reviewedBy: actor.uid, reviewNote: 'Lounge abuse', ...extra }
+    return write(path, actor, fields, { timestamp: 'suspensionRequestedAt', mask: Object.keys(fields) })
+  }
+  const finish = (status) => write(path, reviewer, { status }, { timestamp: 'reviewedAt', mask: ['status'] })
+  await denied(finish('suspended'))
+  await denied(reserve(player))
+  await denied(reserve(reviewer, { reportedUID: player.uid }))
+  await ok(reserve(reviewer))
+  await denied(decision(path, reviewer, 'dismissed'))
+  await denied(finish('elapsed'))
+  const reserved = await ok(read(path, reviewer))
+  assert.ok(reserved.fields.suspensionRequestedAt.timestampValue)
+  await ok(finish('suspended'))
+  await denied(reserve(reviewer))
+  const aboutReviewer = reportPath()
+  await ok(submit(aboutReviewer, player, { ...report(player.uid), reportedUID: reviewer.uid }))
+  await denied(decision(aboutReviewer, reviewer, 'dismissed'))
+  const plain = reportPath()
+  await ok(submit(plain, player, report(player.uid)))
+  await denied(decision(plain, reviewer, 'suspended'))
+})
 test('concurrent reviewer decisions result in a single stable terminal decision', async () => {
   const path = reportPath()
   await ok(submit(path, player, report(player.uid)))
@@ -121,4 +146,47 @@ test('Realtime Database authorizes presence in one named lounge and separates it
   assert.equal((await presence('bad room', player.uid, player, 'PUT', true)).status, 401)
   await ok(presence(room, player.uid, player, 'DELETE'))
   assert.equal(await ok(presence(room, null, player)), null)
+})
+
+test('an active suspension blocks joins across rooms while another player can join', async () => {
+  const suspended = await user()
+  const room = 'suspension-' + randomUUID()
+  const expiresAt = Date.now() + 60000
+  await ok(loungeSuspension(suspended.uid, reviewer, 'PUT', expiresAt))
+  assert.equal(await ok(loungeSuspension(suspended.uid, suspended)), expiresAt)
+  for (const id of [room, room + '-other']) {
+    assert.equal((await presence(id, suspended.uid, suspended, 'PUT', true)).status, 401)
+  }
+  await ok(presence(room, peer.uid, peer, 'PUT', true))
+  assert.deepEqual(await ok(presence(room, null, peer)), { [peer.uid]: true })
+})
+
+test('a suspended player can leave and rejoin with the same credentials after expiry', async () => {
+  const member = await user()
+  const room = 'expiry-' + randomUUID()
+  await ok(presence(room, member.uid, member, 'PUT', true))
+  const expiresAt = Date.now() + 3000
+  await ok(loungeSuspension(member.uid, reviewer, 'PUT', expiresAt))
+  await ok(presence(room, member.uid, member, 'DELETE'))
+  assert.equal((await presence(room, member.uid, member, 'PUT', true)).status, 401)
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, expiresAt - Date.now()) + 100))
+  await ok(presence(room, member.uid, member, 'PUT', true))
+  assert.deepEqual(await ok(presence(room, null, peer)), { [member.uid]: true })
+  assert.equal((await loungeSuspension(member.uid, member)).status, 401)
+})
+
+test('only a moderator can set or lift a lounge suspension on another account', async () => {
+  const member = await user()
+  const room = 'lift-' + randomUUID()
+  const expiresAt = Date.now() + 60000
+  assert.equal((await loungeSuspension(member.uid, peer, 'PUT', expiresAt)).status, 401)
+  assert.equal((await loungeSuspension(reviewer.uid, reviewer, 'PUT', expiresAt)).status, 401)
+  await ok(loungeSuspension(member.uid, reviewer, 'PUT', expiresAt))
+  assert.equal((await loungeSuspension(member.uid, reviewer, 'PUT', expiresAt - 10000)).status, 401)
+  assert.equal(await ok(loungeSuspension(member.uid, reviewer)), expiresAt)
+  assert.equal((await loungeSuspension(member.uid, member, 'DELETE')).status, 401)
+  assert.equal((await loungeSuspension(member.uid, peer)).status, 401)
+  assert.equal((await presence(room, member.uid, member, 'PUT', true)).status, 401)
+  await ok(loungeSuspension(member.uid, reviewer, 'DELETE'))
+  await ok(presence(room, member.uid, member, 'PUT', true))
 })

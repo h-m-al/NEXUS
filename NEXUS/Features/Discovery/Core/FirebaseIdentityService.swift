@@ -181,6 +181,40 @@ final class FirebaseIdentityService: AccountIdentityService {
         return try await authenticated(input, usingQuery: true)
     }
 
+    static func validLoungeUID(_ uid: String) -> Bool {
+        validUID(uid) && uid.rangeOfCharacter(from: CharacterSet(charactersIn: ".$#[]")) == nil &&
+            uid == uid.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func loungeSuspensionURL(_ uid: String) -> URL {
+        configuration.databaseOrigin.appendingPathComponent("loungeSuspensions").appendingPathComponent(uid + ".json")
+    }
+
+    func reviewerLoungeSuspension(for uid: String, setExpiry: Int64? = nil) async throws -> (Data, Int) {
+        guard identity?.isReviewer == true, uid != identity?.userID, Self.validLoungeUID(uid) else {
+            throw IdentityIssue.signInAgain
+        }
+        var request = URLRequest(url: loungeSuspensionURL(uid))
+        if let setExpiry {
+            request.httpMethod = "PUT"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(String(setExpiry).utf8)
+        }
+        return try await authenticated(request, usingQuery: true)
+    }
+
+    /// The database exposes this value to its owner only while the suspension is active on the server.
+    func activeLoungeSuspensionEnd(for uid: String) async throws -> Date? {
+        guard identity?.userID == uid, Self.validLoungeUID(uid) else {
+            throw IdentityIssue.signInAgain
+        }
+        let url = loungeSuspensionURL(uid)
+        let (data, status) = try await authenticated(URLRequest(url: url), usingQuery: true)
+        guard status == 200, let milliseconds = try? JSONDecoder().decode(Double.self, from: data),
+              milliseconds.isFinite else { return nil }
+        return Date(timeIntervalSince1970: milliseconds / 1000)
+    }
+
     /// Prepare only an authenticated stream to this project's lounge subtree.
     func preparePresenceStream(_ input: URLRequest, refreshToken: Bool) async throws -> URLRequest {
         guard identity != nil, let url = input.url, input.httpMethod == "GET",

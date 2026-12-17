@@ -130,6 +130,7 @@ private struct FirebaseAccountDesk: View {
     let account: ExternalIdentity
     @State private var area = Area.report
     @State private var subject = ""
+    @State private var reportedUID = ""
     @State private var reason = ""
     @State private var evidence = ""
     @State private var reportID = UUID()
@@ -142,6 +143,7 @@ private struct FirebaseAccountDesk: View {
 
     var body: some View {
         Section {
+            LabeledContent("Your account ID") { Text(account.userID).textSelection(.enabled) }
             Picker("Task", selection: $area) {
                 ForEach(Area.allCases.filter { $0 != .review || account.isReviewer }, id: \.self) { Text($0.rawValue).tag($0) }
             }
@@ -157,16 +159,20 @@ private struct FirebaseAccountDesk: View {
                         Button(clip.title + " · " + clip.game) { subject = clip.id }
                     }
                 }
+                TextField("Reported player’s account ID (optional)", text: $reportedUID)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Reason", text: $reason, axis: .vertical)
                 TextField("What happened?", text: $evidence, axis: .vertical).lineLimit(2...6)
                 Button("Submit report") {
                     model.perform {
                         let id = reportID
-                        try await model.cases.submitReport(id: id, subject: subject, reason: reason, evidence: evidence)
+                        let target = reportedUID.trimmingCharacters(in: .whitespacesAndNewlines)
+                        try await model.cases.submitReport(id: id, subject: subject, reason: reason, evidence: evidence,
+                                                           reportedUID: target.isEmpty ? nil : target)
                         receipt = id.uuidString
                         lastSubmittedReceipt = id.uuidString
                         reportID = UUID()
-                        subject = ""; reason = ""; evidence = ""
+                        subject = ""; reason = ""; evidence = ""; reportedUID = ""
                         return "Report submitted. Keep your receipt to check the decision."
                     }
                 }.disabled([subject, reason, evidence].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
@@ -229,6 +235,9 @@ private struct ConnectedCaseSummary: View {
     var body: some View {
         Section(record.collection == .reports ? "Reported content" : "Coach application") {
             LabeledContent(record.collection == .reports ? "Item" : "Applicant", value: record.subject)
+            if let uid = record.reportedUID {
+                LabeledContent("Reported account ID") { Text(uid).textSelection(.enabled) }
+            }
             LabeledContent(record.collection == .reports ? "Reason" : "Game", value: record.detail)
             VStack(alignment: .leading, spacing: 6) {
                 Text(record.collection == .reports ? "Evidence" : "Coaching experience").font(.subheadline.weight(.semibold))
@@ -240,6 +249,10 @@ private struct ConnectedCaseSummary: View {
             ReportHighlightPreview(highlight: clip)
         }
         Section("Review history") {
+            if let end = record.suspensionEndsAt {
+                if record.status == "pending" { Text("Lounge suspension awaiting confirmation.") }
+                LabeledContent("Suspension ends", value: end.formatted())
+            }
             LabeledContent("Status", value: ReviewStatus(rawValue: record.status)?.label ?? record.status)
             if let date = record.submittedAt { LabeledContent("Submitted", value: date.formatted()) }
             if let date = record.reviewedAt { LabeledContent("Decision recorded", value: date.formatted()) }
@@ -273,7 +286,7 @@ private struct FirebaseReviewerQueue: View {
             Picker("Review status", selection: $status) {
                 ForEach(collection.statuses) { option in Text(option.label).tag(option) }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             Button(loaded ? "Refresh queue" : "Load queue") { load(more: false) }
         }
         Section(status == .pending ? "Oldest submissions first" : "Most recent decisions first") {
@@ -282,7 +295,10 @@ private struct FirebaseReviewerQueue: View {
             }
             ForEach(rows) { item in
                 Button {
-                    selected = item; decision = item.collection.decisions[0]; note = ""; model.clearMessage()
+                    selected = item
+                    decision = item.decisions(for: reviewer).first ?? ""
+                    note = item.suspensionRequestedAt == nil ? "" : (item.reviewNote ?? "")
+                    model.clearMessage()
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
@@ -315,15 +331,18 @@ private struct FirebaseReviewerQueue: View {
                         Label(message, systemImage: "exclamationmark.circle").foregroundStyle(NexusTheme.danger)
                     }
                     ConnectedCaseSummary(record: item, showReviewer: true)
-                    if item.status == "pending" && item.owner != reviewer {
+                    if !item.decisions(for: reviewer).isEmpty {
                         Section("Decision") {
                             Picker("Outcome", selection: $decision) {
-                                ForEach(item.collection.decisions, id: \.self) { Text($0.capitalized).tag($0) }
+                                ForEach(item.decisions(for: reviewer), id: \.self) { outcome in
+                                    Text(ReviewStatus(rawValue: outcome)?.label ?? outcome).tag(outcome)
+                                }
                             }
                             TextField("Reason for the decision", text: $note, axis: .vertical).lineLimit(2...5)
-                            Button("Review decision") { confirm = true }
+                                .disabled(item.suspensionRequestedAt != nil)
+                            Button(item.suspensionRequestedAt == nil ? "Review decision" : "Finish lounge suspension") { confirm = true }
                                 .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                .confirmationDialog("Record \(decision) as the final outcome?", isPresented: $confirm, titleVisibility: .visible) {
+                                .confirmationDialog(decision == "suspended" ? "Confirm the seven-day lounge suspension for this reported account?" : "Record \(decision) as the final outcome?", isPresented: $confirm, titleVisibility: .visible) {
                                     Button("Confirm decision", role: .destructive) { save(item) }
                                     Button("Cancel", role: .cancel) { }
                                 }
@@ -359,20 +378,29 @@ private struct FirebaseReviewerQueue: View {
 
     private func save(_ item: ConnectedCase) {
         model.perform {
+            let outcome: String
             do {
-                try await model.cases.review(item, decision: decision, note: note)
+                outcome = try await model.cases.review(item, decision: decision, note: note)
             } catch {
                 // The first write may have succeeded before a timeout, or a second reviewer may have finished the case.
-                if let latest = try? await model.cases.record(item.collection, id: item.id), latest.status != "pending" {
-                    rows.removeAll { $0.id == item.id }
-                    selected = nil
-                    return "This case is already closed. Open the recorded outcome to see its decision."
+                if let latest = try? await model.cases.record(item.collection, id: item.id) {
+                    if latest.status != "pending" {
+                        rows.removeAll { $0.id == item.id }
+                        selected = nil
+                        return "Recorded outcome: " + (ReviewStatus(rawValue: latest.status)?.label ?? latest.status)
+                    }
+                    if latest.suspensionRequestedAt != nil {
+                        selected = latest
+                        decision = "suspended"
+                        note = latest.reviewNote ?? ""
+                        throw CaseServiceIssue.invalidInput("The suspension is awaiting confirmation. Use Finish lounge suspension to retry.")
+                    }
                 }
                 throw error
             }
             rows.removeAll { $0.id == item.id }
             selected = nil
-            return "Decision recorded."
+            return "Recorded outcome: " + (ReviewStatus(rawValue: outcome)?.label ?? outcome)
         }
     }
 }

@@ -204,6 +204,38 @@ struct FirebaseWorkspaceTests {
         #expect(items?.first { $0.name == "auth" }?.value?.isEmpty == false)
     }
 
+    @Test func deniedJoinShowsSuspensionExpiryInWorkspace() async throws {
+        let expiry = Date(timeIntervalSince1970: 1_900_000_000)
+        let account = try await signedIn { request in
+            if request.httpMethod == "PUT" { return (Data(), 401) }
+            #expect(request.httpMethod == "GET")
+            #expect(request.url?.path == "/loungeSuspensions/gamer.json")
+            return (Data("1900000000000".utf8), 200)
+        }
+        let model = FirebaseWorkspaceModel(account: account)
+        let task = try #require(model.perform {
+            try await FirebaseLoungeService(account: account).setJoined(true, room: "practice")
+            return nil
+        })
+        await task.value
+        let end = DateFormatter.localizedString(from: expiry, dateStyle: .medium, timeStyle: .medium)
+        #expect(model.failed)
+        #expect(model.notice == "You’re suspended from lounges. You can join again after \(end).")
+    }
+
+    @Test func otherJoinDenialsAndLeaveDenialsKeepTheirOrdinaryMessage() async throws {
+        var methods: [String] = []
+        let account = try await signedIn { request in
+            methods.append(request.httpMethod ?? "")
+            return (Data(), 403)
+        }
+        let service = FirebaseLoungeService(account: account)
+        for join in [true, false] {
+            await #expect(throws: CaseServiceIssue.denied) { try await service.setJoined(join, room: "practice") }
+        }
+        #expect(methods == ["PUT", "GET", "DELETE"])
+    }
+
     @Test func malformedRoomOrForbiddenRecordCannotCorruptSession() async throws {
         var calls = 0
         let account = try await signedIn { _ in calls += 1; return (Data(), 401) }

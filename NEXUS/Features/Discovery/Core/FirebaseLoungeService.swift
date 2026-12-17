@@ -3,6 +3,15 @@ import Foundation
 import FoundationNetworking
 #endif
 
+nonisolated struct LoungeSuspension: LocalizedError {
+    let endsAt: Date
+
+    var errorDescription: String? {
+        let end = DateFormatter.localizedString(from: endsAt, dateStyle: .medium, timeStyle: .medium)
+        return "You’re suspended from lounges. You can join again after \(end)."
+    }
+}
+
 /// Explicit RTDB membership survives sign-out until the member leaves. It does not transmit audio.
 @MainActor
 struct FirebaseLoungeService {
@@ -29,6 +38,10 @@ struct FirebaseLoungeService {
             request.httpBody = Data("true".utf8)
         }
         let (_, status) = try await account.authorizedPresence(request)
+        if joined, status == 401 || status == 403,
+           let end = try await account.activeLoungeSuspensionEnd(for: uid) {
+            throw LoungeSuspension(endsAt: end)
+        }
         try check(status)
     }
 

@@ -73,7 +73,13 @@ export const decision = (path, actor, status, extras = {}, version) => {
   return write(path, actor, fields, { timestamp: 'reviewedAt', version, mask: Object.keys(fields) })
 }
 export function presence(room, uid, actor, method = 'GET', value) {
-  const url = new URL(realtime + ['loungePresence', room, uid].filter(Boolean).map(encodeURIComponent).join('/') + '.json')
+  return realtimeRequest(['loungePresence', room, uid].filter(Boolean), actor, method, value)
+}
+export function loungeSuspension(uid, actor, method = 'GET', expiresAt) {
+  return realtimeRequest(['loungeSuspensions', uid], actor, method, expiresAt)
+}
+function realtimeRequest(path, actor, method, value) {
+  const url = new URL(realtime + path.map(encodeURIComponent).join('/') + '.json')
   url.searchParams.set('ns', 'demo-nexus-default-rtdb')
   if (actor) url.searchParams.set('auth', actor.token)
   return http(url, method, null, value)

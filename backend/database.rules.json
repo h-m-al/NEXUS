@@ -2,11 +2,18 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "loungeSuspensions": {
+      "$uid": {
+        ".read": "auth != null && ((auth.token.moderator === true && auth.uid !== $uid) || (auth.uid === $uid && data.isNumber() && data.val() > now))",
+        ".write": "auth != null && auth.token.moderator === true && auth.uid !== $uid",
+        ".validate": "newData.isNumber() && newData.val() > now && (!data.exists() || newData.val() >= data.val())"
+      }
+    },
     "loungePresence": {
       "$room": {
         ".read": "auth != null && $room.matches(/^[A-Za-z0-9_-]{1,80}$/)",
         "$uid": {
-          ".write": "auth != null && auth.uid === $uid && $room.matches(/^[A-Za-z0-9_-]{1,80}$/)",
+          ".write": "auth != null && auth.uid === $uid && $room.matches(/^[A-Za-z0-9_-]{1,80}$/) && (!newData.exists() || !root.child('loungeSuspensions').child($uid).exists() || (root.child('loungeSuspensions').child($uid).isNumber() && root.child('loungeSuspensions').child($uid).val() <= now))",
           ".validate": "newData.isBoolean() && newData.val() === true"
         }
       }

@@ -8,14 +8,21 @@ nonisolated enum CaseCollection: String, CaseIterable, Identifiable, Sendable {
     var id: Self { self }
     var title: String { self == .reports ? "Reports" : "Coach applications" }
     var ownerField: String { self == .reports ? "reporterUID" : "applicantUID" }
-    var statuses: [ReviewStatus] { self == .reports ? [.pending, .actioned, .dismissed] : [.pending, .approved, .rejected] }
-    var decisions: [String] { statuses.filter { $0 != .pending }.map(\.rawValue) }
+    var statuses: [ReviewStatus] { self == .reports ? [.pending, .actioned, .dismissed, .suspended, .elapsed] : [.pending, .approved, .rejected] }
+    var decisions: [String] { statuses.filter { $0 != .pending && $0 != .elapsed }.map(\.rawValue) }
 }
 
 nonisolated enum ReviewStatus: String, Identifiable, Sendable {
-    case pending, actioned, dismissed, approved, rejected
+    case pending, actioned, dismissed, approved, rejected, suspended, elapsed
     var id: Self { self }
-    var label: String { self == .actioned ? "Action taken" : rawValue.capitalized }
+    var label: String {
+        switch self {
+        case .actioned: "Action taken"
+        case .suspended: "Lounge suspension (7 days)"
+        case .elapsed: "Suspension window elapsed unconfirmed"
+        default: rawValue.capitalized
+        }
+    }
     var timeField: String { self == .pending ? "createdAt" : "reviewedAt" }
     var direction: String { self == .pending ? "ASCENDING" : "DESCENDING" }
 }
@@ -33,6 +40,16 @@ nonisolated struct ConnectedCase: Identifiable, Equatable, Sendable {
     var submittedAt: Date? = nil
     var reviewedAt: Date? = nil
     var reviewerUID: String? = nil
+    var reportedUID: String? = nil
+    var suspensionRequestedAt: Date? = nil
+
+    var suspensionEndsAt: Date? { suspensionRequestedAt?.addingTimeInterval(7 * 24 * 60 * 60) }
+
+    func decisions(for reviewer: String) -> [String] {
+        guard status == "pending", reviewer != owner, reviewer != reportedUID else { return [] }
+        if suspensionRequestedAt != nil { return ["suspended"] }
+        return collection.decisions.filter { $0 != "suspended" || reportedUID != nil }
+    }
 }
 
 nonisolated enum CaseServiceIssue: LocalizedError, Equatable {
@@ -56,11 +73,17 @@ struct FirebaseCaseService {
     private var configuration: FirebaseConfiguration { account.configuration }
     private var documentPrefix: String { configuration.databaseName + "/documents/" }
 
-    func submitReport(id: UUID, subject: String, reason: String, evidence: String) async throws {
+    func submitReport(id: UUID, subject: String, reason: String, evidence: String, reportedUID: String? = nil) async throws {
         guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
-        let fields = try ["reporterUID": uid, "subjectID": clean(subject, limit: 180, title: "Item identifier"),
+        var fields = try ["reporterUID": uid, "subjectID": clean(subject, limit: 180, title: "Item identifier"),
                           "reason": clean(reason, limit: 300, title: "Reason"),
                           "evidence": clean(evidence, limit: 4096, title: "Evidence"), "status": "pending"]
+        if let reportedUID {
+            guard FirebaseIdentityService.validLoungeUID(reportedUID), reportedUID != uid else {
+                throw CaseServiceIssue.invalidInput("Enter the reported player’s Firebase account ID.")
+            }
+            fields["reportedUID"] = reportedUID
+        }
         try await create(.reports, id: id.uuidString, fields: fields)
     }
 
@@ -162,12 +185,60 @@ struct FirebaseCaseService {
             ?? (try? Date.ISO8601FormatStyle().parse(raw))
     }
 
-    func review(_ item: ConnectedCase, decision: String, note: String) async throws {
+    @discardableResult
+    func review(_ item: ConnectedCase, decision: String, note: String) async throws -> String {
         guard let identity = account.identity else { throw IdentityIssue.signInAgain }
-        guard identity.isReviewer, item.owner != identity.userID else { throw CaseServiceIssue.denied }
-        guard item.status == "pending", item.collection.decisions.contains(decision) else { throw CaseServiceIssue.conflict }
+        guard identity.isReviewer, item.owner != identity.userID, item.reportedUID != identity.userID else { throw CaseServiceIssue.denied }
+        guard item.status == "pending", item.decisions(for: identity.userID).contains(decision) else { throw CaseServiceIssue.conflict }
+        if decision == "suspended" {
+            return try await suspend(item, reviewer: identity.userID, note: note)
+        }
         let fields = try ["status": decision, "reviewedBy": identity.userID, "reviewNote": clean(note, limit: 500, title: "Review note")]
-        var write = makeWrite(item.collection, id: item.id, fields: fields, timestamp: "reviewedAt")
+        try await updateCase(item, fields: fields, timestamp: "reviewedAt")
+        return decision
+    }
+
+    private func suspend(_ item: ConnectedCase, reviewer: String, note: String) async throws -> String {
+        guard item.collection == .reports, let uid = item.reportedUID, uid != reviewer, uid != item.owner,
+              FirebaseIdentityService.validLoungeUID(uid) else { throw CaseServiceIssue.denied }
+        if item.suspensionRequestedAt == nil {
+            let fields = try ["reviewNote": clean(note, limit: 500, title: "Review note"), "reviewedBy": reviewer]
+            try await updateCase(item, fields: fields, timestamp: "suspensionRequestedAt")
+        }
+        let reserved = try await record(.reports, id: item.id)
+        guard reserved.status == "pending", reserved.reportedUID == uid,
+              let end = reserved.suspensionEndsAt else { throw CaseServiceIssue.conflict }
+        // Reopening the pending report reuses the original server timestamp, including after an interrupted write.
+        do {
+            try await enforceLoungeSuspension(for: uid, until: end)
+        } catch CaseServiceIssue.denied {
+            // Firestore independently checks the deadline before accepting an unconfirmed, elapsed outcome.
+            if end <= Date() {
+                try await updateCase(reserved, fields: ["status": "elapsed"], timestamp: "reviewedAt")
+                return "elapsed"
+            }
+            throw CaseServiceIssue.denied
+        }
+        try await updateCase(reserved, fields: ["status": "suspended"], timestamp: "reviewedAt")
+        return "suspended"
+    }
+
+    private func enforceLoungeSuspension(for uid: String, until end: Date) async throws {
+        let millis = Int64((end.timeIntervalSince1970 * 1000).rounded(.up))
+        let (_, status) = try await account.reviewerLoungeSuspension(for: uid, setExpiry: millis)
+        if status == 200 { return }
+        if status == 401 || status == 403 {
+            // A longer existing suspension also satisfies this decision. The rules prevent shortening it.
+            let (data, readStatus) = try await account.reviewerLoungeSuspension(for: uid)
+            if readStatus == 200, let current = try? JSONDecoder().decode(Double.self, from: data),
+               current >= Double(millis) { return }
+            throw CaseServiceIssue.denied
+        }
+        throw CaseServiceIssue.unavailable
+    }
+
+    private func updateCase(_ item: ConnectedCase, fields: [String: String], timestamp: String) async throws {
+        var write = makeWrite(item.collection, id: item.id, fields: fields, timestamp: timestamp)
         write["updateMask"] = ["fieldPaths": Array(fields.keys).sorted()]
         write["currentDocument"] = ["updateTime": item.version]
         try await commit(write)
@@ -191,7 +262,7 @@ struct FirebaseCaseService {
                 let original = collection == .reports
                     ? [fields["subjectID"], fields["reason"], fields["evidence"]]
                     : [fields["displayName"], fields["game"], fields["statement"]]
-                if original == [existing.subject, existing.detail, existing.evidence] { return }
+                if original == [existing.subject, existing.detail, existing.evidence], existing.reportedUID == fields["reportedUID"] { return }
                 throw CaseServiceIssue.conflict
             }
             throw issue
@@ -250,12 +321,13 @@ struct FirebaseCaseService {
               let subject = doc.fields[isReport ? "subjectID" : "displayName"]?.stringValue,
               let detail = doc.fields[isReport ? "reason" : "game"]?.stringValue,
               let evidence = doc.fields[isReport ? "evidence" : "statement"]?.stringValue,
-              let status = doc.fields["status"]?.stringValue, status == "pending" || collection.decisions.contains(status)
+              let status = doc.fields["status"]?.stringValue, collection.statuses.contains(where: { $0.rawValue == status })
         else { throw CaseServiceIssue.invalidResponse }
         return ConnectedCase(id: id, collection: collection, owner: owner, subject: subject, detail: detail,
                              evidence: evidence, status: status, reviewNote: doc.fields["reviewNote"]?.stringValue, version: doc.updateTime,
                              submittedAt: Self.timestamp(doc.fields["createdAt"]?.timestampValue),
                              reviewedAt: Self.timestamp(doc.fields["reviewedAt"]?.timestampValue),
-                             reviewerUID: doc.fields["reviewedBy"]?.stringValue)
+                             reviewerUID: doc.fields["reviewedBy"]?.stringValue, reportedUID: doc.fields["reportedUID"]?.stringValue,
+                             suspensionRequestedAt: Self.timestamp(doc.fields["suspensionRequestedAt"]?.timestampValue))
     }
 }
