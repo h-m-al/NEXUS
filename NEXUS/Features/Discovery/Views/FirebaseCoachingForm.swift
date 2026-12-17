@@ -29,6 +29,12 @@ struct FirebaseCoachingForm: View {
     @State private var displayDate = Date.now
     private enum Period: String, CaseIterable { case day = "Day", week = "Week", all = "All" }
 
+    init(model: FirebaseWorkspaceModel, account: ExternalIdentity) {
+        self.model = model
+        self.account = account
+        _page = State(initialValue: account.isCoach ? .desk : .browse)
+    }
+
     private var interval: DateInterval? {
         switch period {
         case .all: return nil

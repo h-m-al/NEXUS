@@ -12,42 +12,59 @@ struct FirebaseWorkspaceView: View {
         _model = State(initialValue: FirebaseWorkspaceModel(account: FirebaseIdentityService(configuration: configuration)))
     }
 
+    private struct AccountScope: Hashable {
+        let uid: String
+        let coach: Bool
+        let reviewer: Bool
+    }
+
     var body: some View {
-        Form {
-            if model.busy || model.notice != nil {
-                Section {
-                    if model.busy { ProgressView("Contacting Firebase") }
-                    if let notice = model.notice {
-                        Label(notice, systemImage: model.failed ? "exclamationmark.circle" : "checkmark.circle")
-                            .foregroundStyle(model.failed ? NexusTheme.danger : NexusTheme.text)
-                            .accessibilityElement(children: .combine)
-                    }
-                }
-            }
+        Group {
             if let account = model.identity {
-                if account.isCoach { Section { Label("Verified coach", systemImage: "checkmark.seal") } }
-                FirebaseAccountDesk(model: model, account: account).id(account.userID)
-                Section {
-                    Button("Sign out", role: .destructive) { model.endSession() }
-                }
+                FirebaseAccountDesk(model: model, account: account)
+                    .id(AccountScope(uid: account.userID, coach: account.isCoach, reviewer: account.isReviewer))
             } else {
-                Section {
-                    Text("Find your people. Make the next game count.").foregroundStyle(NexusTheme.secondary)
-                    NexusBrandHeader().padding(.vertical, 4)
-                }
-                FirebaseAccessForm(model: model, action: $action)
-                Section {
-                    NavigationLink("Explore the local demo") { DemoAccessView(model: demoSession) }
-                    if UsageAnalytics.shared.isAvailable {
-                        NavigationLink("Usage data settings") { AnalyticsPrivacyView() }
+                NavigationStack {
+                    Form {
+                        FirebaseWorkspaceStatus(model: model)
+                        Section {
+                            Text("Find your people. Make the next game count.").foregroundStyle(NexusTheme.secondary)
+                            NexusBrandHeader().padding(.vertical, 4)
+                        }
+                        FirebaseAccessForm(model: model, action: $action)
+                        Section {
+                            NavigationLink("Explore the local demo") { DemoAccessView(model: demoSession) }
+                            if UsageAnalytics.shared.isAvailable {
+                                NavigationLink("Usage data settings") { AnalyticsPrivacyView() }
+                            }
+                        }
+                        Section { Text(model.account.configuration.label).font(.footnote).foregroundStyle(.secondary) }
                     }
+                    .disabled(model.busy)
+                    .navigationTitle(action.title)
                 }
             }
-            Section { Text(model.account.configuration.label).font(.footnote).foregroundStyle(.secondary) }
         }
-        .disabled(model.busy)
-        .navigationTitle(model.identity == nil ? action.title : "Safety desk")
-        .onDisappear { model.endSession() }
+        .tint(NexusTheme.accent)
+        .onChange(of: model.identity?.userID) { _, uid in if uid == nil { action = .login } }
+    }
+}
+
+@MainActor
+private struct FirebaseWorkspaceStatus: View {
+    let model: FirebaseWorkspaceModel
+
+    var body: some View {
+        if model.busy || model.notice != nil {
+            Section {
+                if model.busy { ProgressView("Contacting Firebase") }
+                if let notice = model.notice {
+                    Label(notice, systemImage: model.failed ? "exclamationmark.circle" : "checkmark.circle")
+                        .foregroundStyle(model.failed ? NexusTheme.danger : NexusTheme.text)
+                        .accessibilityElement(children: .combine)
+                }
+            }
+        }
     }
 }
 
@@ -125,16 +142,9 @@ private struct FirebaseAccessForm: View {
 
 @MainActor
 private struct FirebaseAccountDesk: View {
-    enum Area: String, CaseIterable {
-        case report = "Report content", coach = "Coach application", receipt = "Check a report"
-        case lounge = "Lounge membership", sessions = "Coaching sessions", review = "Review queue"
-        case messages = "Messages", gamer = "Gamer profile", profile = "Squads & preferences"
-        case highlights = "Highlights"
-        case squads = "Squad finder"
-    }
     let model: FirebaseWorkspaceModel
     let account: ExternalIdentity
-    @State private var area = Area.report
+    @State private var navigation: FirebaseWorkspaceNavigation
     @State private var selectedRoom = ""
     @State private var messagePeer = ""
     @State private var subject = ""
@@ -149,15 +159,69 @@ private struct FirebaseAccountDesk: View {
     @State private var statement = ""
     @State private var result: ConnectedCase?
 
+    init(model: FirebaseWorkspaceModel, account: ExternalIdentity) {
+        self.model = model
+        self.account = account
+        _navigation = State(initialValue: FirebaseWorkspaceNavigation(account: account))
+    }
+
     var body: some View {
-        Section {
-            LabeledContent("Your account ID") { Text(account.userID).textSelection(.enabled) }
-            Picker("Task", selection: $area) {
-                ForEach(Area.allCases.filter { $0 != .review || account.isReviewer }, id: \.self) { Text($0.rawValue).tag($0) }
+        TabView(selection: Binding(get: { navigation.selected }, set: { navigation.select($0) })) {
+            if navigation.moderating {
+                Tab("Reports", systemImage: "flag", value: FirebaseWorkspaceTab.reports) { screen(.reports, title: "Reports") }
+                Tab("Verify", systemImage: "checkmark.shield", value: FirebaseWorkspaceTab.verify) { screen(.verify, title: "Verify coaches") }
+            } else {
+                Tab("Reels", systemImage: "play.rectangle.on.rectangle", value: FirebaseWorkspaceTab.reels) { screen(.reels, title: "Reels") }
+                Tab("Play", systemImage: "person.3", value: FirebaseWorkspaceTab.play) { screen(.play, title: "Play") }
+                Tab(account.isCoach ? "Studio" : "Coaches", systemImage: "calendar", value: FirebaseWorkspaceTab.coaching) {
+                    screen(.coaching, title: account.isCoach ? "Coach studio" : "Coaches")
+                }
+                Tab("Inbox", systemImage: "bubble.left.and.bubble.right", value: FirebaseWorkspaceTab.inbox) { screen(.inbox, title: "Inbox") }
             }
+            Tab("Profile", systemImage: "person.crop.circle", value: FirebaseWorkspaceTab.profile) { screen(.profile, title: "Profile") }
         }
-        .onChange(of: area) { _, _ in result = nil; model.clearMessage() }
-        switch area {
+        .disabled(model.busy)
+        .onChange(of: navigation.page) { _, _ in result = nil; model.clearMessage() }
+    }
+
+    private func screen(_ tab: FirebaseWorkspaceTab, title: String) -> some View {
+        NavigationStack {
+            Form {
+                if navigation.selected == tab {
+                    FirebaseWorkspaceStatus(model: model)
+                    if tab == .play || tab == .profile {
+                        Section {
+                            Picker(tab == .play ? "Play" : "Profile section",
+                                   selection: Binding(get: { navigation.page }, set: { navigation.open($0) })) {
+                                ForEach(navigation.pages(in: tab), id: \.self) { page in
+                                    Text(page.rawValue).tag(page)
+                                }
+                            }.pickerStyle(.menu)
+                        }
+                    }
+                    pageContent
+                    if tab == .profile {
+                        Section {
+                            if account.isCoach { Label("Verified coach", systemImage: "checkmark.seal") }
+                            LabeledContent("Your account ID") { Text(account.userID).textSelection(.enabled) }
+                            if account.isReviewer {
+                                Button(navigation.moderating ? "Open player workspace" : "Open moderation workspace") {
+                                    navigation.switchWorkspace()
+                                }
+                            }
+                            Button("Sign out", role: .destructive) { model.endSession() }
+                        } header: { Text("Account") } footer: { Text(model.account.configuration.label) }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(NexusTheme.background)
+            .navigationTitle(title)
+        }
+    }
+
+    @ViewBuilder private var pageContent: some View {
+        switch navigation.page {
         case .report:
             Section {
                 TextField("Item or content ID", text: $subject)
@@ -191,6 +255,10 @@ private struct FirebaseAccountDesk: View {
                 Section("Latest report receipt") {
                     Text(lastSubmittedReceipt).textSelection(.enabled)
                     ShareLink(item: lastSubmittedReceipt) { Label("Save or share receipt", systemImage: "square.and.arrow.up") }
+                    Button("Check this report") {
+                        receipt = lastSubmittedReceipt
+                        navigation.open(.receipt)
+                    }
                 }
             }
         case .coach:
@@ -226,17 +294,17 @@ private struct FirebaseAccountDesk: View {
                 reason = ""
                 evidence = ""
                 reportID = UUID()
-                area = .report
+                navigation.open(.report)
             }
         case .profile, .squads:
-            FirebasePreferencesForm(model: model, showSettings: area == .profile) { room in
+            FirebasePreferencesForm(model: model, showSettings: navigation.page == .profile) { room in
                 selectedRoom = room
-                area = .lounge
+                navigation.open(.lounge)
             }
         case .gamer:
             FirebaseGamerProfileForm(model: model, uid: account.userID) { peer in
                 messagePeer = peer
-                area = .messages
+                navigation.open(.messages)
             }
         case .messages:
             FirebaseInboxForm(model: model, viewer: account.userID, initialPeer: messagePeer)
@@ -244,8 +312,11 @@ private struct FirebaseAccountDesk: View {
             FirebaseLoungeForm(model: model, initialRoom: selectedRoom)
         case .sessions:
             FirebaseCoachingForm(model: model, account: account)
-        case .review:
-            if account.isReviewer { FirebaseReviewerQueue(model: model, reviewer: account.userID) }
+        case .review, .verify:
+            if account.isReviewer {
+                FirebaseReviewerQueue(model: model, reviewer: account.userID,
+                                      collection: navigation.page == .review ? .reports : .applications)
+            }
         }
     }
 
@@ -299,7 +370,7 @@ private struct ConnectedCaseSummary: View {
 private struct FirebaseReviewerQueue: View {
     let model: FirebaseWorkspaceModel
     let reviewer: String
-    @State private var collection = CaseCollection.reports
+    let collection: CaseCollection
     @State private var status = ReviewStatus.pending
     @State private var rows: [ConnectedCase] = []
     @State private var next: FirebaseCaseService.ReviewCursor?
@@ -311,9 +382,6 @@ private struct FirebaseReviewerQueue: View {
 
     var body: some View {
         Section {
-            Picker("Queue", selection: $collection) {
-                ForEach(CaseCollection.allCases) { Text($0.title).tag($0) }
-            }
             Picker("Review status", selection: $status) {
                 ForEach(collection.statuses) { option in Text(option.label).tag(option) }
             }
@@ -349,10 +417,6 @@ private struct FirebaseReviewerQueue: View {
             if next != nil { Button("Load more records") { load(more: true) } }
         }
         .onAppear { if !loaded { load(more: false) } }
-        .onChange(of: collection) { _, _ in
-            reset()
-            if status == .pending { load(more: false) } else { status = .pending }
-        }
         .onChange(of: status) { _, _ in reset(); load(more: false) }
         .sheet(item: $selected) { item in
             NavigationStack {

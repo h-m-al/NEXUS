@@ -24,12 +24,10 @@ struct SprintAccessView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            if let configuration {
-                FirebaseWorkspaceView(configuration: configuration, demoSession: model)
-            } else {
-                offlineLanding
-            }
+        if let configuration {
+            FirebaseWorkspaceView(configuration: configuration, demoSession: model)
+        } else {
+            NavigationStack { offlineLanding }
         }
     }
 
