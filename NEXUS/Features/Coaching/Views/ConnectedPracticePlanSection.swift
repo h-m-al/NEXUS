@@ -1,0 +1,124 @@
+import CryptoKit
+import Foundation
+import SwiftUI
+
+@MainActor
+struct ConnectedPracticePlanSection: View {
+    let account: FirebaseIdentityService
+    let booking: ConnectedBooking
+    @State private var snapshot: SessionPracticeSnapshot?
+    @State private var library: CoachPracticeLibrary?
+    @State private var loaded = false
+    @State private var busy = false
+    @State private var choosing = false
+    @State private var issue: String?
+
+    private var service: FirebasePracticePlanService { FirebasePracticePlanService(account: account) }
+    private var canEdit: Bool {
+        account.identity?.userID == booking.coachUID && account.identity?.isCoach == true && booking.status == "confirmed"
+    }
+
+    var body: some View {
+        Section("Practice plan") {
+            if let plan = snapshot?.plan {
+                Text(plan.title).font(.headline)
+                Text(plan.game).foregroundStyle(.secondary)
+                Text(plan.objective)
+                ForEach(Array(plan.steps.enumerated()), id: \.offset) { index, step in
+                    Text("\(index + 1). \(step)")
+                }
+                LabeledContent("Debrief", value: plan.debrief)
+            } else if loaded {
+                Text("No practice plan attached.").foregroundStyle(.secondary)
+            }
+            if let issue { Text(issue).foregroundStyle(NexusTheme.danger) }
+            if busy { ProgressView() }
+            Button("Refresh plan") { Task { await reload() } }.disabled(busy)
+            if canEdit, loaded, library != nil {
+                Button(snapshot == nil ? "Attach practice plan" : "Replace practice plan") { choosing = true }
+                if let snapshot {
+                    Button("Remove practice plan", role: .destructive) {
+                        Task {
+                            await change {
+                                try await service.remove(bookingID: booking.id, version: snapshot.version)
+                                return nil
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .disabled(busy)
+        .task(id: booking.id + "/" + booking.status + "/" + (account.identity?.userID ?? "")) {
+            snapshot = nil
+            library = nil
+            await reload()
+        }
+        .sheet(isPresented: $choosing) {
+            if let library {
+                NavigationStack {
+                    List {
+                        Section("My plans") {
+                            if let error = library.loadError {
+                                Text(error).foregroundStyle(NexusTheme.danger)
+                                Button("Try again", action: library.refresh)
+                            } else if library.plans.isEmpty {
+                                Text("Create a plan or adapt a sample in your practice library.").foregroundStyle(.secondary)
+                            }
+                            ForEach(library.plans) { plan in
+                                Button {
+                                    choosing = false
+                                    let data = ConnectedPracticePlan(title: plan.title, game: plan.game,
+                                        objective: plan.objective, steps: plan.steps, debrief: plan.debrief)
+                                    let version = snapshot?.version
+                                    Task { await change { try await service.save(data, bookingID: booking.id, replacing: version) } }
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(plan.title)
+                                        Text(plan.game).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                        NavigationLink("Practice library") { CoachPracticeView(library: library) }
+                    }
+                    .onAppear(perform: library.refresh)
+                    .navigationTitle("Choose a plan")
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosing = false } } }
+                }
+            }
+        }
+    }
+
+    private func reload() async {
+        guard !busy else { return }
+        loaded = false
+        busy = true
+        issue = nil
+        defer { busy = false }
+        do {
+            let result = try await service.load(bookingID: booking.id)
+            try Task.checkCancellation()
+            if canEdit, let uid = account.identity?.userID {
+                let key = Data((account.configuration.firestoreURL.absoluteString + "/" + uid).utf8)
+                let digest = SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined()
+                let file = try NexusFiles.url("coach-practice-" + digest + ".json")
+                library = CoachPracticeLibrary(personaID: "coach", fileURL: file)
+            }
+            snapshot = result
+            loaded = true
+        } catch is CancellationError {} catch { issue = error.localizedDescription }
+    }
+
+    private func change(_ action: () async throws -> SessionPracticeSnapshot?) async {
+        guard loaded, !busy else { return }
+        busy = true
+        issue = nil
+        defer { busy = false }
+        do { snapshot = try await action() }
+        catch {
+            loaded = false
+            issue = error.localizedDescription
+        }
+    }
+}

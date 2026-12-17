@@ -213,6 +213,32 @@ service cloud.firestore {
           && request.resource.data.language in ['Arabic','English','French']
           && request.resource.data.style in ['Casual','Competitive'];
     }
+    match /bookings/{bookingID}/practicePlans/assigned {
+      function booking() {
+        return get(/databases/$(database)/documents/bookings/$(bookingID)).data;
+      }
+      function editable() {
+        let b = getAfter(/databases/$(database)/documents/bookings/$(bookingID)).data;
+        return b.status == 'confirmed' && verifiedCoach(b.coachUID);
+      }
+      function validStep(steps, index) {
+        return index >= steps.size() || (textWithin(steps[index], 240) && steps[index].matches('[^\\r\\n]+'));
+      }
+      function validPlan(plan) {
+        let steps = plan.steps;
+        return exactly(plan, ['title', 'game', 'objective', 'steps', 'debrief'])
+            && textWithin(plan.title, 80) && plan.title.matches('[^\\r\\n]+')
+            && textWithin(plan.game, 60) && plan.game.matches('[^\\r\\n]+')
+            && textWithin(plan.objective, 300) && textWithin(plan.debrief, 300)
+            && steps is list && steps.size() >= 1 && steps.size() <= 12
+            && validStep(steps, 0) && validStep(steps, 1) && validStep(steps, 2) && validStep(steps, 3)
+            && validStep(steps, 4) && validStep(steps, 5) && validStep(steps, 6) && validStep(steps, 7)
+            && validStep(steps, 8) && validStep(steps, 9) && validStep(steps, 10) && validStep(steps, 11);
+      }
+      allow get: if participant(booking());
+      allow create, update: if editable() && validPlan(request.resource.data);
+      allow delete: if editable();
+    }
     match /privatePreferences/{uid} {
       allow get: if isOwner(uid);
       allow create, update: if isOwner(uid)

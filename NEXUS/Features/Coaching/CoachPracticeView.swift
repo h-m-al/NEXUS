@@ -10,6 +10,10 @@ struct CoachPracticeView: View {
         _library = State(initialValue: CoachPracticeLibrary(personaID: personaID))
     }
 
+    init(library: CoachPracticeLibrary) {
+        _library = State(initialValue: library)
+    }
+
     var body: some View {
         Group {
             if library.personaID == "coach" {

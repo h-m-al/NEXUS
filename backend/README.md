@@ -38,6 +38,8 @@ With the same Swift emulator flag enabled, run `swift test --filter ConnectedHig
 
 With the emulator flag enabled, `swift test --filter ConnectedSquadJourneyTests` races two accounts for the last place in Bahrain doubles and checks the linked lounge after a player leaves the squad. Use a fresh emulator suite or an empty Bahrain doubles roster.
 
+To check a connected practice plan, run `npm run test:practice` from `backend` with the local emulator stack stopped. The fixture signs in two verified coach accounts and uses the Swift app services to book, confirm, attach, replace and remove a plan. The player signs back in to read the saved drills.
+
 ## Cold recovery check
 
 Stop any manual emulator session, then run `npm run test:restart`. The first process creates disposable identities, records a terminal moderation decision and joins a lounge, exports all three service stores, and shuts down. A fresh process imports them and signs in again to verify the original UID, reviewer UID, terminal status, two server timestamps and membership. The driver cleans its uniquely allocated `.runtime` subdirectory. Keep real user data out of this test.

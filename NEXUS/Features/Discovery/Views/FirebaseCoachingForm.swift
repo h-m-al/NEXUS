@@ -21,6 +21,7 @@ struct FirebaseCoachingForm: View {
     @State private var publishDate = Date.now.addingTimeInterval(86400)
     @State private var minutes = 45
     @State private var cancelBooking: ConnectedBooking?
+    @State private var detailBooking: ConnectedBooking?
     @State private var loaded = false
     @Environment(\.calendar) private var calendar
     @State private var period = Period.all
@@ -43,6 +44,22 @@ struct FirebaseCoachingForm: View {
                 }
             }
             Button("Refresh", systemImage: "arrow.clockwise") { refresh() }
+        }
+        .sheet(item: $detailBooking) { booking in
+            NavigationStack {
+                List {
+                    Section {
+                        Text(booking.focus).font(.headline)
+                        LabeledContent("Status", value: booking.status.capitalized)
+                    }
+                    ConnectedPracticePlanSection(account: model.account, booking: booking)
+                }
+                .coachingList()
+                .navigationTitle("Session details")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { detailBooking = nil } }
+                }
+            }
         }
         .onAppear { refresh() }
         .onChange(of: page) { _, _ in
@@ -184,6 +201,7 @@ struct FirebaseCoachingForm: View {
                 .font(.footnote).foregroundStyle(.secondary)
             Text(booking.status == "requested" ? (date <= .now ? "Request expired" : "Pending coach confirmation") : booking.status.capitalized)
                 .font(.subheadline.weight(.semibold)).accessibilityLabel("Status: " + booking.status)
+            Button("Session details") { detailBooking = booking }.buttonStyle(.bordered)
             if page == .desk && booking.status == "requested" && date > .now {
                 Button("Accept request") { change(booking, .confirm) }.buttonStyle(.borderedProminent)
             }
