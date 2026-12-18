@@ -100,6 +100,14 @@ struct CommunityHighlightTests {
         #expect(SharedHighlight.preview(try #require(thread.first).body) == "Highlight · Final retake")
         let report = FirebaseCaseService(account: author)
         let moderator = FirebaseCaseService(account: reviewer)
+        await #expect(throws: CaseServiceIssue.denied) {
+            try await report.submitReport(id: UUID(), subject: "comment/" + key + "/" + comment.uuidString.lowercased(),
+                                          reason: "Wrong author", evidence: "Not their message", reportedUID: moderatorID)
+        }
+        await #expect(throws: CaseServiceIssue.denied) {
+            try await FirebaseCaseService(account: reader).submitReport(id: UUID(), subject: key, reason: "Wrong creator",
+                                                                       evidence: "Not their clip", reportedUID: moderatorID)
+        }
         let commentReport = UUID()
         try await report.submitReport(id: commentReport, subject: "comment/" + key + "/" + comment.uuidString.lowercased(),
                                       reason: "Review this comment", evidence: "Comment in the clip discussion", reportedUID: readerID)

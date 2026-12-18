@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
-import { checkEnvironment, user, write, read, erase, list } from './client.mjs'
+import { checkEnvironment, user, write, read, erase, list, submit, report } from './client.mjs'
 
 const inbox = actor => write('mailboxes/' + actor.uid, actor, { active: true })
 const send = (path, actor, to, extra = {}) => write(path, actor,
@@ -59,4 +59,20 @@ test('Either participant can block delivery and receipts, and recipient preferen
   assert.equal((await prefs(true)).status, 200)
   assert.equal((await send(newPath(), a, b)).status, 200)
   assert.equal((await receipt(first, b)).status, 200)
+})
+
+test('Message reports verify the recipient, the sender and the original text', async () => {
+  checkEnvironment()
+  const [sender, recipient, bystander] = await Promise.all([user(), user(), user()])
+  await Promise.all([inbox(sender), inbox(recipient)])
+  const id = randomUUID()
+  const evidence = 'Practice at six?'
+  assert.equal((await send('directMessages/' + id, sender, recipient)).status, 200)
+  const flag = (actor, extra = {}) => submit('moderationReports/' + randomUUID(), actor, {
+    ...report(actor.uid), subjectID: 'dm-' + id, reportedUID: sender.uid, evidence, ...extra
+  })
+  assert.equal((await flag(recipient, { reportedUID: bystander.uid })).status, 403)
+  assert.equal((await flag(recipient, { evidence: 'Different text' })).status, 403)
+  assert.equal((await flag(bystander)).status, 403)
+  assert.equal((await flag(recipient)).status, 200)
 })

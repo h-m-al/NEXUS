@@ -303,20 +303,25 @@ private struct ConnectedMessageReport: View {
             Form {
                 if submitted {
                     Section("Report submitted") {
-                        Text("Check the moderator’s decision under Profile → My reports.")
+                        Text("Open My reports in Profile to check the moderator’s decision.")
                         Text(reportID.uuidString).textSelection(.enabled)
                         ShareLink(item: reportID.uuidString) { Label("Share receipt", systemImage: "square.and.arrow.up") }
                     }
                 } else {
-                    Section("Evidence shared with the reviewer") { Text(String(message.body.prefix(400))) }
+                    Section {
+                        Text(message.body).textSelection(.enabled)
+                    } header: { Text("Reported message") } footer: {
+                        Text("The moderator will receive this message, the sender’s account ID and your reason. The rest of your conversation stays private.")
+                    }
                     TextField("Reason", text: $reason, axis: .vertical)
                     if let errorText { Text(errorText).foregroundStyle(NexusTheme.danger) }
                     Button("Submit report") {
+                        guard !sending else { return }
                         sending = true
                         Task {
                             do {
                                 try await model.cases.submitReport(id: reportID, subject: "dm-" + message.id,
-                                    reason: reason, evidence: String(message.body.prefix(400)), reportedUID: message.sender)
+                                    reason: reason, evidence: message.body, reportedUID: message.sender)
                                 submitted = true
                                 sending = false
                             } catch { sending = false; errorText = error.localizedDescription }

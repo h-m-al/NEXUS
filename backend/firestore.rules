@@ -162,6 +162,27 @@ service cloud.firestore {
         return !('reportedUID' in d) || (textWithin(d.reportedUID, 128) && d.reportedUID != d.reporterUID
             && !d.reportedUID.matches('(?s).*[./#$\\[\\]\\p{Cc}].*'));
       }
+      // A structured report must refer to the actual author. Looking up a
+      // message by ID must never let a third party submit it as their own.
+      function matchesMessage(d) {
+        let messageID = d.subjectID.replace('^dm-', '');
+        let message = get(/databases/$(database)/documents/directMessages/$(messageID)).data;
+        return isUUID(messageID) && message.recipientUID == request.auth.uid
+            && message.senderUID == d.reportedUID && message.body == d.evidence;
+      }
+      function matchesComment(d) {
+        let parts = d.subjectID.split('/');
+        let original = /databases/$(database)/documents/highlightDiscussions/$(parts[1])/comments/$(parts[2]);
+        return releasedClip(parts[1]) && get(original).data.authorUID == d.reportedUID;
+      }
+      function matchesSource(d) {
+        return d.subjectID.matches('dm-.*')
+            ? d.subjectID.matches('dm-[a-fA-F0-9-]{36}') && matchesMessage(d)
+            : d.subjectID.matches('comment/.*')
+            ? d.subjectID.matches('comment/[a-z0-9-]{1,64}/[a-f0-9-]{36}') && matchesComment(d)
+            : !isUUID(d.subjectID) || (releasedClip(d.subjectID)
+                && get(/databases/$(database)/documents/communityHighlights/$(d.subjectID)).data.ownerUID == d.reportedUID);
+      }
       function removedClip(old) {
         let path = /databases/$(database)/documents/communityHighlights/$(old.subjectID);
         return old.subjectID.matches('[a-f0-9-]{36}') && get(path).data.ownerUID == old.reportedUID
@@ -211,7 +232,7 @@ service cloud.firestore {
           && validTarget(request.resource.data)
           && isOwner(request.resource.data.reporterUID) && newPending(request.resource.data)
           && textWithin(request.resource.data.subjectID, 180) && textWithin(request.resource.data.reason, 300)
-          && textWithin(request.resource.data.evidence, 4096);
+          && textWithin(request.resource.data.evidence, 4096) && matchesSource(request.resource.data);
       allow get: if isReviewer() || isOwner(resource.data.reporterUID);
       allow list: if isReviewer() || (isOwner(resource.data.reporterUID)
         && request.query.limit != null && request.query.limit <= 26);
