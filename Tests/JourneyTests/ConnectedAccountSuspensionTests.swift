@@ -1,0 +1,97 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import Testing
+@testable import NexusDiscoveryCore
+
+@Suite @MainActor struct ConnectedAccountSuspensionTests {
+    @Test func disabledCurrentSessionLeavesTheWorkspaceWithAnAccountNotice() async throws {
+        var restricted = false
+        let account = FirebaseIdentityService { request in
+            if request.url?.path.hasSuffix("accounts:signInWithPassword") == true {
+                return (Data(#"{"localId":"owner","idToken":"current","refreshToken":"refresh"}"#.utf8), 200)
+            }
+            if request.url?.path.hasSuffix("documents:batchGet") == true {
+                if restricted { return (Data(), 403) }
+                return (Data(#"[{"missing":"projects/demo-nexus/databases/(default)/documents/accountBans/owner","readTime":"2026-01-01T00:00:00Z"}]"#.utf8), 200)
+            }
+            if request.url?.path.hasSuffix("/v1/token") == true {
+                return (Data(#"{"error":{"message":"USER_DISABLED"}}"#.utf8), 400)
+            }
+            return (Data(), 200)
+        }
+        let model = FirebaseWorkspaceModel(account: account)
+        await model.perform { try await model.enterAccount(email: "owner@example.test", password: "unused-pw", registering: false) }?.value
+        #expect(model.access == .available)
+        restricted = true
+        await model.refreshAccountAccess()
+        #expect(model.identity == nil && account.identity == nil)
+        #expect(model.failed && model.notice == IdentityIssue.accountDisabled.localizedDescription)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["NEXUS_TEST_EMULATORS"] == "1"))
+    func sevenDayAccountRestrictionShowsItsDeadlineAndExistingSessionReturnsWhenServerTimePasses() async throws {
+        let (reporter, _, _) = try await ModerationLoopback.registration()
+        let (target, email, password) = try await ModerationLoopback.registration()
+        let (moderator, _, _) = try await ModerationLoopback.registration(moderator: true)
+        let uid = try #require(target.identity?.userID), id = UUID()
+        let room = "account-expiry-" + UUID().uuidString
+        let lounge = FirebaseLoungeService(account: target)
+        let preferences = FirebasePrivatePreferences(account: target)
+        let choice = SquadPreferences(personalized: false, favouriteGame: "VALORANT")
+        _ = try await preferences.save(choice, basedOn: try await preferences.load())
+        try await lounge.setJoined(true, room: room)
+        let reports = FirebaseCaseService(account: reporter), review = FirebaseCaseService(account: moderator)
+        try await reports.submitReport(id: id, subject: "account-fixture", reason: "Abuse", evidence: "Repeated incidents", reportedUID: uid)
+        let pending = try await review.record(.reports, id: id.uuidString)
+        #expect(try await review.review(pending, decision: "accountSuspended", note: "Seven-day account restriction.") == "accountSuspensionRequested")
+        let receipt = try await ModerationLoopback.settled(reports, id: id, pending: "accountSuspensionRequested")
+        try #require(receipt.status == "accountSuspended")
+        let end = try #require(receipt.accountSuspensionEndsAt), decision = try #require(receipt.reviewedAt)
+        #expect(abs(end.timeIntervalSince(decision) - 7 * 24 * 3600) < 0.002)
+        let workspace = FirebaseWorkspaceModel(account: target)
+        await workspace.refreshAccountAccess()
+        #expect(workspace.access == .suspended(until: end))
+        await #expect(throws: CaseServiceIssue.denied) { try await preferences.load() }
+        await #expect(throws: CaseServiceIssue.denied) { try await lounge.membership(room: room) }
+        let fresh = FirebaseWorkspaceModel(account: ModerationLoopback.client())
+        _ = try await fresh.enterAccount(email: email, password: password, registering: false)
+        #expect(fresh.access == .suspended(until: end))
+        #expect(try await FirebasePrivatePreferences(account: reporter).load().uid == reporter.identity?.userID)
+
+        // Accelerate only this disposable account's two deadlines; both rules still compare their server clock.
+        try await accelerateExpiry(uid, until: Date().addingTimeInterval(2))
+        await #expect(throws: CaseServiceIssue.denied) { try await preferences.load() }
+        try await Task.sleep(for: .milliseconds(2250))
+        await workspace.refreshAccountAccess()
+        #expect(workspace.access == .available)
+        #expect(try await preferences.load().squad == choice)
+        try await lounge.setJoined(true, room: room)
+        #expect(try await lounge.membership(room: room).joined)
+        try await lounge.setJoined(false, room: room)
+        _ = try await fresh.enterAccount(email: email, password: password, registering: false)
+        #expect(fresh.access == .available)
+    }
+
+    private func accelerateExpiry(_ uid: String, until: Date) async throws {
+        let config = FirebaseConfiguration.emulator
+        let name = config.databaseName + "/documents/accountBans/" + uid
+        let stamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(until)
+        let write: [String: Any] = ["update": ["name": name, "fields": ["suspendedUntil": ["timestampValue": stamp]]],
+            "currentDocument": ["exists": true]]
+        let firestore = URL(string: config.firestoreURL.absoluteString + ":commit")!
+        let rtdb = config.databaseOrigin.appendingPathComponent("accountBans/" + uid + ".json")
+            .appending(queryItems: [URLQueryItem(name: "ns", value: "demo-nexus-default-rtdb")])
+        for (url, method, body) in [(firestore, "POST", try JSONSerialization.data(withJSONObject: ["writes": [write]])),
+                                    (rtdb, "PUT", Data(String(Int64(until.timeIntervalSince1970 * 1000)).utf8))] {
+            var request = URLRequest(url: try ModerationLoopback.url(url))
+            request.httpMethod = method
+            request.httpBody = body
+            request.setValue("Bearer owner", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let (_, response) = try await URLSession.shared.data(for: request)
+            try #require((response as? HTTPURLResponse)?.statusCode == 200)
+        }
+    }
+}

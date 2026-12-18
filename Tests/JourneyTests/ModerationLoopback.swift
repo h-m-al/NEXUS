@@ -26,6 +26,15 @@ enum ModerationLoopback {
         }
     }
 
+    static func settled(_ cases: FirebaseCaseService, id: UUID, pending: String) async throws -> ConnectedCase {
+        var receipt = try await cases.record(.reports, id: id.uuidString)
+        for _ in 0..<60 where receipt.status == pending {
+            try await Task.sleep(for: .milliseconds(250))
+            receipt = try await cases.record(.reports, id: id.uuidString)
+        }
+        return receipt
+    }
+
     static func registration(moderator: Bool = false) async throws -> (FirebaseIdentityService, String, String) {
         let account = client()
         let email = "mod-flow-\(UUID())@example.test", password = UUID().uuidString

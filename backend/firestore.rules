@@ -2,7 +2,12 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
-      return request.auth != null && !exists(/databases/$(database)/documents/accountBans/$(request.auth.uid));
+      return request.auth != null && accountAccess(request.auth.uid);
+    }
+    function accountAccess(uid) {
+      let path = /databases/$(database)/documents/accountBans/$(uid);
+      return !exists(path) || (get(path).data.get('banned', false) == false
+          && get(path).data.suspendedUntil is timestamp && get(path).data.suspendedUntil <= request.time);
     }
     function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
     function isReviewer() { return signedIn() && request.auth.token.get('moderator', false) == true; }
@@ -147,6 +152,11 @@ service cloud.firestore {
                   && (old.minutes < 45 || freed(old, old.startEpoch + 1800))
                   && (old.minutes < 60 || freed(old, old.startEpoch + 2700))));
     }
+    match /accountBans/{uid} {
+      // A temporarily restricted player can read only their own notice; a permanent ban still denies all app data.
+      allow get: if request.auth != null && request.auth.uid == uid
+          && (!exists(/databases/$(database)/documents/accountBans/$(uid)) || resource.data.get('banned', false) == false);
+    }
     match /moderationReports/{id} {
       function validTarget(d) {
         return !('reportedUID' in d) || (textWithin(d.reportedUID, 128) && d.reportedUID != d.reporterUID
@@ -170,9 +180,9 @@ service cloud.firestore {
       }
       function banRequested() {
         let target = resource.data.get('reportedUID', '');
-        return request.resource.data.status == 'banRequested' && target != '' && target != request.auth.uid
+        return request.resource.data.status in ['banRequested', 'accountSuspensionRequested'] && target != '' && target != request.auth.uid
             && validTarget(resource.data) && !('suspensionRequestedAt' in resource.data)
-            && finalReview(resource.data.reporterUID, ['banRequested']);
+            && finalReview(resource.data.reporterUID, ['banRequested', 'accountSuspensionRequested']);
       }
       function warningDelivered() {
         let target = resource.data.get('reportedUID', '');

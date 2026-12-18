@@ -60,6 +60,12 @@ In **Reports**, open a pending report with another player's verified account ID,
 
 On a running suite, set `NEXUS_TEST_EMULATORS=1` and run `swift test --filter ConnectedPermanentBanTests` from the source root. The test uses four disposable accounts, including a reviewer, and verifies both a previously issued token and a fresh login. The local worker must be running for this test.
 
+### Seven-day account suspension
+
+Choose **Account suspension (7 days)** and confirm to restrict all connected NEXUS features. **Lounge suspension (7 days)** remains the narrower option. The trusted worker uses the report's server decision time to calculate the deadline. Firebase Auth can still identify a temporarily suspended player so the app can display their private return time. Both databases reject feature requests made with existing or new tokens while the deadline is active. The signed-in app rechecks on foreground, while visible, and when the player taps **Check account access**.
+
+Both databases compare the deadline with their own server clocks. Access resumes at expiry without an operator or worker re-enabling any Auth account. Newer or permanent restrictions take precedence. For an accelerated disposable test, set `NEXUS_TEST_EMULATORS=1` and run `swift test --filter ConnectedAccountSuspensionTests` with the local suite and worker running. The test verifies the seven-day deadline first, then moves just its fixture's deadlines near the present and waits for real server-clock expiry.
+
 ## Cold recovery check
 
 Stop any manual emulator session, then run `npm run test:restart`. The first process creates disposable identities, records a terminal moderation decision and joins a lounge, exports all three service stores, and shuts down. A fresh process imports them and signs in again to verify the original UID, reviewer UID, terminal status, two server timestamps and membership. The driver cleans its uniquely allocated `.runtime` subdirectory. Keep real user data out of this test.

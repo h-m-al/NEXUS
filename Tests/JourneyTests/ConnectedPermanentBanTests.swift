@@ -28,12 +28,13 @@ import Testing
         let item = try await review.record(.reports, id: reportID.uuidString)
         await #expect(throws: CaseServiceIssue.denied) { try await cases.review(item, decision: "banned", note: "Not a reviewer") }
         #expect(try await review.review(item, decision: "banned", note: "Confirmed repeated abuse.") == "banRequested")
-        var receipt = try await cases.record(.reports, id: reportID.uuidString)
-        for _ in 0..<60 where receipt.status == "banRequested" {
-            try await Task.sleep(for: .milliseconds(250))
-            receipt = try await cases.record(.reports, id: reportID.uuidString)
-        }
+        let receipt = try await ModerationLoopback.settled(cases, id: reportID, pending: "banRequested")
         try #require(receipt.status == "banned" && receipt.banAppliedAt != nil, "Start the local account ban worker.")
+        let temporaryID = UUID()
+        try await cases.submitReport(id: temporaryID, subject: "separate-case", reason: "Abuse", evidence: "Separate issue", reportedUID: uid)
+        let next = try await review.record(.reports, id: temporaryID.uuidString)
+        _ = try await review.review(next, decision: "accountSuspended", note: "Independent request.")
+        #expect(try await ModerationLoopback.settled(cases, id: temporaryID, pending: "accountSuspensionRequested").status == "accountSuspensionUnavailable")
         #expect(try await status(firestore, token: token.idToken) == 403)
         #expect([401, 403].contains(try await status(rtdb)))
         #expect([401, 403].contains(try await status(rtdb, method: "PUT", body: Data("true".utf8))))

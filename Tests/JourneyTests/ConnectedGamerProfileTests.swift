@@ -87,6 +87,9 @@ struct ConnectedGamerProfileTests {
             if request.url?.lastPathComponent == "accounts:signInWithPassword" {
                 return (Data(#"{"localId":"player","idToken":"test"}"#.utf8), 200)
             }
+            if request.url?.path.hasSuffix("documents:batchGet") == true {
+                return (Data(#"[{"missing":"projects/demo-nexus/databases/(default)/documents/accountBans/player","readTime":"2026-01-01T00:00:00Z"}]"#.utf8), 200)
+            }
             if request.url?.path.hasSuffix("documents:commit") == true {
                 writes += 1
                 return (Data(), writes == 1 ? 503 : 200)

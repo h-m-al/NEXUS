@@ -25,11 +25,51 @@ async function lookup(uid) {
   return (reply.users ?? []).find(user => user.localId === uid)
 }
 
-async function finish(doc, status) {
-  const write = { update: { name: doc.name, fields: { status: { stringValue: status } } },
-    updateMask: { fieldPaths: ['status'] }, currentDocument: { updateTime: doc.updateTime } }
+async function finish(doc, status, endsAt) {
+  const fields = { status: { stringValue: status } }
+  if (endsAt !== undefined) fields.accountSuspensionEndsAt = { timestampValue: new Date(endsAt).toISOString() }
+  const write = { update: { name: doc.name, fields }, updateMask: { fieldPaths: Object.keys(fields) },
+    currentDocument: { updateTime: doc.updateTime } }
   if (status === 'banned') write.updateTransforms = [{ fieldPath: 'banAppliedAt', setToServerValue: 'REQUEST_TIME' }]
   await admin(firestore + ':commit', 'POST', { writes: [write] })
+}
+
+async function extendFirestore(uid, until) {
+  const name = documents + 'accountBans/' + uid
+  const [row] = await admin(firestore + ':batchGet', 'POST', { documents: [name] })
+  const current = row.found
+  if (current?.fields.banned?.booleanValue === true) return null
+  const previous = Date.parse(current?.fields.suspendedUntil?.timestampValue)
+  if (previous >= until) return previous
+  // A simultaneous permanent ban makes this precondition fail. The next pass rereads it.
+  await admin(firestore + ':commit', 'POST', { writes: [{ update: { name, fields: {
+    suspendedUntil: { timestampValue: new Date(until).toISOString() } } },
+    currentDocument: current ? { updateTime: current.updateTime } : { exists: false } }] })
+  return until
+}
+
+async function extendRealtime(uid, until) {
+  const url = realtime + '/accountBans/' + encodeURIComponent(uid) + '.json' + namespace
+  const reply = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(10000),
+    headers: { Authorization: 'Bearer owner', 'X-Firebase-ETag': 'true' } })
+  if (!reply.ok || !reply.headers.get('etag')) throw Error('Unable to read the local account restriction version.')
+  const previous = await reply.json()
+  if (previous === true) return null
+  if (typeof previous === 'number' && previous >= until) return previous
+  const update = await fetch(url, { method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(10000),
+    headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json', 'if-match': reply.headers.get('etag') },
+    body: String(until) })
+  if (!update.ok) throw Error('Concurrent local account restriction change; retrying.')
+  return until
+}
+
+async function clearPresence(target) {
+  const rooms = await admin(realtime + '/loungePresence.json' + namespace + '&shallow=true')
+  const updates = Object.fromEntries(Object.keys(rooms ?? {}).map(room => [room + '/' + target, null]))
+  if (Object.keys(updates).length) await admin(realtime + '/loungePresence.json' + namespace, 'PATCH', updates)
+  const squads = await admin(realtime + '/squadLounges.json' + namespace + '&shallow=true')
+  const squadPresence = Object.fromEntries(Object.keys(squads ?? {}).map(room => [room + '/presence/' + target, null]))
+  if (Object.keys(squadPresence).length) await admin(realtime + '/squadLounges.json' + namespace, 'PATCH', squadPresence)
 }
 
 async function apply(doc) {
@@ -37,12 +77,29 @@ async function apply(doc) {
   const fields = doc.fields ?? {}
   const target = fields.reportedUID?.stringValue, reporter = fields.reporterUID?.stringValue
   const reviewer = fields.reviewedBy?.stringValue
-  if (doc.name !== documents + 'moderationReports/' + id || !uuid.test(id) || fields.status?.stringValue !== 'banRequested' ||
+  const status = fields.status?.stringValue
+  if (doc.name !== documents + 'moderationReports/' + id || !uuid.test(id) || !['banRequested', 'accountSuspensionRequested'].includes(status) ||
       ![target, reporter, reviewer].every(validUID) || new Set([target, reporter, reviewer]).size !== 3 ||
       !fields.reviewedAt?.timestampValue || !fields.reviewNote?.stringValue?.trim()) {
     throw Error('Invalid account ban request.')
   }
   const user = await lookup(target)
+  if (status === 'accountSuspensionRequested') {
+    if (!user || user.disabled) { await finish(doc, 'accountSuspensionUnavailable'); return }
+    const until = Date.parse(fields.reviewedAt.timestampValue) + 7 * 24 * 60 * 60 * 1000
+    if (!Number.isFinite(until)) throw Error('Invalid server decision time.')
+    const firestoreEnd = await extendFirestore(target, until)
+    const realtimeEnd = firestoreEnd === null ? null : await extendRealtime(target, firestoreEnd)
+    if (realtimeEnd === null) { await finish(doc, 'accountSuspensionUnavailable'); return }
+    if (realtimeEnd > firestoreEnd && await extendFirestore(target, realtimeEnd) === null) {
+      await finish(doc, 'accountSuspensionUnavailable')
+      return
+    }
+    // A delayed worker must not evict a player after an already elapsed restriction.
+    if (realtimeEnd > Date.now()) await clearPresence(target)
+    await finish(doc, 'accountSuspended', realtimeEnd)
+    return
+  }
   if (!user) { await finish(doc, 'banUnavailable'); return }
 
   // Set both rule markers before disabling Auth. Existing ID tokens are denied even before they expire.
@@ -55,12 +112,7 @@ async function apply(doc) {
   if (!(await lookup(target))?.disabled) throw Error('Firebase Auth has not confirmed the account is disabled.')
 
   // Existing peers receive a roster removal and their voice sessions can disconnect.
-  const rooms = await admin(realtime + '/loungePresence.json' + namespace + '&shallow=true')
-  const updates = Object.fromEntries(Object.keys(rooms ?? {}).map(room => [room + '/' + target, null]))
-  if (Object.keys(updates).length) await admin(realtime + '/loungePresence.json' + namespace, 'PATCH', updates)
-  const squads = await admin(realtime + '/squadLounges.json' + namespace + '&shallow=true')
-  const squadPresence = Object.fromEntries(Object.keys(squads ?? {}).map(room => [room + '/presence/' + target, null]))
-  if (Object.keys(squadPresence).length) await admin(realtime + '/squadLounges.json' + namespace, 'PATCH', squadPresence)
+  await clearPresence(target)
   await finish(doc, 'banned')
 }
 
@@ -68,7 +120,8 @@ export async function syncAccountBans() {
   let after
   do {
     const query = { from: [{ collectionId: 'moderationReports' }], orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
-      where: { fieldFilter: { field: { fieldPath: 'status' }, op: 'EQUAL', value: { stringValue: 'banRequested' } } }, limit: 20 }
+      where: { fieldFilter: { field: { fieldPath: 'status' }, op: 'IN', value: { arrayValue: { values: [
+        { stringValue: 'banRequested' }, { stringValue: 'accountSuspensionRequested' }] } } } }, limit: 20 }
     if (after) query.startAt = { before: false, values: [{ referenceValue: after }] }
     const rows = (await admin(firestore + ':runQuery', 'POST', { structuredQuery: query })).flatMap(row => row.document ? [row.document] : [])
     for (const row of rows) {

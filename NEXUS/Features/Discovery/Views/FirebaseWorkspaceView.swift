@@ -6,6 +6,7 @@ struct FirebaseWorkspaceView: View {
     let demoSession: DemoSessionViewModel
     @State private var model: FirebaseWorkspaceModel
     @State private var action = FirebaseAccessForm.Action.login
+    @Environment(\.scenePhase) private var scenePhase
     @State private var checkedSavedSession = false
     @State private var retrySavedSession = false
 
@@ -24,8 +25,39 @@ struct FirebaseWorkspaceView: View {
     var body: some View {
         Group {
             if let account = model.identity {
-                FirebaseAccountDesk(model: model, account: account)
-                    .id(AccountScope(uid: account.userID, coach: account.isCoach, reviewer: account.isReviewer))
+                Group {
+                    if model.access == .available {
+                        FirebaseAccountDesk(model: model, account: account)
+                            .id(AccountScope(uid: account.userID, coach: account.isCoach, reviewer: account.isReviewer))
+                    } else {
+                        NavigationStack {
+                            Form {
+                                Section {
+                                    switch model.access {
+                                    case .suspended(let until):
+                                        Label("Your account is suspended", systemImage: "lock.fill")
+                                        LabeledContent("Access returns", value: until.formatted())
+                                    case .checking: ProgressView("Checking account access")
+                                    default: Text("Account access could not be verified. Check your connection and retry.")
+                                    }
+                                    Button("Check account access") { Task { await model.refreshAccountAccess() } }
+                                    Button("Sign out", role: .destructive) { model.endSession() }
+                                }
+                            }.navigationTitle("Account access")
+                        }
+                    }
+                }
+                .task(id: scenePhase == .active ? account.userID : nil) {
+                    guard scenePhase == .active else { return }
+                    while !Task.isCancelled {
+                        await model.refreshAccountAccess()
+                        var wait: TimeInterval = 30
+                        if case .suspended(let until) = model.access {
+                            wait = max(1, min(30, until.timeIntervalSinceNow))
+                        }
+                        do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+                    }
+                }
             } else {
                 NavigationStack {
                     Form {
@@ -171,6 +203,9 @@ private struct FirebaseAccountDesk: View {
     let account: ExternalIdentity
     @State private var display = AccountDisplaySettings()
     @State private var navigation: FirebaseWorkspaceNavigation
+    @Environment(\.scenePhase) private var phase
+    @State private var unreadWarning = false
+    private struct WarningLookup: Equatable { let page: FirebaseWorkspacePage; let foreground: Bool }
     @State private var selectedRoom = ""
     @State private var messagePeer: String?
     @State private var subject = ""
@@ -216,6 +251,11 @@ private struct FirebaseAccountDesk: View {
             if let loaded = try? await FirebaseDisplaySettings(account: model.account).load() { display = loaded.settings }
         }
         .onChange(of: navigation.page) { _, _ in result = nil; model.clearMessage() }
+        .task(id: WarningLookup(page: navigation.page, foreground: phase == .active)) {
+            guard phase == .active, navigation.page != .warnings else { return }
+            let unread = (try? await FirebasePlayerWarnings(account: model.account).hasUnread()) == true
+            if !Task.isCancelled { unreadWarning = unread }
+        }
     }
 
     private func screen(_ tab: FirebaseWorkspaceTab, title: String) -> some View {
@@ -223,8 +263,10 @@ private struct FirebaseAccountDesk: View {
             Form {
                 if navigation.selected == tab {
                     FirebaseWorkspaceStatus(model: model)
-                    if navigation.page != .warnings {
-                        FirebaseWarningBanner(model: model) { navigation.open(.warnings) }
+                    if unreadWarning && navigation.page != .warnings {
+                        Section {
+                            Button("Review your account warning", systemImage: "exclamationmark.bubble") { navigation.open(.warnings) }
+                        }
                     }
                     if tab == .play || tab == .profile {
                         Section {
@@ -492,6 +534,7 @@ private struct ConnectedCaseSummary: View {
             LabeledContent("Status", value: ReviewStatus(rawValue: record.status)?.label ?? record.status)
             if let date = record.submittedAt { LabeledContent("Submitted", value: date.formatted()) }
             if let date = record.reviewedAt { LabeledContent("Decision recorded", value: date.formatted()) }
+            if let date = record.accountSuspensionEndsAt { LabeledContent("Account suspension ends", value: date.formatted()) }
             if let date = record.banAppliedAt { LabeledContent("Account access disabled", value: date.formatted()) }
             if let note = record.reviewNote { LabeledContent("Reviewer note", value: note) }
             if showReviewer, let reviewer = record.reviewerUID {
@@ -573,7 +616,7 @@ private struct FirebaseReviewerQueue: View {
                                 .disabled(item.suspensionRequestedAt != nil)
                             Button(item.suspensionRequestedAt == nil ? "Review decision" : "Finish lounge suspension") { confirm = true }
                                 .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                .confirmationDialog(decision == "banned" ? "Permanently ban this account from NEXUS? This disables sign-in and access to connected services." : (decision == "suspended" ? "Confirm the seven-day lounge suspension for this reported account?" : "Record \(decision) as the final outcome?"), isPresented: $confirm, titleVisibility: .visible) {
+                                .confirmationDialog(confirmationTitle, isPresented: $confirm, titleVisibility: .visible) {
                                     Button("Confirm decision", role: .destructive) { save(item) }
                                     Button("Cancel", role: .cancel) { }
                                 }
@@ -588,6 +631,15 @@ private struct FirebaseReviewerQueue: View {
                 }
             }
             .interactiveDismissDisabled(model.busy)
+        }
+    }
+
+    private var confirmationTitle: String {
+        switch decision {
+        case "banned": "Permanently ban this account from NEXUS? This disables sign-in and access to connected services."
+        case "accountSuspended": "Suspend this player's access to all connected NEXUS features for seven days?"
+        case "suspended": "Confirm the seven-day lounge suspension for this reported account?"
+        default: "Record \(decision) as the final outcome?"
         }
     }
 

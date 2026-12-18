@@ -1,26 +1,6 @@
 import SwiftUI
 
 @MainActor
-struct FirebaseWarningBanner: View {
-    let model: FirebaseWorkspaceModel
-    let open: () -> Void
-    @Environment(\.scenePhase) private var phase
-    @State private var unread = false
-
-    var body: some View {
-        Group {
-            if unread {
-                Section { Button("Review your account warning", systemImage: "exclamationmark.bubble", action: open) }
-            }
-        }
-        .task(id: phase) {
-            guard phase == .active else { return }
-            unread = (try? await FirebasePlayerWarnings(account: model.account).hasUnread()) == true
-        }
-    }
-}
-
-@MainActor
 struct FirebaseWarningsForm: View {
     let model: FirebaseWorkspaceModel
     @State private var notices: [FirebasePlayerWarnings.Notice] = []

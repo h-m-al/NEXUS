@@ -8,16 +8,20 @@ nonisolated enum CaseCollection: String, CaseIterable, Identifiable, Sendable {
     var id: Self { self }
     var title: String { self == .reports ? "Reports" : "Coach applications" }
     var ownerField: String { self == .reports ? "reporterUID" : "applicantUID" }
-    var statuses: [ReviewStatus] { self == .reports ? [.pending, .actioned, .dismissed, .suspended, .elapsed, .removed, .warned, .banRequested, .banned, .banUnavailable] : [.pending, .approved, .rejected] }
-    var decisions: [String] { statuses.filter { ![.pending, .elapsed, .banRequested, .banUnavailable].contains($0) }.map(\.rawValue) }
+    var statuses: [ReviewStatus] { self == .reports ? [.pending, .actioned, .dismissed, .suspended, .elapsed, .removed, .warned, .banRequested, .banned, .banUnavailable, .accountSuspensionRequested, .accountSuspended, .accountSuspensionUnavailable] : [.pending, .approved, .rejected] }
+    var decisions: [String] { statuses.filter { ![.pending, .elapsed, .banRequested, .banUnavailable, .accountSuspensionRequested, .accountSuspensionUnavailable].contains($0) }.map(\.rawValue) }
 }
 
 nonisolated enum ReviewStatus: String, Identifiable, Sendable {
     case pending, actioned, dismissed, approved, rejected, suspended, elapsed
     case removed, warned, banRequested, banned, banUnavailable
+    case accountSuspensionRequested, accountSuspended, accountSuspensionUnavailable
     var id: Self { self }
     var label: String {
         switch self {
+        case .accountSuspended: "Account suspension (7 days)"
+        case .accountSuspensionRequested: "Account suspension awaiting enforcement"
+        case .accountSuspensionUnavailable: "Account suspension unavailable"
         case .banned: "Permanent account ban"
         case .banRequested: "Account ban awaiting enforcement"
         case .banUnavailable: "Account ban unavailable"
@@ -56,6 +60,7 @@ nonisolated struct ConnectedCase: Identifiable, Equatable, Sendable {
     var reportedUID: String? = nil
     var suspensionRequestedAt: Date? = nil
     var banAppliedAt: Date? = nil
+    var accountSuspensionEndsAt: Date? = nil
 
     var suspensionEndsAt: Date? { suspensionRequestedAt?.addingTimeInterval(7 * 24 * 60 * 60) }
 
@@ -74,7 +79,7 @@ nonisolated struct ConnectedCase: Identifiable, Equatable, Sendable {
     func decisions(for reviewer: String) -> [String] {
         guard status == "pending", reviewer != owner, reviewer != reportedUID else { return [] }
         if suspensionRequestedAt != nil { return ["suspended"] }
-        return collection.decisions.filter { (!["suspended","warned","banned"].contains($0) || reportedUID != nil) && ($0 != "removed" || removalPath != nil) }
+        return collection.decisions.filter { (!["suspended","warned","banned","accountSuspended"].contains($0) || reportedUID != nil) && ($0 != "removed" || removalPath != nil) }
     }
 }
 
@@ -256,7 +261,7 @@ struct FirebaseCaseService {
             return try await suspend(item, reviewer: identity.userID, note: note)
         }
         if decision == "warned" { return try await warn(item, reviewer: identity.userID, message: note) }
-        let recorded = decision == "banned" ? "banRequested" : decision
+        let recorded = ["banned": "banRequested", "accountSuspended": "accountSuspensionRequested"][decision] ?? decision
         let fields = try ["status": recorded, "reviewedBy": identity.userID, "reviewNote": clean(note, limit: 500, title: "Review note")]
         if decision == "removed", let path = item.removalPath {
             let target = configuration.firestoreURL.appendingPathComponent(path)
@@ -430,6 +435,7 @@ struct FirebaseCaseService {
                              reviewedAt: Self.timestamp(doc.fields["reviewedAt"]?.timestampValue),
                              reviewerUID: doc.fields["reviewedBy"]?.stringValue, reportedUID: doc.fields["reportedUID"]?.stringValue,
                              suspensionRequestedAt: Self.timestamp(doc.fields["suspensionRequestedAt"]?.timestampValue),
-                             banAppliedAt: Self.timestamp(doc.fields["banAppliedAt"]?.timestampValue))
+                             banAppliedAt: Self.timestamp(doc.fields["banAppliedAt"]?.timestampValue),
+                             accountSuspensionEndsAt: Self.timestamp(doc.fields["accountSuspensionEndsAt"]?.timestampValue))
     }
 }

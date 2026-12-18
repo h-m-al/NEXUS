@@ -12,6 +12,9 @@ final class FirebaseWorkspaceModel {
     var cases: FirebaseCaseService { FirebaseCaseService(account: account) }
     var bookings: FirebaseBookingService { FirebaseBookingService(account: account) }
     private(set) var identity: ExternalIdentity?
+    private(set) var access = ConnectedAccountAccess.checking
+    private var accessRequest = UUID()
+    private var readyInbox: String?
     private(set) var busy = false
     private(set) var notice: String?
     private(set) var failed = false
@@ -24,17 +27,61 @@ final class FirebaseWorkspaceModel {
         let identity = registering
             ? try await account.register(email: email, password: password)
             : try await account.signIn(email: email, password: password)
-        return try await enableInbox(for: identity)
+        return try await prepareWorkspace(for: identity)
     }
 
     func restoreAccount() async throws -> String? {
         guard let identity = try await account.restoreSession() else { return nil }
+        return try await prepareWorkspace(for: identity)
+    }
+
+    func refreshAccountAccess(retryInbox: Bool = true) async {
+        guard let uid = account.identity?.userID else { return }
+        let attempt = UUID()
+        accessRequest = attempt
+        do {
+            let verified = try await FirebaseAccountAccess(account: account).current()
+            guard accessRequest == attempt, account.identity?.userID == uid else { return }
+            access = verified
+            if retryInbox, verified == .available, let identity = account.identity {
+                _ = try await enableInbox(for: identity)
+            }
+        } catch is CancellationError { }
+        catch CaseServiceIssue.denied {
+            guard accessRequest == attempt, account.identity?.userID == uid else { return }
+            do { try await account.verifyCurrentAccount() }
+            catch IdentityIssue.accountDisabled {
+                guard accessRequest == attempt else { return }
+                endSession()
+                notice = IdentityIssue.accountDisabled.localizedDescription
+                failed = true
+                return
+            } catch { }
+            if accessRequest == attempt { access = .unavailable }
+        }
+        catch {
+            guard accessRequest == attempt else { return }
+            if account.identity == nil { endSession(); return }
+            guard account.identity?.userID == uid else { return }
+            if case .suspended = access { return }
+            access = .unavailable
+        }
+    }
+
+    private func prepareWorkspace(for identity: ExternalIdentity) async throws -> String? {
+        access = .checking
+        await refreshAccountAccess(retryInbox: false)
+        guard account.identity?.userID == identity.userID else { throw IdentityIssue.signInAgain }
+        guard access == .available else { return nil }
         return try await enableInbox(for: identity)
     }
 
     private func enableInbox(for identity: ExternalIdentity) async throws -> String? {
+        if readyInbox == identity.userID { return nil }
         do {
             try await FirebaseDirectMessages(account: account, viewer: identity.userID).openInbox()
+            guard account.identity?.userID == identity.userID else { throw IdentityIssue.signInAgain }
+            readyInbox = identity.userID
             return nil
         } catch is CancellationError { throw CancellationError() }
         catch IdentityIssue.signInAgain { throw IdentityIssue.signInAgain }
@@ -73,6 +120,9 @@ final class FirebaseWorkspaceModel {
     func clearMessage() { notice = nil; failed = false }
 
     func endSession() {
+        accessRequest = UUID()
+        readyInbox = nil
+        access = .checking
         generation = UUID()
         request?.cancel()
         request = nil
