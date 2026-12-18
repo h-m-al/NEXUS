@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor
 struct FirebaseHighlightsForm: View {
     let model: FirebaseWorkspaceModel
+    let openRoom: (String) -> Void
     let report: (String, String?) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var savedOnly = false
@@ -53,6 +54,9 @@ struct FirebaseHighlightsForm: View {
                                      bundledPlaybackOnly: model.account.configuration.isEmulator)
                 }
                 Text(clip.title).font(.headline)
+                if let original, original.lounge != nil {
+                    LiveHighlightLounge(service: service, clip: original, open: openRoom)
+                }
                 if !clip.summary.isEmpty { Text(clip.summary).foregroundStyle(.secondary) }
                 if !ranked.match.reasons.isEmpty { Text(ranked.match.reasons.joined(separator: " · ")).font(.caption) }
                 reactionButton(.like, clip)
@@ -222,5 +226,36 @@ struct SharedHighlightView: View {
             guard clip.status == "approved" else { throw CaseServiceIssue.missing }
             entry = clip.entry
         } catch { errorText = "This highlight is unavailable to your account." }
+    }
+}
+
+@MainActor
+private struct LiveHighlightLounge: View {
+    let service: FirebaseCommunityHighlights
+    let clip: CommunityHighlight
+    let open: (String) -> Void
+    @State private var room: String?
+    @State private var notice: String?
+    @Environment(\.scenePhase) private var phase
+    var body: some View {
+        VStack(alignment: .leading) {
+            if room != nil {
+                Button("LIVE · Join creator’s lounge", systemImage: "waveform") {
+                    Task {
+                        do {
+                            if let current = try await service.liveLounge(for: clip) { open(current) }
+                            else { room = nil; notice = "This lounge is no longer available." }
+                        } catch { notice = error.localizedDescription }
+                    }
+                }
+            }
+            if let notice { Text(notice).font(.caption) }
+        }.task(id: phase == .active) {
+            guard phase == .active else { room = nil; return }
+            while !Task.isCancelled {
+                room = try? await service.liveLounge(for: clip)
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            }
+        }
     }
 }

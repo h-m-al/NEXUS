@@ -33,8 +33,11 @@ struct CommunityHighlightTests {
         let id = UUID(), key = id.uuidString.lowercased()
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let data = try Data(contentsOf: root.appendingPathComponent("NEXUS/Features/Discovery/Media/val-retake.mp4"))
-        try await creator.submit(id: id, title: "Final retake", game: "VALORANT", allowComments: true, bytes: data)
-        try await creator.submit(id: id, title: "Final retake", game: "VALORANT", allowComments: true, bytes: data)
+        let room = "clip-" + UUID().uuidString
+        let host = FirebaseLoungeService(account: author)
+        try await host.setJoined(true, room: room)
+        try await creator.submit(id: id, title: "Final retake", game: "VALORANT", allowComments: true, lounge: room, bytes: data)
+        try await creator.submit(id: id, title: "Final retake", game: "VALORANT", allowComments: true, lounge: room, bytes: data)
         #expect(try await creator.mine().filter { $0.id == key }.count == 1)
         #expect(try await !feed.approved().contains { $0.id == key })
         await #expect(throws: CaseServiceIssue.denied) { _ = try await reader.highlightMedia(id: id) }
@@ -54,6 +57,10 @@ struct CommunityHighlightTests {
         try await review.decide(pending, approve: true)
         #expect(try await feed.approved().contains { $0.id == key })
         #expect(try await reader.highlightMedia(id: id) == data)
+        let published = try await feed.clip(key)
+        #expect(try await feed.liveLounge(for: published) == room)
+        try await host.setJoined(false, room: room)
+        #expect(try await feed.liveLounge(for: published) == nil)
         await #expect(throws: CaseServiceIssue.self) { _ = try await author.highlightMedia(id: id, bytes: data) }
         let comment = UUID()
         try await feed.comment(id: comment, clip: key, body: "Nice retake")

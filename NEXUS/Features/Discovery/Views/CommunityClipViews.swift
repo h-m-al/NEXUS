@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AVKit
 import UniformTypeIdentifiers
 
@@ -68,6 +69,8 @@ struct CommunityClipComposer: View {
     @State private var title: String
     @State private var game: String
     @State private var comments: Bool
+    @State private var showLive: Bool
+    @State private var room: String
     @State private var picking = false
     @State private var bytes: Data?
     @State private var name = ""
@@ -82,6 +85,8 @@ struct CommunityClipComposer: View {
         _title = State(initialValue: draft?.title ?? "")
         _game = State(initialValue: draft?.game ?? FirebaseCommunityHighlights.games[0])
         _comments = State(initialValue: draft?.allowComments ?? true)
+        _showLive = State(initialValue: draft?.lounge != nil)
+        _room = State(initialValue: draft?.lounge ?? "")
     }
 
     var body: some View {
@@ -94,17 +99,25 @@ struct CommunityClipComposer: View {
                     ForEach(FirebaseCommunityHighlights.games, id: \.self) { Text($0) }
                 }.disabled(resuming || submitted)
                 Toggle("Allow comments", isOn: $comments).disabled(resuming || submitted)
+                Toggle("Show LIVE badge", isOn: $showLive).disabled(resuming || submitted)
+                if showLive {
+                    TextField("Public lounge you joined", text: $room).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .disabled(resuming || submitted)
+                }
             }
             if let errorText { Text(errorText).foregroundStyle(NexusTheme.danger) }
             if busy { ProgressView("Sending clip") }
             Button("Submit for review") {
                 guard let bytes, !busy else { return }
-                busy = true; errorText = nil; submitted = true
+                busy = true; errorText = nil
                 Task {
                     do {
-                        try await service.submit(id: id, title: title, game: game, allowComments: comments, bytes: bytes)
+                        try await service.submit(id: id, title: title, game: game, allowComments: comments, lounge: showLive ? room.trimmingCharacters(in: .whitespacesAndNewlines) : nil, bytes: bytes)
                         completed(); dismiss()
-                    } catch { errorText = error.localizedDescription }
+                    } catch {
+                        errorText = error.localizedDescription
+                        submitted = (try? await service.clip(id.uuidString.lowercased())) != nil
+                    }
                     busy = false
                 }
             }.disabled(bytes == nil || !(1...80).contains(title.trimmingCharacters(in: .whitespacesAndNewlines).count))

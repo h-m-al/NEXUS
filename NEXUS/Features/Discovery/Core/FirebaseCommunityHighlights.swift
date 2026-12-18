@@ -11,6 +11,7 @@ nonisolated struct CommunityHighlight: Identifiable, Equatable {
     let allowComments: Bool
     let status: String
     let createdAt: String
+    let lounge: String?
 
     @MainActor static func validID(_ id: String) -> Bool {
         LocalHighlightRepository.catalog.contains { $0.id == id } ||
@@ -53,7 +54,7 @@ struct FirebaseCommunityHighlights {
             guard let allow = fields["allowComments"]?.booleanValue, let created = fields["createdAt"]?.timestampValue,
                   UUID(uuidString: id)?.uuidString.lowercased() == id else { throw CaseServiceIssue.invalidResponse }
             return try CommunityHighlight(id: id, owner: string("ownerUID"), title: string("title"), game: string("game"),
-                                          allowComments: allow, status: string("status"), createdAt: created)
+                                          allowComments: allow, status: string("status"), createdAt: created, lounge: fields["lounge"]?.stringValue)
         }
     }
 
@@ -84,7 +85,7 @@ struct FirebaseCommunityHighlights {
     }
 
     /// Keep the same ID on retry so a dropped upload or response can be resumed.
-    func submit(id: UUID, title: String, game: String, allowComments: Bool, bytes: Data) async throws {
+    func submit(id: UUID, title: String, game: String, allowComments: Bool, lounge: String? = nil, bytes: Data) async throws {
         let owner = try uid
         let caption = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...80).contains(caption.count), Self.games.contains(game) else {
@@ -93,13 +94,21 @@ struct FirebaseCommunityHighlights {
         try Self.checkMP4(bytes)
         let key = id.uuidString.lowercased()
         let path = collection + "/" + key
+        var metadata = ["ownerUID":owner, "title":caption, "game":game, "status":"draft"]
+        if let lounge {
+            guard FirebaseSquadCatalog.squad(forRoom: lounge) == nil,
+                  try await FirebaseLoungeService(account: account).membership(room: lounge).joined else {
+                throw CaseServiceIssue.invalidInput("Join this public lounge before linking it to a highlight.")
+            }
+            metadata["lounge"] = lounge
+        }
         do {
-            try await write(path: path, strings: ["ownerUID":owner, "title":caption, "game":game, "status":"draft"],
+            try await write(path: path, strings: metadata,
                             flags: ["allowComments":allowComments], timestamp: "createdAt", create: true)
         } catch let issue as CaseServiceIssue where issue == .conflict || issue == .denied {
             let existing = try await clip(key)
             guard existing.owner == owner, existing.title == caption, existing.game == game,
-                  existing.allowComments == allowComments else { throw CaseServiceIssue.conflict }
+                  existing.allowComments == allowComments, existing.lounge == lounge else { throw CaseServiceIssue.conflict }
             if existing.status != "draft" { return }
         }
         _ = try await account.highlightMedia(id: id, bytes: bytes)
@@ -116,6 +125,16 @@ struct FirebaseCommunityHighlights {
         if approve { try Self.checkMP4(try await account.highlightMedia(id: id)) }
         try await write(path: collection + "/" + clip.id, strings: ["status":approve ? "approved" : "rejected",
                                                                    "reviewedBy":try uid], timestamp: "reviewedAt")
+    }
+
+    func liveLounge(for clip: CommunityHighlight) async throws -> String? {
+        guard clip.status == "approved", let room = clip.lounge, FirebaseSquadCatalog.squad(forRoom: room) == nil else { return nil }
+        let viewer = try uid
+        if try await account.activeLoungeSuspensionEnd(for: viewer) != nil { return nil }
+        let url = try FirebaseLoungeService(account: account).endpoint(room: room, uid: clip.owner)
+        let (data, status) = try await account.authorizedPresence(URLRequest(url: url))
+        guard status == 200 else { return nil }
+        return (try JSONDecoder().decode(Bool?.self, from: data)) == true ? room : nil
     }
 
     func comments(_ clip: String) async throws -> [CommunityComment] {
@@ -198,5 +217,19 @@ enum SharedHighlight {
         guard parts.count == 3, parts[0] == "NEXUS highlight",
               CommunityHighlight.validID(String(parts[1])) else { return nil }
         return String(parts[1])
+    }
+}
+
+extension FirebaseIdentityService {
+    func highlightMedia(id: UUID, bytes: Data? = nil) async throws -> Data {
+        let reply: (Data, Int)
+        do { reply = try await transferHighlightMedia(id: id, bytes: bytes) }
+        catch IdentityIssue.unavailable { throw CaseServiceIssue.invalidInput("Cannot reach clip storage. Check the connection and retry.") }
+        switch reply.1 {
+        case 200, 204: return reply.0
+        case 401, 403: throw CaseServiceIssue.denied
+        case 409: throw CaseServiceIssue.invalidInput("A different file is already attached to this draft.")
+        default: throw CaseServiceIssue.invalidInput("The clip file is unavailable. Check the media connection and retry.")
+        }
     }
 }

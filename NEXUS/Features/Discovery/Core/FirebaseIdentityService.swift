@@ -218,7 +218,7 @@ final class FirebaseIdentityService: AccountIdentityService {
     }
 
     // The gateway receives an ID token only at this project's fixed endpoint. Redirects are disabled.
-    func highlightMedia(id: UUID, bytes: Data? = nil) async throws -> Data {
+    func transferHighlightMedia(id: UUID, bytes: Data?) async throws -> (Data, Int) {
         let base = configuration.isEmulator ? "http://127.0.0.1:8787" :
             "https://us-central1-\(configuration.projectID).cloudfunctions.net/highlightMedia"
         var request = URLRequest(url: URL(string: base + "/" + id.uuidString.lowercased())!)
@@ -227,13 +227,7 @@ final class FirebaseIdentityService: AccountIdentityService {
             request.httpBody = bytes
             request.setValue("video/mp4", forHTTPHeaderField: "Content-Type")
         }
-        let (data, status) = try await authenticated(request, usingQuery: false)
-        if status == 401 || status == 403 { throw CaseServiceIssue.denied }
-        if status == 409 { throw CaseServiceIssue.invalidInput("A different file is already attached to this draft.") }
-        guard status == 200 || status == 204 else {
-            throw CaseServiceIssue.invalidInput("The clip file is unavailable. Check the media connection and retry.")
-        }
-        return data
+        return try await authenticated(request, usingQuery: false)
     }
 
     func hasSquadLoungeGrant(squad: String, uid: String) async throws -> Bool {

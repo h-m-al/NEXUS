@@ -329,7 +329,9 @@ private struct FirebaseAccountDesk: View {
             }
             if let result { ConnectedCaseSummary(record: result) }
         case .highlights:
-            FirebaseHighlightsForm(model: model) { subject, owner in
+            FirebaseHighlightsForm(model: model, openRoom: { room in
+                selectedRoom = room; navigation.open(.lounge)
+            }) { subject, owner in
                 startReport(subjectID: subject, owner: owner)
             }
         case .profile, .squads:
