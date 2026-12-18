@@ -64,6 +64,12 @@ struct LocalHighlightRepository: HighlightRepository {
 nonisolated struct HighlightInteractions: Codable, Equatable {
     var liked: Set<String> = []
     var saved: Set<String> = []
+
+    mutating func set(_ action: HighlightAction, to selected: Bool, clipID: String) {
+        let field: WritableKeyPath<Self, Set<String>> = action == .like ? \.liked : \.saved
+        if selected { self[keyPath: field].insert(clipID) }
+        else { self[keyPath: field].remove(clipID) }
+    }
 }
 
 nonisolated enum HighlightAction {

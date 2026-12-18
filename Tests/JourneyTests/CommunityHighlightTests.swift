@@ -7,6 +7,16 @@ import Testing
 
 @Suite @MainActor
 struct CommunityHighlightTests {
+    @Test func onlySavedActionsChangeBookmarkMembership() {
+        var state = HighlightInteractions()
+        state.set(.save, to: true, clipID: "val-retake")
+        state.set(.save, to: true, clipID: "val-retake")
+        state.set(.like, to: true, clipID: "val-retake")
+        #expect(state.saved == ["val-retake"])
+        state.set(.save, to: false, clipID: "val-retake")
+        #expect(state.saved.isEmpty && state.liked == ["val-retake"])
+    }
+
     @Test func limitsAndSharedMessageOnlyAcceptKnownAssetShapes() throws {
         let uuid = UUID().uuidString.lowercased()
         #expect(SharedHighlight.id(in: SharedHighlight.message(id: uuid, title: "Two touches")) == uuid)
@@ -72,8 +82,13 @@ struct CommunityHighlightTests {
         let sender = FirebaseDirectMessages(account: reader, viewer: readerID)
         let inbox = FirebaseDirectMessages(account: author, viewer: authorID)
         try await sender.openInbox(); try await inbox.openInbox()
-        let message = SharedHighlight.message(id: key, title: pending.title)
-        try await sender.send(id: UUID(), to: authorID, body: message)
+        let recipients = try await feed.recipients(creator: authorID)
+        #expect(recipients.first?.id == authorID)
+        let delivery = UUID()
+        try await feed.share(published.entry, to: authorID, requestID: delivery)
+        try await feed.share(published.entry, to: authorID, requestID: delivery)
+        #expect(try await creator.recipients(creator: authorID).map(\.id) == [readerID])
+        await #expect(throws: CaseServiceIssue.self) { try await feed.share(published.entry, to: readerID, requestID: UUID()) }
         author.signOut(); reader.signOut()
         _ = try await author.signIn(email: authorEmail, password: password)
         _ = try await reader.signIn(email: readerEmail, password: password)
@@ -81,7 +96,8 @@ struct CommunityHighlightTests {
         #expect(try await FirebaseHighlightReactions(account: reader).load().saved.contains(key))
         #expect(try await feed.comments(key).first?.body == "Nice retake")
         let thread = try await inbox.page(peer: readerID)
-        #expect(thread.contains { SharedHighlight.id(in: $0.body) == key })
+        #expect(thread.count == 1 && thread.first.map { SharedHighlight.id(in: $0.body) == key } == true)
+        #expect(SharedHighlight.preview(try #require(thread.first).body) == "Highlight · Final retake")
         let report = FirebaseCaseService(account: author)
         let moderator = FirebaseCaseService(account: reviewer)
         let commentReport = UUID()
@@ -99,6 +115,7 @@ struct CommunityHighlightTests {
         #expect(try await !feed.approved().contains { $0.id == key })
         await #expect(throws: CaseServiceIssue.denied) { _ = try await reader.highlightMedia(id: id) }
         #expect(try await creator.clip(key).status == "removed")
+        await #expect(throws: CaseServiceIssue.self) { try await feed.share(published.entry, to: authorID, requestID: UUID()) }
 
         let locked = UUID()
         try await creator.submit(id: locked, title: "Closed discussion", game: "MW4", allowComments: false, bytes: data)

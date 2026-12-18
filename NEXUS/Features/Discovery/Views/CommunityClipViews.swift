@@ -146,6 +146,13 @@ struct CommunityClipComposer: View {
             Section("New highlight") {
                 PhotosPicker("Choose from Photos", selection: $libraryItem, matching: .videos)
                 Button("Choose MP4 from Files") { picking = true }
+                if service.account.configuration.isEmulator {
+                    Menu("Choose a sample clip") {
+                        ForEach(LocalHighlightRepository.catalog) { clip in
+                            Button(clip.title) { chooseSample(clip) }
+                        }
+                    }.disabled(readingLibrary)
+                }
                 if readingLibrary { ProgressView("Preparing video") }
                 if !name.isEmpty { Text(name).font(.caption) }
                 Text("Up to 8 MiB").font(.caption).foregroundStyle(.secondary)
@@ -177,7 +184,9 @@ struct CommunityClipComposer: View {
                 }
             }.disabled(readingLibrary || bytes == nil || !(1...80).contains(title.trimmingCharacters(in: .whitespacesAndNewlines).count))
         }
-        .disabled(busy).navigationTitle("Upload clip")
+        .scrollDismissesKeyboard(.interactively)
+        .disabled(busy).navigationTitle("New highlight")
+        .navigationBarBackButtonHidden(busy)
         .task(id: libraryItem) {
             guard let libraryItem else { readingLibrary = false; return }
             readingLibrary = true
@@ -205,6 +214,19 @@ struct CommunityClipComposer: View {
             } catch {
                 if (error as NSError).code != NSUserCancelledError { errorText = error.localizedDescription }
             }
+        }
+    }
+    private func chooseSample(_ clip: GamingHighlight) {
+        let url = Bundle.main.url(forResource: clip.id, withExtension: "mp4")
+            ?? Bundle.main.url(forResource: clip.id, withExtension: "mp4", subdirectory: "Media")
+        guard let url, let file = try? Data(contentsOf: url) else {
+            errorText = "Sample unavailable. Choose another video."
+            return
+        }
+        libraryItem = nil; bytes = file; name = clip.title; errorText = nil
+        if !resuming && !submitted {
+            game = clip.game
+            if title.isEmpty { title = clip.title }
         }
     }
 }

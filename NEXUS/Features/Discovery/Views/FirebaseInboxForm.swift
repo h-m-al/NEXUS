@@ -47,7 +47,7 @@ struct FirebaseInboxForm: View {
                 Button { conversation = Contact(id: peer) } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(peer).font(.headline)
-                        Text(message.body).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        Text(SharedHighlight.preview(message.body)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
             }
@@ -124,7 +124,7 @@ private struct FirebaseConversationView: View {
             ForEach(messages.reversed()) { message in
                 let own = message.sender == service.viewer
                 VStack(alignment: own ? .trailing : .leading, spacing: 4) {
-                    Text(message.body).textSelection(.enabled).padding(12)
+                    Text(SharedHighlight.preview(message.body)).textSelection(.enabled).padding(12)
                         .foregroundStyle(own ? NexusTheme.onAccent : NexusTheme.text)
                         .background(own ? NexusTheme.accent : NexusTheme.surface, in: RoundedRectangle(cornerRadius: 15))
                     if let clipID = SharedHighlight.id(in: message.body) {

@@ -212,6 +212,10 @@ struct FirebaseCommunityHighlights {
 @MainActor
 enum SharedHighlight {
     static func message(id: String, title: String) -> String { "NEXUS highlight\n" + id + "\n" + title }
+    static func preview(_ message: String) -> String {
+        guard id(in: message) != nil else { return message }
+        return "Highlight · " + message.components(separatedBy: "\n").dropFirst(2).joined(separator: " ")
+    }
     static func id(in message: String) -> String? {
         let parts = message.split(separator: "\n", maxSplits: 2, omittingEmptySubsequences: false)
         guard parts.count == 3, parts[0] == "NEXUS highlight",
@@ -231,5 +235,47 @@ extension FirebaseIdentityService {
         case 409: throw CaseServiceIssue.invalidInput("A different file is already attached to this draft.")
         default: throw CaseServiceIssue.invalidInput("The clip file is unavailable. Check the media connection and retry.")
         }
+    }
+}
+
+extension FirebaseCommunityHighlights {
+    struct Recipient: Identifiable, Equatable {
+        let id: String
+        let label: String
+    }
+
+    func recipients(creator: String?) async throws -> [Recipient] {
+        let viewer = try uid
+        let mail = FirebaseDirectMessages(account: account, viewer: viewer)
+        let recent = try await mail.page()
+        var seen: Set<String> = [viewer]
+        let candidates = ([creator].compactMap { $0 } + recent.map { $0.peer(for: viewer) })
+            .filter { seen.insert($0).inserted }.prefix(8)
+        var people: [Recipient] = []
+        for id in candidates {
+            try Task.checkCancellation()
+            guard account.identity?.userID == viewer else { throw IdentityIssue.signInAgain }
+            guard try await !mail.isBlocked(id) else { continue }
+            // Read only a shared card. A hidden card still permits an existing conversation.
+            let profile = try? await FirebaseGamerCards(account: account).read(id)
+            let fallback = id == creator ? "Clip creator" : "Player · " + String(id.suffix(6))
+            people.append(Recipient(id: id, label: profile.map { "@" + $0.card.handle } ?? fallback))
+        }
+        return people
+    }
+
+    func share(_ clip: GamingHighlight, to recipient: String, requestID: UUID) async throws {
+        let viewer = try uid
+        let peer = recipient.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard FirebaseIdentityService.validUID(peer), peer != viewer else {
+            throw CaseServiceIssue.invalidInput("Choose another player to receive this clip.")
+        }
+        guard CommunityHighlight.validID(clip.id) else { throw CaseServiceIssue.missing }
+        if UUID(uuidString: clip.id) != nil {
+            guard try await self.clip(clip.id).status == "approved" else { throw CaseServiceIssue.missing }
+        }
+        let inbox = FirebaseDirectMessages(account: account, viewer: viewer)
+        try await inbox.openInbox()
+        try await inbox.send(id: requestID, to: peer, body: SharedHighlight.message(id: clip.id, title: clip.title))
     }
 }

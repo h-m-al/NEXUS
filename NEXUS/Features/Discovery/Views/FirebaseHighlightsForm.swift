@@ -8,6 +8,14 @@ struct FirebaseHighlightsForm: View {
     let report: (String, String?) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var savedOnly = false
+    @State private var loaded = false
+    @State private var loading = false
+    @State private var loadIssue: String?
+    @State private var submitted = false
+    @State private var pendingReaction: String?
+    @State private var reactionError: String?
+    @State private var feedback = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nexusDefaultClipMute) private var defaultMute
     @State private var muted = true
     @State private var playingID: String?
@@ -20,7 +28,7 @@ struct FirebaseHighlightsForm: View {
     var body: some View {
         Section {
             HStack {
-                NavigationLink { CommunityClipComposer(service: service, completed: reload) } label: {
+                NavigationLink { CommunityClipComposer(service: service, completed: afterUpload) } label: {
                     Label("Upload clip", systemImage: "square.and.arrow.up").font(.headline)
                 }
                 Spacer()
@@ -31,13 +39,28 @@ struct FirebaseHighlightsForm: View {
                 Text("For you").tag(false)
                 Text("Bookmarks").tag(true)
             }.pickerStyle(.segmented)
-        }.task { reload() }.onChange(of: defaultMute, initial: true) { _, value in muted = value }
+            if loading { ProgressView("Loading highlights") }
+            if let loadIssue {
+                Label(loadIssue, systemImage: "exclamationmark.circle").foregroundStyle(NexusTheme.danger)
+                Button("Try again", action: reload)
+            }
+            if submitted {
+                Label("Submitted for review. Check My uploads for the decision.", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(NexusTheme.accent)
+            }
+        }
+        .task { if !loaded { reload() } }
+        .onChange(of: defaultMute, initial: true) { _, value in muted = value }
+        .sensoryFeedback(.success, trigger: feedback)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && loaded { reload() }
+        }
         if !uploads.isEmpty {
             DisclosureGroup("My uploads") {
                 ForEach(uploads) { clip in
                     if clip.status == "draft" {
                         NavigationLink("Resume upload · " + clip.title) {
-                            CommunityClipComposer(service: service, draft: clip, completed: reload)
+                            CommunityClipComposer(service: service, draft: clip, completed: afterUpload)
                         }
                     } else { LabeledContent(clip.title, value: clip.status.capitalized) }
                 }
@@ -45,7 +68,7 @@ struct FirebaseHighlightsForm: View {
         }
         let entries = published.map(\.entry) + LocalHighlightRepository.catalog
         let clips = RankedHighlight.feed(entries, interactions: reactions, preferences: preferences.matching, savedOnly: savedOnly)
-        if clips.isEmpty { Section { Text("Bookmark a highlight to see it here.") } }
+        if loaded && clips.isEmpty { Section { Text("Bookmark a highlight to see it here.") } }
         ForEach(clips) { ranked in
             let clip = ranked.entry
             let original = published.first { $0.id == clip.id }
@@ -55,13 +78,23 @@ struct FirebaseHighlightsForm: View {
                         UploadedClipPlayer(account: model.account, id: clip.id, active: scenePhase == .active, muted: $muted)
                             .onScrollVisibilityChange(threshold: 0.45) { if !$0 && playingID == clip.id { playingID = nil } }
                         Toggle("Mute playback", isOn: $muted)
-                    } else { Button("Play highlight", systemImage: "play.circle.fill") { playingID = clip.id } }
+                    } else {
+                        Button { playingID = clip.id } label: {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(clip.game).font(.title.bold()).foregroundStyle(NexusTheme.text)
+                                Text(clip.title).font(.headline).foregroundStyle(NexusTheme.text)
+                                Label("Play highlight", systemImage: "play.circle.fill").font(.headline)
+                            }
+                            .padding(20).frame(maxWidth: .infinity, minHeight: 156, alignment: .leading)
+                            .background(NexusTheme.raised, in: RoundedRectangle(cornerRadius: 20))
+                        }.buttonStyle(.borderless)
+                    }
                 } else {
                     TacticalClipView(assetID: clip.id, title: clip.title, active: scenePhase == .active,
                                      selected: playingID == clip.id, muted: $muted, activate: { playingID = clip.id },
                                      bundledPlaybackOnly: model.account.configuration.isEmulator)
                 }
-                Text(clip.title).font(.headline)
+                if original == nil || playingID == clip.id { Text(clip.title).font(.headline) }
                 if let original {
                     NavigationLink("Creator profile") { HighlightCreatorCard(model: model, owner: original.owner, message: openMessages) }
                 }
@@ -75,10 +108,14 @@ struct FirebaseHighlightsForm: View {
                     VStack(alignment: .leading) { actions(clip, comments: original?.allowComments != false) }
                 }.buttonStyle(.borderless).labelStyle(HighlightActionLabel())
                 reactionButton(.save, clip)
+                if pendingReaction == clip.id { ProgressView("Saving") }
+                if let reactionError, reactionError == clip.id {
+                    Text("Couldn’t save this change. Refresh highlights and try again.").foregroundStyle(NexusTheme.danger)
+                }
                 if original == nil || original?.owner != model.account.identity?.userID {
                     Button("Report highlight", systemImage: "flag") { report(clip.id, original?.owner) }
                 }
-            } header: { Text(clip.game + " · " + clip.creator) }
+            } header: { Text(original == nil ? clip.game + " · " + clip.creator : "Community clip") }
         }
     }
 
@@ -89,7 +126,7 @@ struct FirebaseHighlightsForm: View {
                 Label("Comments", systemImage: "bubble.left")
             }
         }
-        NavigationLink { HighlightShareForm(model: model, clip: clip) } label: { Label("Share", systemImage: "square.and.arrow.up") }
+        NavigationLink { HighlightShareForm(model: model, clip: clip, openMessages: openMessages) } label: { Label("Share", systemImage: "square.and.arrow.up") }
     }
 
     private func reactionButton(_ action: HighlightAction, _ clip: GamingHighlight) -> some View {
@@ -97,24 +134,49 @@ struct FirebaseHighlightsForm: View {
         let selected = (like ? reactions.liked : reactions.saved).contains(clip.id)
         let title = like ? (selected ? "Unlike" : "Like") : (selected ? "Remove bookmark" : "Bookmark")
         let symbol = like ? "heart" : "bookmark"
-        return Button(title, systemImage: symbol + (selected ? ".fill" : "")) {
-            model.perform {
-                let service = FirebaseHighlightReactions(account: model.account)
-                try await service.set(action, to: !selected, clipID: clip.id)
-                reactions = try await service.load()
-                return nil
+        return Button {
+            guard pendingReaction == nil, !loading else { return }
+            pendingReaction = clip.id
+            reactionError = nil
+            Task {
+                defer { pendingReaction = nil }
+                do {
+                    let service = FirebaseHighlightReactions(account: model.account)
+                    try await service.set(action, to: !selected, clipID: clip.id)
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                        reactions.set(action, to: !selected, clipID: clip.id)
+                    }
+                    if !like { feedback += 1 }
+                } catch { reactionError = clip.id }
             }
-        }.accessibilityLabel(title + " " + clip.title)
+        } label: {
+            Label(title, systemImage: symbol + (selected ? ".fill" : ""))
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                .foregroundStyle(selected ? NexusTheme.accent : NexusTheme.text)
+        }
+        .disabled(loading || pendingReaction != nil || !loaded)
+        .accessibilityLabel(title + " " + clip.title)
+        .accessibilityValue(selected ? "Selected" : "Off")
+    }
+
+    private func afterUpload() {
+        submitted = true
+        reload()
     }
 
     private func reload() {
-        model.perform {
-            let settings = try await FirebasePrivatePreferences(account: model.account).load()
-            let interactions = try await FirebaseHighlightReactions(account: model.account).load()
-            let clips = try await service.approved()
-            let mine = try await service.mine()
-            preferences = settings.squad; reactions = interactions; published = clips; uploads = mine
-            return nil
+        guard !loading, pendingReaction == nil else { return }
+        loading = true; loadIssue = nil
+        Task {
+            defer { loading = false }
+            do {
+                preferences = try await FirebasePrivatePreferences(account: model.account).load().squad
+                reactions = try await FirebaseHighlightReactions(account: model.account).load()
+                published = try await service.approved()
+                uploads = try await service.mine()
+                loaded = true
+                if !uploads.contains(where: { $0.status == "pending" }) { submitted = false }
+            } catch { loadIssue = error.localizedDescription }
         }
     }
 }
@@ -179,34 +241,62 @@ private struct CommunityDiscussion: View {
 private struct HighlightShareForm: View {
     let model: FirebaseWorkspaceModel
     let clip: GamingHighlight
+    let openMessages: (String) -> Void
+    @State private var recipients: [FirebaseCommunityHighlights.Recipient] = []
     @State private var peer = ""
     @State private var requestID = UUID()
     @State private var busy = false
     @State private var notice: String?
-    @State private var sent = false
+    @State private var sentTo: String?
+    private var service: FirebaseCommunityHighlights { .init(account: model.account) }
+    private var target: String { peer.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         Form {
             Section(clip.title) {
-                TextField("Player account ID", text: $peer).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .onChange(of: peer) { _, _ in requestID = UUID(); sent = false; notice = nil }
-                Button("Send highlight") {
-                    guard let uid = model.account.identity?.userID, !busy else { return }
-                    busy = true
-                    let messages = FirebaseDirectMessages(account: model.account, viewer: uid)
-                    Task {
-                        defer { busy = false }
-                        do {
-                            try await messages.openInbox()
-                            try await messages.send(id: requestID, to: peer.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                    body: SharedHighlight.message(id: clip.id, title: clip.title))
-                            sent = true; notice = "Highlight sent."
-                        } catch { notice = error.localizedDescription }
+                if let sentTo {
+                    Label("Highlight sent", systemImage: "checkmark.circle.fill").foregroundStyle(NexusTheme.accent)
+                    Button("Open conversation") { openMessages(sentTo) }
+                } else {
+                    ForEach(recipients) { person in
+                        Button { peer = person.id } label: {
+                            HStack {
+                                Text(person.label)
+                                Spacer()
+                                if target == person.id { Image(systemName: "checkmark.circle.fill") }
+                            }.frame(minHeight: 44)
+                        }
                     }
-                }.disabled(sent || !FirebaseIdentityService.validUID(peer.trimmingCharacters(in: .whitespacesAndNewlines)))
+                    TextField("Player account ID", text: $peer).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onChange(of: peer) { _, _ in requestID = UUID(); notice = nil }
+                    if let notice { Text(notice).foregroundStyle(NexusTheme.danger) }
+                    if busy { ProgressView("Sending highlight") }
+                    Button("Send highlight", action: send).buttonStyle(.borderedProminent)
+                        .disabled(!FirebaseIdentityService.validUID(target) || target == model.account.identity?.userID)
+                }
             }
-            if let notice { Text(notice) }
-        }.disabled(busy).navigationTitle("Share highlight")
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .disabled(busy).navigationTitle("Share to Inbox")
+        .task {
+            let author = UUID(uuidString: clip.id) == nil ? nil : clip.creator
+            do { recipients = try await service.recipients(creator: author) }
+            catch { if !Task.isCancelled { notice = "Couldn’t load recent chats. Enter a player ID to continue." } }
+        }
+    }
+
+    private func send() {
+        guard !busy, sentTo == nil else { return }
+        let recipient = target
+        busy = true; notice = nil
+        Task {
+            defer { busy = false }
+            do {
+                try await service.share(clip, to: recipient, requestID: requestID)
+                sentTo = recipient
+            } catch CaseServiceIssue.denied { notice = "This player can’t receive the highlight. Check the account and message permissions." }
+            catch { notice = error.localizedDescription }
+        }
     }
 }
 
