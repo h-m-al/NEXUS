@@ -60,6 +60,33 @@ struct PrivatePreferencesJourneyTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["NEXUS_TEST_EMULATORS"] == "1"))
+    func privateProfileEditsChangeSquadOrderAndReasonsAndOptOutRestoresTheCatalog() async throws {
+        let account = FirebaseIdentityService(configuration: .emulator)
+        let owner = try await account.register(email: UUID().uuidString + "@example.test", password: UUID().uuidString)
+        let settings = FirebasePrivatePreferences(account: account), cards = FirebaseGamerCards(account: account)
+        let defaults = try await settings.load()
+        #expect(try await settings.squadProfile(for: defaults) == nil)
+        var card = GamerCard(handle: "RankedPlayer", bio: "", rank: "Platinum", language: "Arabic", style: "Competitive")
+        try await cards.save(card, share: false, previous: nil, preferences: defaults)
+        func matches() async throws -> [LobbyMatch] {
+            let saved = try await settings.load()
+            let profile = try await settings.squadProfile(for: saved)
+            return LobbyMatch.catalog(using: saved.squad.matching(profile: profile))
+        }
+        let first = try #require(try await matches().first)
+        #expect(first.id == "val-retakes")
+        #expect(first.reasons == ["Arabic language","Platinum rank","Competitive play"])
+        card.rank = "Bronze"; card.language = "French"; card.style = "Casual"
+        try await cards.save(card, share: false, previous: try await cards.read(owner.userID),
+                             preferences: try await settings.load())
+        #expect(try await matches().first?.id == "apex-route")
+        _ = try await settings.save(SquadPreferences(personalized: false), basedOn: try await settings.load())
+        let plain = try await matches()
+        #expect(plain.map(\.id) == GameLobby.samples.map(\.id))
+        #expect(plain.allSatisfy { $0.reasons.isEmpty })
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["NEXUS_TEST_EMULATORS"] == "1"))
     func emulatorRestoresRecommendationsAndIsolatesTwoSignedInPlayers() async throws {
         let email = "prefs-\(UUID().uuidString)@example.test"
         let secret = UUID().uuidString

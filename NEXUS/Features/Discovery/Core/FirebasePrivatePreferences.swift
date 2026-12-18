@@ -11,7 +11,12 @@ nonisolated struct SquadPreferences: Equatable {
     var favouriteGame: String?
 
     var matching: NexusPreferences {
-        NexusPreferences(enabled: personalized, games: favouriteGame.map { [$0] } ?? [])
+        matching(profile: nil)
+    }
+
+    func matching(profile: GamerCard?) -> NexusPreferences {
+        NexusPreferences(enabled: personalized, games: favouriteGame.map { [$0] } ?? [],
+                         rank: profile?.rank, language: profile?.language, style: profile?.style)
     }
 }
 
@@ -45,6 +50,12 @@ struct FirebasePrivatePreferences {
         let (data, status) = try await account.authorized(URLRequest(url: documentURL(uid)))
         if status == 404 { return PrivatePreferencesRecord(uid: uid, version: nil) }
         return try record(uid: uid, data: data, status: status)
+    }
+
+    func squadProfile(for record: PrivatePreferencesRecord) async throws -> GamerCard? {
+        guard record.uid == account.identity?.userID else { throw IdentityIssue.signInAgain }
+        guard record.squad.personalized else { return nil }
+        return try await FirebaseGamerCards(account: account).read(record.uid)?.card
     }
 
     func save(_ edits: SquadPreferences, basedOn previous: PrivatePreferencesRecord) async throws -> PrivatePreferencesRecord {

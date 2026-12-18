@@ -8,6 +8,7 @@ struct FirebasePreferencesForm: View {
     @State private var selectedSquad: GameLobby?
     @State private var saved: PrivatePreferencesRecord?
     @State private var draft = SquadPreferences()
+    @State private var profile: GamerCard?
 
     var body: some View {
         Section(showSettings ? "Profile & privacy" : "Squad finder") {
@@ -22,7 +23,7 @@ struct FirebasePreferencesForm: View {
                 Button("Save preferences") {
                     model.perform {
                         let result = try await FirebasePrivatePreferences(account: model.account).save(draft, basedOn: saved)
-                        apply(result)
+                        try await apply(result)
                         return "Squad preferences saved."
                     }
                 }.disabled(saved.squad == draft)
@@ -36,7 +37,7 @@ struct FirebasePreferencesForm: View {
                 .id(selectedSquad.id)
         } else if let saved {
             Section {
-                ForEach(LobbyMatch.catalog(using: saved.squad.matching)) { match in
+                ForEach(LobbyMatch.catalog(using: saved.squad.matching(profile: profile))) { match in
                     Button {
                         selectedSquad = match.lobby
                     } label: {
@@ -58,13 +59,15 @@ struct FirebasePreferencesForm: View {
     private func reload() {
         model.perform {
             let result = try await FirebasePrivatePreferences(account: model.account).load()
-            apply(result)
+            try await apply(result)
             return nil
         }
     }
 
-    private func apply(_ result: PrivatePreferencesRecord) {
+    private func apply(_ result: PrivatePreferencesRecord) async throws {
         saved = result
         draft = result.squad
+        profile = nil
+        profile = try await FirebasePrivatePreferences(account: model.account).squadProfile(for: result)
     }
 }
