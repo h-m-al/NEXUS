@@ -1,5 +1,7 @@
 # Sprint 3 development session
 
+This record describes the baseline at `98b3d08`. The [Sprint 3 morning report](SPRINT3_MORNING_REPORT.md) covers the subsequent voice implementation, messaging changes and simulator build handoff.
+
 Branch `sprint3/almeshari-work` continued from `4f2d094`. The feature implementation and integrated tests below ran at `e81dc2f`. The [team roadmap](FOUR_SPRINT_ROADMAP.md) identifies 13 features. The course assessment brief, the final team handover, the submitted Section 04 Group 04 Figma prototype and its design PDF informed the work. The connected workspace uses the team's SwiftUI tabs, colors, catalog and matching rules.
 
 ## What works in the local Firebase environment

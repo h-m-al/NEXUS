@@ -1,4 +1,4 @@
-# Build and run the Sprint 2 simulator application
+# Build and run the NEXUS simulator application
 
 Use the shared NEXUS scheme in `NEXUS.xcodeproj`, bundle ID `BP.NEXUS.Sprint2` and iOS/iPadOS 26 or newer. Use a full Xcode installation compatible with this project’s Xcode 27 format. Native package resolution downloads the pinned Firebase SDK. Windows logic tests do not establish native availability.
 
@@ -12,9 +12,9 @@ python3 scripts/verify_simulator.py <IPHONE-UDID> <IPAD-UDID> --package
 
 Replace both placeholders with actual UDIDs. The script checks that the devices are available and of the requested type, runs Swift tests, builds the unsigned arm64 simulator application, inspects its identity, minimum OS, resources, privacy manifest and Mach-O platform, installs and launches the same bundle on both devices, and produces a ZIP and SHA-256 under the ignored `build/` directory. A launch command alone proves neither a full walkthrough nor accessibility. Capture evidence only after navigating the actual running build. Use `xcrun simctl io <UDID> screenshot <path.png>` and record device, runtime, SHA and scenario.
 
-## Existing GitHub workflow adapted for Sprint 2
+## Simulator build workflow
 
-On the individual branch the simulator workflow accepts a push to `sprint2/almeshari-moderation` or `sprint2/integration` with `[ios-build]` in the tip commit message. The delivered integration snapshot keeps its original filter. Manual dispatch requires the workflow to exist on the default branch. Select the personal revision for the individual submission.
+The simulator workflow accepts a push to `sprint3/almeshari-work`, `sprint2/almeshari-moderation` or `sprint2/integration` with `[ios-build]` in the tip commit message. Manual dispatch requires the workflow to exist on the default branch. Select the personal revision for the individual submission.
 
 The standard `xcode-27` runner is used. For a private repository, the owner verifies sufficient included Actions minutes and artifact storage, keeps additional spending disabled, then sets the Actions repository variable `NEXUS_FREE_IOS_BUILD=true` before the marked push. A missing confirmation skips the job. Remove the variable when the build is finished. [GitHub-hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 

@@ -1,4 +1,4 @@
-name: NEXUS Sprint 2 simulator build
+name: NEXUS iOS simulator build
 
 # Preparing this file locally does not start a build.
 # First run: after owner approval, push this branch with [ios-build] in
@@ -9,6 +9,7 @@ on:
     branches:
       - sprint2/integration
       - sprint2/almeshari-moderation
+      - sprint3/almeshari-work
   workflow_dispatch:
 
 permissions:
@@ -21,7 +22,8 @@ concurrency:
 jobs:
   simulator:
     if: >-
-      (github.ref == 'refs/heads/sprint2/integration' || github.ref == 'refs/heads/sprint2/almeshari-moderation') &&
+      (github.ref == 'refs/heads/sprint2/integration' || github.ref == 'refs/heads/sprint2/almeshari-moderation' ||
+       github.ref == 'refs/heads/sprint3/almeshari-work') &&
       (github.event.repository.private == false || vars.NEXUS_FREE_IOS_BUILD == 'true') &&
       (github.event_name == 'workflow_dispatch' ||
        contains(github.event.head_commit.message, '[ios-build]'))
