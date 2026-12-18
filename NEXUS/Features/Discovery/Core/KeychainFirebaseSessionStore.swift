@@ -1,27 +1,40 @@
-#if canImport(Security)
 import Foundation
+#if canImport(Security)
 import Security
+#endif
 
 @MainActor
-struct KeychainFirebaseSessionStore: FirebaseSessionStore {
+struct KeychainFirebaseSessionStore {
     private let scope: String
     private let service: String
+    private let defaults: UserDefaults
 
-    init(configuration: FirebaseConfiguration) {
+    init(configuration: FirebaseConfiguration, service: String = (Bundle.main.bundleIdentifier ?? "NEXUS") + ".firebase-session.v1",
+         defaults: UserDefaults = .standard) {
         scope = (configuration.isEmulator ? "emulator." : "project.") + configuration.projectID
-        service = (Bundle.main.bundleIdentifier ?? "NEXUS") + ".firebase-session.v1"
+        self.service = service
+        self.defaults = defaults
     }
 
+    // An installation must have successfully saved this session. Keychain items can outlive an app uninstall.
+    var allowsRestore: Bool {
+        get { defaults.bool(forKey: service + "." + scope + ".allowRestore") }
+        nonmutating set {
+            let key = service + "." + scope + ".allowRestore"
+            if newValue { defaults.set(true, forKey: key) } else { defaults.removeObject(forKey: key) }
+        }
+    }
+}
+
+#if canImport(Security)
+extension KeychainFirebaseSessionStore: FirebaseSessionStore {
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
          kSecAttrAccount as String: scope, kSecAttrSynchronizable as String: false]
     }
 
-    // This nonsecret marker also prevents restoration after a sign-out while Keychain is locked.
-    private var signOutKey: String { service + "." + scope + ".signedOut" }
-
     func load() throws -> SavedFirebaseSession? {
-        guard !UserDefaults.standard.bool(forKey: signOutKey) else { return nil }
+        guard allowsRestore else { return nil }
         var lookup = query
         lookup[kSecReturnData as String] = true
         lookup[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -44,15 +57,15 @@ struct KeychainFirebaseSessionStore: FirebaseSessionStore {
             status = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw StoreError.unavailable }
-        UserDefaults.standard.removeObject(forKey: signOutKey)
+        allowsRestore = true
     }
 
     func clear() {
-        UserDefaults.standard.set(true, forKey: signOutKey)
+        allowsRestore = false
         _ = SecItemDelete(query as CFDictionary)
     }
 
-    private enum StoreError: LocalizedError {
+    nonisolated private enum StoreError: LocalizedError {
         case unavailable
         var errorDescription: String? { "Unlock your device and retry saved sign-in." }
     }
