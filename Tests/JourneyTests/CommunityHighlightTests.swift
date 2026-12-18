@@ -75,8 +75,23 @@ struct CommunityHighlightTests {
         #expect(try await feed.comments(key).first?.body == "Nice retake")
         let thread = try await inbox.page(peer: readerID)
         #expect(thread.contains { SharedHighlight.id(in: $0.body) == key })
-        try await feed.remove(comment: comment.uuidString.lowercased(), clip: key)
+        let report = FirebaseCaseService(account: author)
+        let moderator = FirebaseCaseService(account: reviewer)
+        let commentReport = UUID()
+        try await report.submitReport(id: commentReport, subject: "comment/" + key + "/" + comment.uuidString.lowercased(),
+                                      reason: "Review this comment", evidence: "Comment in the clip discussion", reportedUID: readerID)
+        let flagged = try await moderator.record(.reports, id: commentReport.uuidString)
+        #expect(try await moderator.review(flagged, decision: "removed", note: "Comment removed after review.") == "removed")
         #expect(try await creator.comments(key).isEmpty)
+        #expect(try await report.record(.reports, id: commentReport.uuidString).status == "removed")
+        let clipReport = UUID()
+        try await FirebaseCaseService(account: reader).submitReport(id: clipReport, subject: key, reason: "Review clip",
+                                                                   evidence: "The submitted MP4", reportedUID: authorID)
+        let target = try await moderator.record(.reports, id: clipReport.uuidString)
+        #expect(try await moderator.review(target, decision: "removed", note: "Clip removed after review.") == "removed")
+        #expect(try await !feed.approved().contains { $0.id == key })
+        await #expect(throws: CaseServiceIssue.denied) { _ = try await reader.highlightMedia(id: id) }
+        #expect(try await creator.clip(key).status == "removed")
 
         let locked = UUID()
         try await creator.submit(id: locked, title: "Closed discussion", game: "MW4", allowComments: false, bytes: data)

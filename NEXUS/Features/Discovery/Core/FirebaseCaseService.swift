@@ -8,15 +8,16 @@ nonisolated enum CaseCollection: String, CaseIterable, Identifiable, Sendable {
     var id: Self { self }
     var title: String { self == .reports ? "Reports" : "Coach applications" }
     var ownerField: String { self == .reports ? "reporterUID" : "applicantUID" }
-    var statuses: [ReviewStatus] { self == .reports ? [.pending, .actioned, .dismissed, .suspended, .elapsed] : [.pending, .approved, .rejected] }
+    var statuses: [ReviewStatus] { self == .reports ? [.pending, .actioned, .dismissed, .suspended, .elapsed, .removed] : [.pending, .approved, .rejected] }
     var decisions: [String] { statuses.filter { $0 != .pending && $0 != .elapsed }.map(\.rawValue) }
 }
 
 nonisolated enum ReviewStatus: String, Identifiable, Sendable {
-    case pending, actioned, dismissed, approved, rejected, suspended, elapsed
+    case pending, actioned, dismissed, approved, rejected, suspended, elapsed, removed
     var id: Self { self }
     var label: String {
         switch self {
+        case .removed: "Content removed"
         case .actioned: "Action taken"
         case .suspended: "Lounge suspension (7 days)"
         case .elapsed: "Suspension window elapsed unconfirmed"
@@ -52,10 +53,22 @@ nonisolated struct ConnectedCase: Identifiable, Equatable, Sendable {
 
     var suspensionEndsAt: Date? { suspensionRequestedAt?.addingTimeInterval(7 * 24 * 60 * 60) }
 
+    var removalPath: String? {
+        guard collection == .reports, reportedUID != nil else { return nil }
+        if UUID(uuidString: subject)?.uuidString.lowercased() == subject { return "communityHighlights/" + subject }
+        let parts = subject.components(separatedBy: "/")
+        if parts.count == 3, parts[0] == "comment",
+           parts[1].range(of: #"^[a-z0-9-]{1,64}$"#, options: .regularExpression) != nil,
+           UUID(uuidString: parts[2])?.uuidString.lowercased() == parts[2] {
+            return "highlightDiscussions/" + parts[1] + "/comments/" + parts[2]
+        }
+        return nil
+    }
+
     func decisions(for reviewer: String) -> [String] {
         guard status == "pending", reviewer != owner, reviewer != reportedUID else { return [] }
         if suspensionRequestedAt != nil { return ["suspended"] }
-        return collection.decisions.filter { $0 != "suspended" || reportedUID != nil }
+        return collection.decisions.filter { ($0 != "suspended" || reportedUID != nil) && ($0 != "removed" || removalPath != nil) }
     }
 }
 
@@ -237,7 +250,26 @@ struct FirebaseCaseService {
             return try await suspend(item, reviewer: identity.userID, note: note)
         }
         let fields = try ["status": decision, "reviewedBy": identity.userID, "reviewNote": clean(note, limit: 500, title: "Review note")]
-        try await updateCase(item, fields: fields, timestamp: "reviewedAt")
+        if decision == "removed", let path = item.removalPath {
+            let target = configuration.firestoreURL.appendingPathComponent(path)
+            let document = try decode(WireDocument.self, data: try await send(URLRequest(url: target)))
+            let clip = path.hasPrefix("communityHighlights/")
+            guard document.name == documentPrefix + path,
+                  document.fields[clip ? "ownerUID" : "authorUID"]?.stringValue == item.reportedUID,
+                  !clip || document.fields["status"]?.stringValue == "approved" else {
+                throw CaseServiceIssue.invalidInput("The reported item or its author changed. Refresh before deciding.")
+            }
+            var change: [String: Any]
+            if clip {
+                change = ["update": ["name": document.name, "fields": ["status": ["stringValue": "removed"],
+                          "removalReport": ["stringValue": item.id]]], "updateMask": ["fieldPaths": ["status","removalReport"]]]
+            } else { change = ["delete": document.name] }
+            change["currentDocument"] = ["updateTime": document.updateTime]
+            var receipt = makeWrite(item.collection, id: item.id, fields: fields, timestamp: "reviewedAt")
+            receipt["updateMask"] = ["fieldPaths": Array(fields.keys)]
+            receipt["currentDocument"] = ["updateTime": item.version]
+            try await commit(receipt, additional: [change])
+        } else { try await updateCase(item, fields: fields, timestamp: "reviewedAt") }
         return decision
     }
 
@@ -318,12 +350,12 @@ struct FirebaseCaseService {
          "updateTransforms": [["fieldPath": timestamp, "setToServerValue": "REQUEST_TIME"]]]
     }
 
-    private func commit(_ write: [String: Any]) async throws {
+    private func commit(_ write: [String: Any], additional: [[String:Any]] = []) async throws {
         let url = URL(string: configuration.firestoreURL.absoluteString + ":commit")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["writes": [write]])
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["writes": [write] + additional])
         let data = try await send(request)
         struct Reply: Decodable { let commitTime: String }
         guard try !decode(Reply.self, data: data).commitTime.isEmpty else { throw CaseServiceIssue.invalidResponse }

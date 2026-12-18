@@ -538,7 +538,7 @@ private struct FirebaseReviewerQueue: View {
                         Section("Decision") {
                             Picker("Outcome", selection: $decision) {
                                 ForEach(item.decisions(for: reviewer), id: \.self) { outcome in
-                                    Text(ReviewStatus(rawValue: outcome)?.label ?? outcome).tag(outcome)
+                                    Text(outcome == "removed" ? "Remove reported content" : (ReviewStatus(rawValue: outcome)?.label ?? outcome)).tag(outcome)
                                 }
                             }
                             TextField("Reason for the decision", text: $note, axis: .vertical).lineLimit(2...5)
