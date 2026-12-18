@@ -145,7 +145,7 @@ struct CommunityClipComposer: View {
         Form {
             Section("New highlight") {
                 PhotosPicker("Choose from Photos", selection: $libraryItem, matching: .videos)
-                Button("Choose MP4 from Files") { picking = true }
+                Button("Choose MP4 from Files") { picking = true }.disabled(readingLibrary)
                 if service.account.configuration.isEmulator {
                     Menu("Choose a sample clip") {
                         ForEach(LocalHighlightRepository.catalog) { clip in
@@ -166,6 +166,10 @@ struct CommunityClipComposer: View {
                     TextField("Public lounge you joined", text: $room).autocorrectionDisabled().textInputAutocapitalization(.never)
                         .disabled(resuming || submitted)
                 }
+            }
+            if resuming || submitted {
+                Text("Your caption and settings are saved. Select the original video again to retry this upload.")
+                    .font(.callout).foregroundStyle(NexusTheme.secondary)
             }
             if let errorText { Text(errorText).foregroundStyle(NexusTheme.danger) }
             if busy { ProgressView("Sending clip") }
@@ -204,6 +208,8 @@ struct CommunityClipComposer: View {
         .fileImporter(isPresented: $picking, allowedContentTypes: [.mpeg4Movie]) { result in
             do {
                 let url = try result.get()
+                // Never submit an earlier choice after a replacement failed to open.
+                libraryItem = nil; bytes = nil; name = ""
                 let granted = url.startAccessingSecurityScopedResource()
                 defer { if granted { url.stopAccessingSecurityScopedResource() } }
                 let handle = try FileHandle(forReadingFrom: url)
@@ -217,6 +223,7 @@ struct CommunityClipComposer: View {
         }
     }
     private func chooseSample(_ clip: GamingHighlight) {
+        libraryItem = nil; bytes = nil; name = ""
         let url = Bundle.main.url(forResource: clip.id, withExtension: "mp4")
             ?? Bundle.main.url(forResource: clip.id, withExtension: "mp4", subdirectory: "Media")
         guard let url, let file = try? Data(contentsOf: url) else {
@@ -238,6 +245,8 @@ struct CommunityClipReview: View {
     @State private var loaded = false
     @State private var busy = false
     @State private var notice: String?
+    @State private var decisionCount = 0
+    @State private var rejection: CommunityHighlight?
     @State private var playing: String?
     @State private var playable: String?
     @State private var muted = true
@@ -259,12 +268,19 @@ struct CommunityClipReview: View {
                     } else { Button("Preview clip") { playable = nil; playing = clip.id } }
                     if clip.owner != service.account.identity?.userID {
                         Button("Approve clip") { act(clip, approve: true) }.disabled(playable != clip.id)
-                        Button("Reject clip", role: .destructive) { act(clip, approve: false) }
+                        Button("Reject clip", role: .destructive) { rejection = clip }
                     } else { Text("Another moderator must review your clip.").font(.caption) }
                 }
             }
             Button("Refresh clips") { Task { await reload() } }
         }.navigationTitle("Review clips").disabled(busy).task { await reload() }
+        .sensoryFeedback(.success, trigger: decisionCount)
+        .confirmationDialog("Reject this clip?", isPresented: Binding(
+            get: { rejection != nil }, set: { if !$0 { rejection = nil } }), titleVisibility: .visible,
+            presenting: rejection) { clip in
+                Button("Reject clip", role: .destructive) { act(clip, approve: false) }
+                Button("Cancel", role: .cancel) {}
+            } message: { clip in Text("The creator will see that “" + clip.title + "” was rejected.") }
     }
 
     private func reload() async {
@@ -278,7 +294,9 @@ struct CommunityClipReview: View {
         Task {
             do {
                 try await service.decide(clip, approve: approve)
-                playing = nil; notice = approve ? "Clip published." : "Clip rejected."
+                decisionCount += 1
+                clips.removeAll { $0.id == clip.id }
+                playing = nil; playable = nil; notice = approve ? "Clip published." : "Clip rejected."
                 await reload()
             } catch { notice = error.localizedDescription }
             busy = false

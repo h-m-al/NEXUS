@@ -109,13 +109,17 @@ struct FirebaseCommunityHighlights {
             let existing = try await clip(key)
             guard existing.owner == owner, existing.title == caption, existing.game == game,
                   existing.allowComments == allowComments, existing.lounge == lounge else { throw CaseServiceIssue.conflict }
-            if existing.status != "draft" { return }
+            switch existing.status {
+            case "draft": break
+            case "pending", "approved": return
+            default: throw CaseServiceIssue.invalidInput("This upload was already reviewed. Start a new highlight to submit another clip.")
+            }
         }
         _ = try await account.highlightMedia(id: id, bytes: bytes)
         do { try await write(path: path, strings: ["status":"pending"]) }
         catch {
             guard let state = try? await clip(key), state.owner == owner,
-                  ["pending","approved","rejected"].contains(state.status) else { throw error }
+                  ["pending","approved"].contains(state.status) else { throw error }
         }
     }
 

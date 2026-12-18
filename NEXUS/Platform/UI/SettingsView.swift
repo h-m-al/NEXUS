@@ -52,9 +52,9 @@ struct NexusSettingsView: View {
                 NavigationLink("Usage data") { AnalyticsPrivacyView() }
                 NavigationLink("About NEXUS") {
                     List {
-                        LabeledContent("Product", value: "NEXUS Sprint 2")
+                        LabeledContent("Product", value: "NEXUS")
                         LabeledContent("Mode", value: "On-device demonstration")
-                        Text("Game discovery, squads and coaching for the Bahrain Polytechnic IT8108 project. Demo records stay on the device. Connected features and optional usage data have separate controls.")
+                        Text("Demo profiles, squads and sessions stay on this device. Sign in with an online account to play with other people.")
                     }.navigationTitle("About NEXUS")
                 }
                 Button("Restore default preferences", role: .destructive) { confirmation = .reset }

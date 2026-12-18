@@ -143,5 +143,9 @@ struct CommunityHighlightTests {
         try await review.decide(try await review.clip(denied.uuidString.lowercased()), approve: false)
         #expect(try await creator.clip(denied.uuidString.lowercased()).status == "rejected")
         await #expect(throws: CaseServiceIssue.denied) { _ = try await reader.highlightMedia(id: denied) }
+        await #expect(throws: CaseServiceIssue.self) {
+            try await creator.submit(id: denied, title: "Unreleased", game: "MW4", allowComments: true, bytes: data)
+        }
+        #expect(try await creator.clip(denied.uuidString.lowercased()).status == "rejected")
     }
 }

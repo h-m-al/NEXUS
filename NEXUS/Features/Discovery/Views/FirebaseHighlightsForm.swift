@@ -18,6 +18,7 @@ struct FirebaseHighlightsForm: View {
     @State private var loading = false
     @State private var loadIssue: String?
     @State private var submitted = false
+    @State private var refreshToken = UUID()
     @State private var pendingReaction: String?
     @State private var reactionError: String?
     @State private var feedback = 0
@@ -33,14 +34,11 @@ struct FirebaseHighlightsForm: View {
 
     var body: some View {
         Section {
-            HStack {
-                NavigationLink { CommunityClipComposer(service: service, completed: afterUpload) } label: {
-                    Label("Upload clip", systemImage: "square.and.arrow.up").font(.headline)
-                }
-                Spacer()
-                Button("Refresh highlights", systemImage: "arrow.clockwise", action: reload).labelStyle(.iconOnly)
-                    .frame(minWidth: 44, minHeight: 44)
-            }.buttonStyle(.borderless)
+            NavigationLink { CommunityClipComposer(service: service, completed: afterUpload) } label: {
+                Label("Upload clip", systemImage: "square.and.arrow.up").font(.headline)
+            }
+            Button("Refresh highlights", systemImage: "arrow.clockwise", action: reload)
+                .disabled(loading || pendingReaction != nil)
             Picker("Show highlights", selection: $savedOnly) {
                 Text("For you").tag(false)
                 Text("Bookmarks").tag(true)
@@ -74,7 +72,26 @@ struct FirebaseHighlightsForm: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { destination = nil } } }
             }
         }
-        .task { if !loaded { reload() } }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            if !loaded { reload() }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                guard loaded, !loading, destination == nil, pendingReaction == nil, playingID == nil else { continue }
+                let token = refreshToken
+                do {
+                    let next = try await service.approved()
+                    let mine = try await service.mine()
+                    guard !Task.isCancelled, token == refreshToken, playingID == nil else { continue }
+                    if next != published { published = next }
+                    if mine != uploads { uploads = mine }
+                    if !mine.contains(where: { $0.status == "pending" }) { submitted = false }
+                    loadIssue = nil
+                } catch {
+                    if !Task.isCancelled && token == refreshToken { loadIssue = "Couldn’t refresh clips. Check your connection." }
+                }
+            }
+        }
         .onChange(of: defaultMute, initial: true) { _, value in muted = value }
         .sensoryFeedback(.success, trigger: feedback)
         .onChange(of: scenePhase) { _, phase in
@@ -195,6 +212,7 @@ struct FirebaseHighlightsForm: View {
 
     private func reload() {
         guard !loading, pendingReaction == nil else { return }
+        refreshToken = UUID()
         loading = true; loadIssue = nil
         Task {
             defer { loading = false }
