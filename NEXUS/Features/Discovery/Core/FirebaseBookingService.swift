@@ -123,6 +123,9 @@ struct FirebaseBookingService {
         let id: String
         let start: Date
         let minutes: Int
+        var version: String? = nil
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && lhs.start == rhs.start && lhs.minutes == rhs.minutes }
     }
 
     struct Draft {
@@ -204,7 +207,7 @@ struct FirebaseBookingService {
             guard let raw = doc.fields["startEpoch"]?.integerValue, let start = Int(raw),
                   let length = doc.fields["minutes"]?.integerValue, let minutes = Int(length),
                   [30, 45, 60].contains(minutes), doc.id == raw else { throw BookingServiceIssue.invalidResponse }
-            return Opening(id: doc.id, start: Date(timeIntervalSince1970: Double(start)), minutes: minutes)
+            return Opening(id: doc.id, start: Date(timeIntervalSince1970: Double(start)), minutes: minutes, version: doc.updateTime)
         }.filter { $0.start > Date() }.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
         var available: [Opening] = []
         for opening in candidates {
@@ -241,6 +244,10 @@ struct FirebaseBookingService {
     }
 
     func publish(start: Date, minutes: Int) async throws {
+        try await commit([openingWrite(start: start, minutes: minutes)])
+    }
+
+    private func openingWrite(start: Date, minutes: Int) throws -> [String: Any] {
         guard let coach = account.identity, coach.isCoach else { throw BookingServiceIssue.denied }
         let seconds = start.timeIntervalSince1970
         guard seconds.isFinite, seconds > Date.now.timeIntervalSince1970, seconds < Double(Int.max - 3600),
@@ -249,16 +256,31 @@ struct FirebaseBookingService {
         }
         let epoch = Int(seconds)
         let path = "coachDirectory/\(coach.userID)/openings/\(epoch)"
-        try await commit([["update": ["name": documentPrefix + path,
+        return ["update": ["name": documentPrefix + path,
             "fields": ["startEpoch": ["integerValue": String(epoch)], "minutes": ["integerValue": String(minutes)],
-                       "available": ["booleanValue": true]]], "currentDocument": ["exists": false]]])
+                       "available": ["booleanValue": true]]], "currentDocument": ["exists": false]]
+    }
+
+    func editOpening(_ original: Opening, start: Date, minutes: Int) async throws {
+        guard let coach = account.identity, coach.isCoach, let version = original.version,
+              FirebaseIdentityService.validUID(original.id) else { throw BookingServiceIssue.denied }
+        let create = try openingWrite(start: start, minutes: minutes)
+        let old = documentPrefix + "coachDirectory/\(coach.userID)/openings/\(original.id)"
+        if start == original.start {
+            try await commit([["update": ["name": old, "fields": ["minutes": ["integerValue": String(minutes)]]],
+                               "updateMask": ["fieldPaths": ["minutes"]], "currentDocument": ["updateTime": version]]])
+        } else {
+            try await commit([["delete": old, "currentDocument": ["updateTime": version]], create])
+        }
     }
 
     func withdraw(opening: Opening) async throws {
         guard let coach = account.identity, coach.isCoach, FirebaseIdentityService.validUID(opening.id) else {
             throw BookingServiceIssue.denied
         }
-        try await commit([["delete": documentPrefix + "coachDirectory/\(coach.userID)/openings/\(opening.id)"]])
+        var write: [String: Any] = ["delete": documentPrefix + "coachDirectory/\(coach.userID)/openings/\(opening.id)"]
+        if let version = opening.version { write["currentDocument"] = ["updateTime": version] }
+        try await commit([write])
     }
 
     func sessions(asCoach: Bool) async throws -> [ConnectedBooking] {
@@ -268,7 +290,7 @@ struct FirebaseBookingService {
             .sorted { ($0.startEpoch, $0.id) < ($1.startEpoch, $1.id) }
     }
 
-    enum Action: String { case confirm = "confirmed", cancel = "cancelled", complete = "completed" }
+    enum Action: String { case confirm = "confirmed", decline = "declined", cancel = "cancelled", complete = "completed" }
 
     func change(_ booking: ConnectedBooking, to action: Action) async throws -> ConnectedBooking {
         guard let actor = account.identity, actor.userID == booking.playerUID || actor.userID == booking.coachUID,
@@ -280,7 +302,7 @@ struct FirebaseBookingService {
             "updateMask": ["fieldPaths": ["status"]], "currentDocument": booking.version.map { ["updateTime": $0] as [String: Any] } ?? ["exists": true],
             "updateTransforms": [["fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"]]
         ]]
-        if action == .cancel {
+        if action == .cancel || action == .decline {
             writes.append(markOpening(coach: booking.coachUID, slot: booking.slotID, available: true))
             for index in 0..<(booking.minutes / 15) {
                 let bucket = booking.startEpoch + index * 900

@@ -84,7 +84,7 @@ service cloud.firestore {
     }
     function cancelled(id) {
       let b = getAfter(/databases/$(database)/documents/bookings/$(id)).data;
-      return b.status == 'cancelled' && b.updatedAt == request.time && participant(b);
+      return b.status in ['cancelled','declined'] && b.updatedAt == request.time && participant(b);
     }
     function freed(b, epoch) {
       return !existsAfter(/databases/$(database)/documents/participantLocks/$(b.coachUID + '__' + string(epoch)))
@@ -137,7 +137,8 @@ service cloud.firestore {
                && old.startEpoch * 1000 > request.time.toMillis() && verifiedCoach(old.coachUID))
               || (old.status == 'confirmed' && next.status == 'completed' && verifiedCoach(old.coachUID)
                   && (old.startEpoch + old.minutes * 60) * 1000 <= request.time.toMillis())
-              || (old.status in ['requested','confirmed'] && next.status == 'cancelled'
+              || (((old.status in ['requested','confirmed'] && next.status == 'cancelled')
+                   || (old.status == 'requested' && next.status == 'declined' && verifiedCoach(old.coachUID)))
                   && old.startEpoch * 1000 > request.time.toMillis()
                   && getAfter(openingPath(old)).data.available == true
                   && freed(old, old.startEpoch) && freed(old, old.startEpoch + 900)
@@ -437,7 +438,7 @@ service cloud.firestore {
           let b = getAfter(/databases/$(database)/documents/bookings/$(lock.bookingID)).data;
           return resource.data.available == false && request.resource.data.available == true
               && b.coachUID == id && participant(b)
-              && ((b.slotID == slot && b.status == 'cancelled' && b.updatedAt == request.time)
+              && ((b.slotID == slot && b.status in ['cancelled','declined'] && b.updatedAt == request.time)
                   || (!('previousStart' in b)
                       && get(/databases/$(database)/documents/bookings/$(lock.bookingID)).data.previousStart == resource.data.startEpoch));
         }
@@ -449,6 +450,9 @@ service cloud.firestore {
             && request.resource.data.available == true;
         allow update: if signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['available'])
             && (claimed() || released());
+        allow update: if verifiedCoach(id) && resource.data.available == true && validSlotStart(resource.data.startEpoch)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['minutes'])
+            && request.resource.data.minutes in [30,45,60];
         allow delete: if verifiedCoach(id) && resource.data.available == true;
       }
     }

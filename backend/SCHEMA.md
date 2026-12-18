@@ -30,6 +30,8 @@ Creation accepts the listed fields, including the optional reported player ID. A
 
 A published, verified coach can set their public coaching offer and hourly BD rate. A new booking stores that rate and the price for the selected duration in whole fils, rounded down. If the price changed, the player must review the updated quote. Earlier bookings with no published rate keep their original unpriced state. Later offer edits do not change an agreed rate. The studio’s completed session value totals actual quoted, completed bookings.
 
+The verified coach can edit the duration or start of an unreserved opening with a version check. Changing the start replaces the opening atomically. Declining a pending request records the coach’s decision and releases both calendars.
+
 Either participant can move a future requested or confirmed session to a published opening of the same coach. A player’s change returns to coach confirmation. A verified assigned coach’s change is confirmed immediately. Both calendars and the practice plan keep the same booking ID. If the new opening has gone, the original remains booked. Moving takes two atomic commits. The first claims the new quarters and changes the shared time. The second releases only the earlier quarters outside the new session. After an interruption, either participant can finish that release from the session row. A stale action cannot cancel a newer time.
 
 ### Retained booking fixtures

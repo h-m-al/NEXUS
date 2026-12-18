@@ -88,7 +88,10 @@ struct FirebaseBookingSmoke {
             try check(replacement.booking.focus == staleDraft.focus && staleDraft.requestID != originalID,
                       "The other player can book an alternative as a separate request")
             _ = try await other.change(replacement.booking, to: .cancel)
-            try await coach.withdraw(opening: available)
+            guard let released = try await coach.openings(coach: uid).first(where: { $0.id == available.id }) else {
+                throw CheckFailed(description: "Released opening missing")
+            }
+            try await coach.withdraw(opening: released)
         }
         let cancelled = try await player.change(accepted, to: .cancel)
         let reopened = try await other.openings(coach: uid)
@@ -178,5 +181,31 @@ struct FirebaseBookingSmoke {
         let adjusted = try await player.reschedule(priced, to: shorter)
         try check(adjusted.priceFils == 4500 && adjusted.hourlyFils == 9000,
                   "Rescheduling to 30 minutes uses the agreed hourly rate on the same receipt")
+        let declined = try await coach.change(adjusted, to: .decline)
+        let playerDecision = try await player.booking(id: adjusted.id)
+        try check(declined.status == "declined" && declined == playerDecision,
+                  "A pending player sees the assigned coach's decline on the same receipt")
+        let source = try await coach.openings(coach: uid).first { $0.start == shortStart }
+        guard let source else { throw CheckFailed(description: "Declined opening was not released") }
+        try await coach.editOpening(source, start: shortStart, minutes: 60)
+        do {
+            try await coach.editOpening(source, start: shortStart, minutes: 45)
+            throw CheckFailed(description: "A stale availability edit overwrote the newer duration")
+        } catch BookingServiceIssue.slotUnavailable {}
+        guard let edited = try await player.openings(coach: uid).first(where: { $0.start == shortStart }) else {
+            throw CheckFailed(description: "Updated opening disappeared")
+        }
+        try check(edited.minutes == 60, "Published duration changes appear in the player's calendar and stale edits are refused")
+        do {
+            try await coach.editOpening(edited, start: quoteStart, minutes: 45)
+            throw CheckFailed(description: "Two published starts were overwritten")
+        } catch BookingServiceIssue.slotUnavailable {} catch BookingServiceIssue.denied {}
+        let safe = try await coach.openings(coach: uid).contains { $0.start == shortStart && $0.minutes == 60 }
+        try check(safe, "Editing into an occupied opening preserves the starting window")
+        let changedStart = shortStart.addingTimeInterval(10800)
+        try await coach.editOpening(edited, start: changedStart, minutes: 60)
+        let editedAgain = try await player.openings(coach: uid)
+        try check(!editedAgain.contains { $0.start == shortStart } && editedAgain.contains { $0.start == changedStart },
+                  "The player sees exactly the replacement published time")
     }
 }

@@ -402,3 +402,20 @@ test('verified coaches control only their own offer and booking prices match the
   assert.equal((await commitBatch(playerA, batch)).status, 200)
   assert.equal((await write('bookings/' + params.requestID, provider, { priceFils: 5000 }, { mask: ['priceFils'] })).status, 403)
 })
+
+test('only the owning verified coach edits open availability and a booked window preserves its duration', async () => {
+  const startEpoch = futureQuarterHour(430), slotID = String(startEpoch)
+  const path = 'coachDirectory/' + coach.uid + '/openings/' + slotID
+  assert.equal((await write(path, coach, { startEpoch, minutes: 45, available: true }, { exists: false })).status, 200)
+  const edit = (actor, minutes) => write(path, actor, { minutes }, { mask: ['minutes'] })
+  assert.equal((await edit(playerA, 30)).status, 403)
+  assert.equal((await edit(coach, 90)).status, 403)
+  assert.equal((await edit(coach, 60)).status, 200)
+  const id = randomUUID()
+  const params = { requestID: id, coachUID: coach.uid, playerUID: playerA.uid, slotID, startEpoch, minutes: 60, focus: 'Review' }
+  assert.equal((await commitBatch(playerA, reservationWrites(params))).status, 200)
+  assert.equal((await edit(coach, 30)).status, 403)
+  assert.equal((await erase(path, coach)).status, 403)
+  assert.equal((await write('bookings/' + id, playerA, { status: 'declined' },
+    { mask: ['status'], timestamp: 'updatedAt' })).status, 403)
+})

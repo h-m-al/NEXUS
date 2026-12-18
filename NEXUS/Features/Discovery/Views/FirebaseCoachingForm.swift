@@ -21,6 +21,8 @@ struct FirebaseCoachingForm: View {
     @State private var publishDate = Date.now.addingTimeInterval(86400)
     @State private var minutes = 45
     @State private var cancelBooking: ConnectedBooking?
+    @State private var declineBooking: ConnectedBooking?
+    @State private var editingOpening: FirebaseBookingService.Opening?
     @State private var detailBooking: ConnectedBooking?
     @State private var moving: ConnectedBooking?
     @State private var editingOffer: FirebaseBookingService.Coach?
@@ -65,6 +67,11 @@ struct FirebaseCoachingForm: View {
         .sheet(item: $editingOffer, onDismiss: { refresh() }) { listing in
             CoachingOfferEditor(service: model.bookings, original: listing)
         }
+        .confirmationDialog("Decline this request?", isPresented: Binding(
+            get: { declineBooking != nil }, set: { if !$0 { declineBooking = nil } }),
+            presenting: declineBooking) { booking in
+                Button("Decline request", role: .destructive) { change(booking, .decline) }
+            } message: { _ in Text("The player will see your decision and the time will be available again.") }
         .onAppear { refresh() }
         .onChange(of: page) { _, _ in
             loaded = false; sessions = []; openings = []; coach = nil; resetRequest(); refresh()
@@ -206,24 +213,35 @@ struct FirebaseCoachingForm: View {
             }
             let start = Date(timeIntervalSince1970: ceil(publishDate.timeIntervalSince1970 / 900) * 900)
             Text("Time zone: " + TimeZone.current.identifier).font(.footnote).foregroundStyle(.secondary)
-            Button("Publish \(start.formatted(date: .abbreviated, time: .shortened))") {
+            Button((editingOpening == nil ? "Publish " : "Save opening for ") + start.formatted(date: .abbreviated, time: .shortened)) {
                 model.perform {
-                    try await model.bookings.publish(start: start, minutes: minutes)
+                    if let editingOpening {
+                        try await model.bookings.editOpening(editingOpening, start: start, minutes: minutes)
+                        self.editingOpening = nil
+                    } else {
+                        try await model.bookings.publish(start: start, minutes: minutes)
+                    }
                     openings = try await model.bookings.openings(coach: account.userID)
-                    return "Opening published."
+                    return "Availability saved."
                 }
+            }
+            if editingOpening != nil {
+                Button("Cancel editing") { editingOpening = nil; publishDate = .now.addingTimeInterval(86400) }
             }
             ForEach(openings) { item in
                 HStack {
                     Text(slotLabel(item))
                     Spacer()
+                    Button("Edit") { editingOpening = item; publishDate = item.start; minutes = item.minutes }
+                        .buttonStyle(.borderless)
                     Button("Withdraw") {
                         model.perform {
                             try await model.bookings.withdraw(opening: item)
                             openings.removeAll { $0.id == item.id }
+                            if editingOpening?.id == item.id { editingOpening = nil }
                             return "Opening withdrawn."
                         }
-                    }
+                    }.buttonStyle(.borderless)
                 }
             }
         }
@@ -253,19 +271,23 @@ struct FirebaseCoachingForm: View {
             }
             if booking.previousStart == nil && page == .desk && booking.status == "requested" && date > .now {
                 Button("Accept request") { change(booking, .confirm) }.buttonStyle(.borderedProminent)
+                Button("Decline request", role: .destructive) { declineBooking = booking }.buttonStyle(.bordered)
             }
             if booking.previousStart == nil && page == .desk && booking.status == "confirmed" && date.addingTimeInterval(Double(booking.minutes * 60)) <= .now {
                 Button("Mark completed") { change(booking, .complete) }.buttonStyle(.bordered)
             }
             if booking.previousStart == nil && ["requested", "confirmed"].contains(booking.status) && date > .now {
                 Button("Reschedule") { moving = booking }.buttonStyle(.bordered)
-                Button("Cancel session", role: .destructive) { cancelBooking = booking }.buttonStyle(.bordered)
+                if page != .desk || booking.status == "confirmed" {
+                    Button("Cancel session", role: .destructive) { cancelBooking = booking }.buttonStyle(.bordered)
+                }
             }
         }.padding(.vertical, 4)
     }
 
     private func slotLabel(_ item: FirebaseBookingService.Opening) -> String {
-        "\(item.start.formatted(date: .abbreviated, time: .shortened)) · \(item.minutes) minutes"
+        item.start.formatted(date: .abbreviated, time: .omitted) + " · " +
+            CoachingDates.windowLabel(start: item.start, end: item.start.addingTimeInterval(Double(item.minutes * 60)), calendar: calendar)
     }
 
     private func resetRequest() {
@@ -276,7 +298,7 @@ struct FirebaseCoachingForm: View {
         model.perform {
             let saved = try await model.bookings.change(booking, to: action)
             if let index = sessions.firstIndex(where: { $0.id == saved.id }) { sessions[index] = saved }
-            if action == .cancel && page == .desk { openings = try await model.bookings.openings(coach: account.userID) }
+            if (action == .cancel || action == .decline) && page == .desk { openings = try await model.bookings.openings(coach: account.userID) }
             return "Session \(saved.status)."
         }
     }
