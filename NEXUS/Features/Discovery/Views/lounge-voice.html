@@ -10,6 +10,9 @@ body{margin:20px auto;padding:0 20px;max-width:36rem}h1{font-size:1.75rem;overfl
 small,p{line-height:1.4}.controls{justify-content:space-around}button{background:transparent;color:inherit;border:0;font:inherit;padding:4px;min-width:4rem}
 button:disabled{opacity:.55}.circle{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:#213040;margin:0 auto 6px}.circle img{width:23px;height:23px}
 #mic .circle{background:#63cdbd}#leave .circle{background:#432733}#leave{color:#ff91a4}#hint,small{color:#b2c1d0}
+dialog{width:min(80vw,21rem);box-sizing:border-box;padding:24px;background:#213040;color:#f4f7fb;border:0;border-radius:16px}
+dialog::backdrop{background:rgb(0 0 0/.7)}dialog button{display:block;width:100%;min-height:48px;margin-top:8px;font-weight:600}
+#confirmLeave{color:#ff91a4;background:#432733;border-radius:14px}dialog img{width:28px;height:28px}
 </style></head><body>
 <h1 id="room">Lounge</h1><p id="status" role="status">Connecting to voiceâ€¦</p>
 <div class="people"><div class="card"><div class="avatar" aria-hidden="true">Y</div><h3>You</h3><small id="selfState">Muted</small></div>
@@ -19,6 +22,9 @@ button:disabled{opacity:.55}.circle{display:grid;place-items:center;width:56px;h
 <div class="controls"><button id="mic" disabled><span class="circle"><img src="nexus-voice-mic-off.svg" alt=""></span><span>Unmute</span></button>
 <button id="deafen" disabled><span class="circle"><img src="nexus-voice-headphones.svg" alt=""></span><span>Deafen</span></button>
 <button id="leave"><span class="circle"><img src="nexus-voice-leave.svg" alt=""></span><span>Leave</span></button></div>
+<dialog id="leaveDialog" aria-labelledby="leaveTitle" aria-describedby="leaveDetail"><img src="nexus-voice-leave.svg" alt="">
+<h2 id="leaveTitle">Leave this lounge?</h2><p id="leaveDetail">Voice will disconnect. If you joined through a squad, you’ll keep your seat.</p>
+<button id="confirmLeave">Leave lounge</button><button id="stay" autofocus>Stay in lounge</button></dialog>
 <audio id="speaker" autoplay playsinline></audio>
 <script>
 "use strict";
@@ -27,7 +33,7 @@ const bridge = message => window.webkit.messageHandlers.loungeVoice.postMessage(
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const session = crypto.randomUUID();
 let pc, sender, microphone, controlChannel, remoteSession, remoteStamp, heardFrom, lastAccess, readyAt;
-let setup;
+let setup, leaving = false, listenOnly = false;
 let running = true, registered = false, requesting = false, deafened = false;
 let packet = {session, state:"ready"};
 let lastWrite = 0;
@@ -45,7 +51,7 @@ function bindControls(channel) {
     controlChannel = channel;
     channel.onopen = controls;
     channel.onmessage = ({data}) => {
-        if (["Muted","Mic on","Deafened"].includes(data)) { peerMode = data; showPeer(); }
+        if (["Muted","Mic on","Deafened","Listen-only"].includes(data)) { peerMode = data; showPeer(); }
     };
 }
 
@@ -54,10 +60,10 @@ function controls() {
     const speaking = microphone?.enabled === true;
     el("mic").disabled = !live || deafened || requesting;
     el("deafen").disabled = !live;
-    el("mic").lastElementChild.textContent = speaking ? "Mute" : "Unmute";
+    el("mic").lastElementChild.textContent = speaking ? "Mute" : listenOnly ? "Enable mic" : "Unmute";
     el("mic").querySelector("img").src = speaking ? "nexus-voice-mic.svg" : "nexus-voice-mic-off.svg";
     el("deafen").lastElementChild.textContent = deafened ? "Undeafen" : "Deafen";
-    el("selfState").textContent = deafened ? "Deafened" : speaking ? "Mic on" : "Muted";
+    el("selfState").textContent = deafened ? "Deafened" : speaking ? "Mic on" : listenOnly ? "Listen-only" : "Muted";
     el("speaker").muted = deafened;
     if (controlChannel?.readyState === "open") controlChannel.send(el("selfState").textContent);
 }
@@ -120,16 +126,27 @@ async function publish(description, target) {
     await write();
 }
 
-async function run() {
-    // WebKit may withhold direct host candidates until the user allows capture.
-    // Hold the microphone muted before negotiating and never attach an enabled track here.
-    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw Error("Voice capture is unavailable in this browser. Reopen voice on a supported device.");
-    const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true}, video:false});
+async function captureMuted() {
+    if (!navigator.mediaDevices?.getUserMedia) throw new DOMException("Microphone unavailable","NotFoundError");
+    const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true},video:false});
     const track = stream.getAudioTracks()[0];
     track.enabled = false;
-    if (!running) { track.stop(); return; }
-    microphone = track;
+    if (!running || deafened) { track.stop(); return; }
     track.onended = () => { if (running) finish("Microphone interrupted. Reopen voice to reconnect."); };
+    microphone = track;
+}
+
+async function run() {
+    if (!window.RTCPeerConnection) throw Error("Voice is unavailable on this device.");
+    try {
+        await captureMuted();
+    } catch (error) {
+        if (!["NotAllowedError","NotFoundError"].includes(error.name)) throw error;
+        listenOnly = true;
+        controls();
+        el("hint").textContent = "Microphone access is off. You can still listen. Choose Enable mic to try again.";
+    }
+    if (!running) return;
     await write();
     registered = true;
     el("join").hidden = true;
@@ -191,10 +208,16 @@ el("mic").onclick = async () => {
     if (microphone?.enabled) { microphone.enabled = false; el("hint").textContent = "Your microphone is off."; controls(); return; }
     requesting = true; controls();
     try {
+        if (!microphone) {
+            await captureMuted();
+            if (!running || !microphone || deafened) return;
+            await sender.replaceTrack(microphone);
+            listenOnly = false;
+        }
         if (running && !deafened && microphone) {
             microphone.enabled = true;
             el("hint").textContent = "Mute to stop sending your microphone.";
-            await el("speaker").play();
+            if (el("speaker").srcObject) await el("speaker").play();
         }
     } catch (e) {
         if (microphone) microphone.enabled = false;
@@ -207,9 +230,23 @@ el("deafen").onclick = () => {
     el("hint").textContent = deafened ? "Playback and microphone are off." : "Your microphone is off. Unmute when you’re ready.";
     controls();
 };
-el("leave").onclick = async () => {
-    finish("You left voice.");
-    try { await bridge({op:"leave"}); } catch { el("status").textContent = "Voice stopped. Room leave failed. Try Leave again."; }
+el("leave").onclick = () => el("leaveDialog").showModal();
+el("stay").onclick = () => el("leaveDialog").close();
+el("confirmLeave").onclick = async () => {
+    el("leaveDialog").close();
+    if (leaving) return;
+    leaving = true;
+    el("leave").disabled = true;
+    finish("Leaving lounge…");
+    try {
+        await bridge({op:"leave"});
+        el("status").textContent = "You left the lounge.";
+        el("hint").textContent = "";
+    } catch {
+        leaving = false;
+        el("leave").disabled = false;
+        el("status").textContent = "Voice stopped. Leaving the room failed. Try Leave again.";
+    }
 };
 window.addEventListener("pagehide", () => finish("Voice closed."));
 document.addEventListener("visibilitychange", () => { if (document.hidden) finish("Voice paused."); });

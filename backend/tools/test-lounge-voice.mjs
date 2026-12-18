@@ -32,6 +32,15 @@ window.webkit = {messageHandlers:{loungeVoice:{postMessage: async message => {
 }}}};
 addEventListener("load", async () => {
     let analyser, context, lastStream;
+    // Trigger the permission-denied branch once. All successful captures still use the browser's audio device.
+    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async constraints => {
+        if (sessionStorage.getItem("denyNext")) {
+            sessionStorage.removeItem("denyNext");
+            throw new DOMException("Denied by fixture","NotAllowedError");
+        }
+        return capture(constraints);
+    };
     while (true) {
         const audio = document.getElementById("speaker");
         const stream = audio.srcObject;
@@ -48,11 +57,12 @@ addEventListener("load", async () => {
             for (let i = 2; i < bins.length; i++) if (bins[i] > peak) { peak = bins[i]; hz = i * context.sampleRate / analyser.fftSize; }
         }
         const data = {status:document.getElementById("status").textContent, input:document.getElementById("selfState").textContent,
-                      hint:document.getElementById("hint").textContent, remote:document.getElementById("peerState").textContent, deaf:audio.muted, icons:[...document.images].every(img => img.complete && img.naturalWidth > 0), hz, peak, receiving:Boolean(stream)};
+                      hint:document.getElementById("hint").textContent, remote:document.getElementById("peerState").textContent, confirming:document.getElementById("leaveDialog").open, deaf:audio.muted, icons:[...document.images].every(img => img.complete && img.naturalWidth > 0), hz, peak, receiving:Boolean(stream)};
         const res = await fetch("result", {method:"POST",body:JSON.stringify(data)});
         const action = await res.json();
-        if (action === 'reopen') { location.reload(); return; }
-        if (action) document.getElementById(action).click();
+        if (action === 'listenOnly') { sessionStorage.setItem("denyNext","1"); document.getElementById("join").click(); }
+        else if (action === 'reopen') { location.reload(); return; }
+        else if (action) document.getElementById(action).click();
         await new Promise(r => setTimeout(r, 100));
     }
 });
@@ -146,16 +156,24 @@ try {
     actions.set(two,'deafen')
     await until('deafen silences playback and outgoing audio', (a,b) => b.deaf && b.input === 'Deafened' && a.remote === 'Deafened' && quiet(a))
     actions.set(two,'leave')
-    await until('leaving releases both audio streams', (a,b) => !a.receiving && !b.receiving && b.status === 'You left voice.')
+    await until('leaving asks for confirmation', (a,b) => b.confirming && b.receiving)
+    actions.set(two,'stay')
+    await until('staying keeps the call connected', (a,b) => !b.confirming && b.status.startsWith('Live') && a.receiving)
+    actions.set(two,'leave')
+    await until('leave can be confirmed after staying', (a,b) => b.confirming)
+    actions.set(two,'confirmLeave')
+    await until('leaving releases both audio streams', (a,b) => !a.receiving && !b.receiving && b.status === 'You left the lounge.')
     const members = await check(await presence(room, null, one))
     assert.deepEqual(members, {[one.uid]:true})
     console.log('PASS leaving also removed the departing room member')
     await check(await presence(room, two.uid, two, 'PUT', true))
     actions.set(one,'reopen'); actions.set(two,'reopen')
     await until('both members can reopen after leaving', (a,b) => a.status === 'Ready to join voice' && b.status === a.status && a.icons && b.icons)
-    actions.set(one,'join'); actions.set(two,'join')
-    await until('rejoined voice starts muted again', (a,b) => [a,b].every(x => x.status.startsWith('Live') && x.input === 'Muted' && quiet(x)))
-    actions.set(one,'mic'); actions.set(two,'mic')
+    actions.set(one,'join'); actions.set(two,'listenOnly')
+    await until('denied microphone rejoins listen-only', (a,b) => a.status.startsWith('Live') && a.input === 'Muted' && b.input === 'Listen-only' && a.remote === 'Listen-only')
+    actions.set(one,'mic')
+    await until('listen-only hears the other speaker and sends silence', (a,b) => hears(b,480) && quiet(a))
+    actions.set(two,'mic')
     await until('both directions work after rejoining', (a,b) => hears(a,960) && hears(b,480))
     const moderator = await user({reviewer:true})
     await check(await loungeSuspension(two.uid, moderator, 'PUT', Date.now() + 60000))
