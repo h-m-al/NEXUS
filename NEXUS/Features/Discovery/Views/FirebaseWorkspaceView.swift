@@ -304,8 +304,8 @@ private struct FirebaseAccountDesk: View {
             }
             if let result { ConnectedCaseSummary(record: result) }
         case .highlights:
-            FirebaseHighlightsForm(model: model) { clip in
-                startReport(subjectID: clip.id)
+            FirebaseHighlightsForm(model: model) { subject, owner in
+                startReport(subjectID: subject, owner: owner)
             }
         case .profile, .squads:
             FirebasePreferencesForm(model: model, showSettings: navigation.page == .profile) { room in
@@ -327,16 +327,19 @@ private struct FirebaseAccountDesk: View {
             FirebaseCoachingForm(model: model, account: account)
         case .review, .verify:
             if account.isReviewer {
+                if navigation.page == .review {
+                    Section { NavigationLink("Review submitted clips") { CommunityClipReview(service: .init(account: model.account)) } }
+                }
                 FirebaseReviewerQueue(model: model, reviewer: account.userID,
                                       collection: navigation.page == .review ? .reports : .applications)
             }
         }
     }
 
-    private func startReport(subjectID: String = "", member: LoungeReportTarget? = nil) {
+    private func startReport(subjectID: String = "", owner: String? = nil, member: LoungeReportTarget? = nil) {
         loungeReport = member
         subject = subjectID
-        reportedUID = member?.memberUID ?? ""
+        reportedUID = member?.memberUID ?? owner ?? ""
         reason = ""; evidence = ""; reportID = UUID()
         navigation.open(.report)
     }

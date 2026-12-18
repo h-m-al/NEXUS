@@ -125,6 +125,9 @@ private struct FirebaseConversationView: View {
                     Text(message.body).textSelection(.enabled).padding(12)
                         .foregroundStyle(own ? NexusTheme.onAccent : NexusTheme.text)
                         .background(own ? NexusTheme.accent : NexusTheme.surface, in: RoundedRectangle(cornerRadius: 15))
+                    if let clipID = SharedHighlight.id(in: message.body) {
+                        NavigationLink("Open highlight") { SharedHighlightView(model: model, id: clipID) }
+                    }
                     HStack(spacing: 8) {
                         Text(message.sentAt, format: .dateTime.month().day().hour().minute())
                         if own {

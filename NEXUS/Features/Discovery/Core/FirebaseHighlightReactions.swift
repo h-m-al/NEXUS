@@ -21,26 +21,32 @@ struct FirebaseHighlightReactions {
 
     func load() async throws -> HighlightInteractions {
         let url = try collectionURL()
-        let (data, status) = try await account.authorized(URLRequest(url: url))
-        try check(status)
-        struct Page: Decodable { let documents: [Document]? }
+        struct Page: Decodable { let documents: [Document]?; let nextPageToken: String? }
         let prefix = account.configuration.databaseName + "/documents/privateHighlightReactions/"
             + (account.identity?.userID ?? "") + "/clips/"
-        guard let page = try? JSONDecoder().decode(Page.self, from: data) else { throw CaseServiceIssue.invalidResponse }
         var interactions = HighlightInteractions()
-        for doc in page.documents ?? [] {
-            guard doc.name.hasPrefix(prefix) else { throw CaseServiceIssue.invalidResponse }
-            let id = String(doc.name.dropFirst(prefix.count))
-            guard LocalHighlightRepository.catalog.contains(where: { $0.id == id }) else { throw CaseServiceIssue.invalidResponse }
-            if doc.fields["liked"]?.booleanValue == true { interactions.liked.insert(id) }
-            if doc.fields["saved"]?.booleanValue == true { interactions.saved.insert(id) }
-        }
+        var cursor: String?
+        repeat {
+            var items = [URLQueryItem(name: "pageSize", value: "100")]
+            if let cursor { items.append(URLQueryItem(name: "pageToken", value: cursor)) }
+            let (data, status) = try await account.authorized(URLRequest(url: url.appending(queryItems: items)))
+            try check(status)
+            let page = try JSONDecoder().decode(Page.self, from: data)
+            for doc in page.documents ?? [] {
+                guard doc.name.hasPrefix(prefix) else { throw CaseServiceIssue.invalidResponse }
+                let id = String(doc.name.dropFirst(prefix.count))
+                guard CommunityHighlight.validID(id) else { throw CaseServiceIssue.invalidResponse }
+                if doc.fields["liked"]?.booleanValue == true { interactions.liked.insert(id) }
+                if doc.fields["saved"]?.booleanValue == true { interactions.saved.insert(id) }
+            }
+            cursor = page.nextPageToken
+        } while cursor?.isEmpty == false
         return interactions
     }
 
     /// Setting a single flag makes retries idempotent and preserves other clips and actions.
     func set(_ action: HighlightAction, to value: Bool, clipID: String) async throws {
-        guard LocalHighlightRepository.catalog.contains(where: { $0.id == clipID }) else {
+        guard CommunityHighlight.validID(clipID) else {
             throw CaseServiceIssue.invalidInput("Choose a highlight from the catalog.")
         }
         let field = action == .like ? "liked" : "saved"

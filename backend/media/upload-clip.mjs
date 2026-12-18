@@ -5,16 +5,17 @@ import { pathToFileURL } from 'node:url'
 
 const maxBytes = 8 * 1024 * 1024
 const slug = /^[a-z0-9][a-z0-9_-]{0,62}$/i
-export async function uploadClip(catalogID, bytes, config, { transport = fetch, now = Date.now } = {}) {
+export async function uploadClip(catalogID, bytes, config, { transport = fetch, now = Date.now, privateClip = false } = {}) {
   if (typeof catalogID !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(catalogID)) throw Error('Invalid catalog ID.')
   const { cloudName, apiKey, apiSecret, preset } = config
   if (!slug.test(cloudName ?? '') || !slug.test(preset ?? '') || !/^\d+$/.test(apiKey ?? '') ||
       typeof apiSecret !== 'string' || !apiSecret.trim()) throw Error('Incomplete server-side Cloudinary configuration.')
   if (!Buffer.isBuffer(bytes) || bytes.length < 12 || bytes.length > maxBytes ||
       bytes.toString('ascii', 4, 8) !== 'ftyp') throw Error('Choose an MP4 up to 8 MiB.')
-  const id = 'nexus/sprint2/' + catalogID
+  const id = (privateClip ? 'nexus/community/' : 'nexus/sprint2/') + catalogID
   const timestamp = String(Math.floor(now() / 1000))
   const params = { overwrite: 'false', public_id: id, timestamp, upload_preset: preset }
+  if (privateClip) params.type = 'authenticated'
   const canonical = Object.entries(params).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
     .map(([k, v]) => k + '=' + v).join('&')
   const signature = createHash('sha256').update(canonical + apiSecret).digest('hex')
@@ -29,10 +30,11 @@ export async function uploadClip(catalogID, bytes, config, { transport = fetch, 
   })
   if (!response.ok) throw Error('Cloudinary upload returned HTTP ' + response.status + '.')
   const result = await response.json()
-  if (result.public_id !== id || result.resource_type !== 'video' || result.type !== 'upload' ||
+  if (result.public_id !== id || result.resource_type !== 'video' || result.type !== (privateClip ? 'authenticated' : 'upload') ||
       result.format !== 'mp4' || !Number.isSafeInteger(result.version) || result.version < 1) {
     throw Error('Cloudinary returned unexpected asset metadata.')
   }
+  if (privateClip) return { publicID: id, version: result.version, existing: result.existing === true }
   const url = 'https://res.cloudinary.com/' + cloudName + '/video/upload/v' + result.version + '/' + id + '.mp4'
   return { publicID: id, version: result.version, deliveryURL: url }
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import test from 'node:test'
+import { cloudMedia } from '../media/highlight-gateway.mjs'
 import { uploadClip } from '../media/upload-clip.mjs'
 
 const clip = Buffer.from('0000ftypisom0000')
@@ -38,4 +39,25 @@ test('upstream failure or unexpected response never publishes a delivery URL', a
   await assert.rejects(uploadClip('val-retake', clip, cfg, { transport: async () => new Response(null, { status: 429 }) }), /429/)
   await assert.rejects(uploadClip('val-retake', clip, cfg, { transport: async (_, req) =>
     Response.json({ ...receipt(req.body), public_id: 'someone-else' }) }), /metadata/)
+})
+
+test('private media signs authenticated uploads and never hands the client a provider token', async () => {
+  const id = randomUUID()
+  const storage = cloudMedia(cfg, async (url, request) => {
+    if (request.method === 'POST') {
+      const form = request.body
+      assert.equal(form.get('type'), 'authenticated')
+      assert.equal(form.get('overwrite'), 'false')
+      assert.equal(form.get('public_id'), 'nexus/community/' + id)
+      return Response.json({ ...receipt(form), type:'authenticated', existing:true })
+    }
+    const query = new URL(url).searchParams
+    assert.equal(query.get('type'), 'authenticated')
+    assert.equal(query.get('public_id'), 'nexus/community/' + id)
+    assert.equal(query.has('signature'), true)
+    return new Response(clip)
+  })
+  await storage.put(id, clip)
+  await assert.rejects(storage.put(id, Buffer.concat([clip, Buffer.from('different')])), error => error.status === 409)
+  assert.deepEqual(await storage.get(id), clip)
 })
