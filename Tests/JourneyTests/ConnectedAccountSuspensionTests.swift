@@ -27,6 +27,7 @@ import Testing
         restricted = true
         await model.refreshAccountAccess()
         #expect(model.identity == nil && account.identity == nil)
+        model.endSession() // A cancelled subscription can complete after the access check.
         #expect(model.failed && model.notice == IdentityIssue.accountDisabled.localizedDescription)
     }
 

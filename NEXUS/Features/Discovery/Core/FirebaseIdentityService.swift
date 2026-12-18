@@ -134,7 +134,7 @@ final class FirebaseIdentityService: AccountIdentityService {
     private var epoch = UUID()
     private var token: String?
     private var renewal: (id: UUID, task: Task<Void, Error>)?
-    private var sessionEndHandlers: [UUID: @MainActor () -> Void] = [:]
+    private var sessionEndHandlers: [UUID: @MainActor (IdentityIssue) -> Void] = [:]
     private var refreshToken: String?
     private var expiresAt = Date.distantPast
     private(set) var identity: ExternalIdentity?
@@ -190,7 +190,9 @@ final class FirebaseIdentityService: AccountIdentityService {
         return identity
     }
 
-    func signOut() {
+    func signOut() { invalidate(.signInAgain) }
+
+    private func invalidate(_ reason: IdentityIssue) {
         // Signing out an older window must not erase a different account remembered by another window.
         let remembered = try? sessionStore?.load()
         if identity == nil || remembered == nil || remembered?.uid == identity?.userID { sessionStore?.clear() }
@@ -203,10 +205,14 @@ final class FirebaseIdentityService: AccountIdentityService {
         expiresAt = .distantPast
         let callbacks = Array(sessionEndHandlers.values)
         sessionEndHandlers.removeAll()
-        for callback in callbacks { callback() }
+        for callback in callbacks { callback(reason) }
     }
 
     func onSessionEnd(_ callback: @escaping @MainActor () -> Void) -> UUID {
+        onSessionInvalidated { _ in callback() }
+    }
+
+    func onSessionInvalidated(_ callback: @escaping @MainActor (IdentityIssue) -> Void) -> UUID {
         let id = UUID()
         sessionEndHandlers[id] = callback
         return id
@@ -417,9 +423,9 @@ final class FirebaseIdentityService: AccountIdentityService {
         // A separate scene may have signed out or selected another account during the exchange.
         if let sessionStore, try sessionStore.load() != saved { throw CancellationError() }
         if status == 400 || status == 401 || status == 403 {
-            signOut()
-            if Self.authError(data) == "USER_DISABLED" { throw IdentityIssue.accountDisabled }
-            throw IdentityIssue.signInAgain
+            let reason: IdentityIssue = Self.authError(data) == "USER_DISABLED" ? .accountDisabled : .signInAgain
+            invalidate(reason)
+            throw reason
         }
         struct Reply: Decodable { let id_token: String; let refresh_token: String; let expires_in: String; let user_id: String }
         guard status == 200 else { throw IdentityIssue.unavailable }

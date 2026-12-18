@@ -128,16 +128,19 @@ final class FirebaseWorkspaceModel {
     // the same token without going through perform(_:).
     private func observeSessionIfNeeded() {
         guard identity != nil, sessionObserver == nil else { return }
-        sessionObserver = account.onSessionEnd { [weak self] in
+        sessionObserver = account.onSessionInvalidated { [weak self] reason in
             guard let self else { return }
             self.sessionObserver = nil
             self.clearWorkspace()
-            self.notice = IdentityIssue.signInAgain.localizedDescription
+            self.notice = reason.localizedDescription
             self.failed = true
         }
     }
 
     func endSession() {
+        // Other listeners may finish cancelling after the identity callback.
+        // Keep the original reason until the player starts another sign-in.
+        if account.identity == nil && identity == nil && failed && !busy { return }
         if let sessionObserver { account.removeSessionEndHandler(sessionObserver) }
         sessionObserver = nil
         if account.identity != nil { account.signOut() }
