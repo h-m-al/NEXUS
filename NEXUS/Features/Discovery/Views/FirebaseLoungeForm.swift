@@ -21,6 +21,9 @@ struct FirebaseLoungeForm: View {
     @State private var failure: String?
     @State private var labels: [String: Int] = [:]
     @State private var nextLabel = 1
+    @State private var handles: [String: String] = [:]
+    @State private var squadTitle: String?
+    @State private var membershipFeedback = 0
     @State private var suspensionEnd: Date?
     @State private var roomNotice: String?
     @State private var leaveRequest: Subscription?
@@ -37,16 +40,21 @@ struct FirebaseLoungeForm: View {
 
     var body: some View {
         Section {
-            TextField("Room ID", text: $room).textInputAutocapitalization(.never).autocorrectionDisabled()
+            if let subscription, FirebaseSquadCatalog.squad(forRoom: subscription.room) != nil {
+                Label(squadTitle ?? "Squad lounge", systemImage: "waveform.circle.fill")
+                    .font(.title3.bold()).foregroundStyle(NexusTheme.text)
+            } else {
+                TextField("Room ID", text: $room).textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
             if subscription == nil || failure != nil {
-                Button(failure == nil ? "Watch room" : "Reconnect") {
+                Button(failure == nil ? "Preview lounge" : "Reconnect") {
                     failure = nil
                     status = .connecting
                     subscription = Subscription(room: cleanRoom)
                     model.clearMessage()
                 }.disabled(cleanRoom.isEmpty)
             } else {
-                Button("Stop watching") { clear() }
+                Button("Change lounge") { clear(); room = "" }
             }
             if let failure {
                 Label(failure, systemImage: "exclamationmark.circle").foregroundStyle(NexusTheme.danger)
@@ -59,9 +67,13 @@ struct FirebaseLoungeForm: View {
                     if roster.members.isEmpty {
                         Text("This room has no members yet.").foregroundStyle(.secondary)
                     } else {
-                        if roster.joined { Label("You", systemImage: "person.fill") }
+                        if roster.joined {
+                            Label("You · Mic off", systemImage: "mic.slash.fill")
+                                .font(.headline).foregroundStyle(NexusTheme.accent)
+                            if labels.isEmpty { Text("Waiting for another member to join.").foregroundStyle(.secondary) }
+                        }
                         ForEach(labels.keys.sorted { labels[$0, default: 0] < labels[$1, default: 0] }.prefix(20), id: \.self) { uid in
-                            let name = "Member \(labels[uid, default: 0])"
+                            let name = handles[uid] ?? "Member \(labels[uid, default: 0])"
                             if roster.joined {
                                 HStack {
                                     Button {
@@ -90,14 +102,36 @@ struct FirebaseLoungeForm: View {
                         }
                     }
                     if let roomNotice { Text(roomNotice).foregroundStyle(.secondary) }
-                    Button(roster.joined ? "Leave room" : "Join room") {
+                    Button(roster.joined ? "Leave lounge" : "Join lounge") {
                         if roster.joined { leaveRequest = subscription }
                         else { changeMembership(true, watching: subscription) }
-                    }
+                    }.buttonStyle(.borderedProminent)
+                        .tint(roster.joined ? NexusTheme.danger : NexusTheme.accent)
+                        .foregroundStyle(NexusTheme.onAccent)
                 }
             }
         } footer: {
             Text("Join the room, then select each other for voice on the same Wi-Fi. You start muted. Closing voice stops audio. Leave removes your room membership.")
+        }
+        .sensoryFeedback(.success, trigger: membershipFeedback)
+        .task(id: subscription) {
+            squadTitle = nil
+            guard let room = subscription?.room, let id = FirebaseSquadCatalog.squad(forRoom: room) else { return }
+            if FirebaseSquadCatalog.isCustom(id) {
+                let details = try? await FirebaseSquadDirectory(account: model.account).listing(id)
+                if !Task.isCancelled { squadTitle = details?.title }
+            } else {
+                squadTitle = LobbyMatch.catalog(using: SquadPreferences().matching).first { $0.lobby.id == id }?.lobby.title
+            }
+        }
+        .task(id: labels.keys.sorted()) {
+            var results: [String: String] = [:]
+            let cards = FirebaseGamerCards(account: model.account)
+            for uid in labels.keys.sorted().prefix(20) {
+                if let profile = try? await cards.read(uid) { results[uid] = "@" + profile.card.handle }
+                if Task.isCancelled { return }
+            }
+            handles = results
         }
         .confirmationDialog("Leave this lounge?", isPresented: Binding(
             get: { leaveRequest != nil }, set: { if !$0 { leaveRequest = nil } }),
@@ -107,7 +141,7 @@ struct FirebaseLoungeForm: View {
             } message: { _ in Text("If you joined through a squad, you’ll keep your seat.") }
         .sheet(item: $partner) { member in
             NavigationStack {
-                LoungeVoiceView(account: model.account, room: member.room, peer: member.id, label: member.label,
+                LoungeVoiceView(account: model.account, room: member.room, displayTitle: squadTitle, peer: member.id, label: member.label,
                                 onSuspension: { suspensionEnd = $0 }) {
                     roomNotice = "You left this room."
                     partner = nil
@@ -163,6 +197,7 @@ struct FirebaseLoungeForm: View {
             do {
                 try await FirebaseLoungeService(account: model.account).setJoined(joined, room: watching.room)
                 guard subscription == watching else { return nil }
+                membershipFeedback += 1
                 if joined { suspensionEnd = nil }
                 roomNotice = joined ? "You joined this room. Your microphone is off." : "You left this room."
             } catch let restriction as LoungeSuspension {
@@ -181,6 +216,7 @@ struct FirebaseLoungeForm: View {
         status = .connecting
         failure = nil
         labels.removeAll()
+        handles.removeAll()
         nextLabel = 1
         model.clearMessage()
     }

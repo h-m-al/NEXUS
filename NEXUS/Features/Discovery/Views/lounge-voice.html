@@ -13,12 +13,21 @@ button:disabled{opacity:.55}.circle{display:grid;place-items:center;width:56px;h
 dialog{width:min(80vw,21rem);box-sizing:border-box;padding:24px;background:#213040;color:#f4f7fb;border:0;border-radius:16px}
 dialog::backdrop{background:rgb(0 0 0/.7)}dialog button{display:block;width:100%;min-height:52px;margin-top:8px;font-weight:600}
 #confirmLeave{color:#ff91a4;background:#432733;border-radius:14px}dialog img{width:28px;height:28px}
+.people,.controls{flex-wrap:wrap}.card{min-width:6rem;overflow-wrap:anywhere}
+#mic[aria-pressed=true] .circle,.card.transmitting{outline:2px solid #63cdbd;background:#203537}
+#mic[aria-pressed=true] img{filter:brightness(0) invert(1)}
+#join,#playback{background:#63cdbd;color:#0b1118;width:100%;min-height:52px;border-radius:16px;font-weight:600;margin:0 auto 16px}
+#selfState{display:block;font-weight:600}
+.card.transmitting #selfState{color:#63cdbd}
+@media(prefers-reduced-motion:no-preference){.card,.circle{transition:background-color .16s,outline-color .16s}}
+@media(max-width:23rem){body{padding:0 12px}.card{padding:12px}.people,.controls{gap:8px}}
 </style></head><body>
 <h1 id="room">Lounge</h1><p id="status" role="status">Connecting to voice…</p>
-<div class="people"><div class="card"><div class="avatar" aria-hidden="true">Y</div><h3>You</h3><small id="selfState">Muted</small></div>
+<div class="people"><div class="card"><div class="avatar" aria-hidden="true">Y</div><h3>You</h3><small id="selfState" role="status">Muted</small></div>
 <div class="card"><div class="avatar" aria-hidden="true">M</div><h3 id="partner">Member</h3><small id="peerState">Waiting</small></div></div>
 <p id="hint">You join muted. Unmute when you’re ready.</p>
 <button id="join" disabled>Join voice muted</button>
+<button id="playback" hidden>Enable playback</button>
 <div class="controls"><button id="mic" disabled><span class="circle"><img src="nexus-voice-mic-off.svg" alt=""></span><span>Unmute</span></button>
 <button id="deafen" disabled><span class="circle"><img src="nexus-voice-headphones.svg" alt=""></span><span>Deafen</span></button>
 <button id="leave"><span class="circle"><img src="nexus-voice-leave.svg" alt=""></span><span>Leave</span></button></div>
@@ -57,13 +66,17 @@ function bindControls(channel) {
 
 function controls() {
     const live = running && pc?.connectionState === "connected";
-    const speaking = microphone?.enabled === true;
+    const sending = live && !deafened && microphone?.enabled === true &&
+        microphone.readyState === "live" && !microphone.muted && sender?.track === microphone;
+    el("mic").setAttribute("aria-pressed", String(sending));
+    el("selfState").closest(".card").classList.toggle("transmitting", sending);
+    el("deafen").setAttribute("aria-pressed", String(deafened));
     el("mic").disabled = !live || deafened || requesting;
     el("deafen").disabled = !live;
-    el("mic").lastElementChild.textContent = speaking ? "Mute" : listenOnly ? "Enable mic" : "Unmute";
-    el("mic").querySelector("img").src = speaking ? "nexus-voice-mic.svg" : "nexus-voice-mic-off.svg";
+    el("mic").lastElementChild.textContent = sending ? "Mute" : listenOnly ? "Enable mic" : "Unmute";
+    el("mic").querySelector("img").src = sending ? "nexus-voice-mic.svg" : "nexus-voice-mic-off.svg";
     el("deafen").lastElementChild.textContent = deafened ? "Undeafen" : "Deafen";
-    el("selfState").textContent = deafened ? "Deafened" : speaking ? "Mic on" : listenOnly ? "Listen-only" : "Muted";
+    el("selfState").textContent = deafened ? "Deafened" : sending ? "Mic on" : listenOnly ? "Listen-only" : "Muted";
     el("speaker").muted = deafened;
     if (controlChannel?.readyState === "open") controlChannel.send(el("selfState").textContent);
 }
@@ -76,6 +89,7 @@ function closeMedia() {
     controlChannel = null;
     el("peerState").closest(".card").classList.remove("speaking");
     el("speaker").srcObject = null;
+    el("playback").hidden = true;
     el("peerState").textContent = "Disconnected";
     controls();
 }
@@ -104,13 +118,25 @@ async function write() {
     lastWrite = performance.now();
 }
 
+async function resumePlayback() {
+    const audio = el("speaker");
+    if (!audio.srcObject || !running || deafened) return;
+    try {
+        await audio.play();
+        el("playback").hidden = true;
+    } catch {
+        if (running && !deafened && audio.srcObject) el("playback").hidden = false;
+    }
+}
+el("playback").onclick = resumePlayback;
+
 function openPeer() {
     // Only direct ICE candidates. No STUN/TURN provider and no audio stored in Firebase.
     pc = new RTCPeerConnection({iceServers:[]});
     pc.ondatachannel = e => bindControls(e.channel);
     pc.ontrack = e => {
         el("speaker").srcObject = new MediaStream([e.track]);
-        el("speaker").play().catch(() => { el("hint").textContent = "Tap Unmute to enable voice playback."; });
+        void resumePlayback();
     };
     pc.onconnectionstatechange = () => {
         if (pc.connectionState === "connected") {
@@ -143,6 +169,13 @@ async function captureMuted() {
     track.enabled = false;
     if (!running || deafened || document.hidden) { track.stop(); return; }
     track.onended = () => { if (running) finish("Microphone interrupted. Reopen voice to reconnect."); };
+    track.onmute = () => {
+        if (!running || microphone !== track) return;
+        track.enabled = false;
+        el("hint").textContent = "Microphone interrupted. Unmute when your input returns.";
+        controls();
+    };
+    track.onunmute = controls;
     microphone = track;
 }
 
@@ -214,20 +247,26 @@ async function run() {
 }
 
 el("mic").onclick = async () => {
-    if (requesting || !running || !sender || deafened) return;
+    if (requesting || !running || !sender || deafened || pc?.connectionState !== "connected") return;
     if (microphone?.enabled) { microphone.enabled = false; el("hint").textContent = "Your microphone is off."; controls(); return; }
     requesting = true; controls();
     try {
         if (!microphone) {
             await captureMuted();
             if (!running || !microphone || deafened) return;
-            await sender.replaceTrack(microphone);
-            listenOnly = false;
         }
-        if (running && !deafened && microphone) {
+        if (!microphone || !running || deafened) return;
+        if (sender.track !== microphone) await sender.replaceTrack(microphone);
+        if (running && !deafened && microphone && pc?.connectionState === "connected") {
+            if (microphone.muted || microphone.readyState !== "live") {
+                el("hint").textContent = "Your microphone is unavailable. Check the input and try again.";
+                return;
+            }
+            listenOnly = false;
             microphone.enabled = true;
             el("hint").textContent = "Mute to stop sending your microphone.";
-            if (el("speaker").srcObject) await el("speaker").play();
+            controls();
+            void resumePlayback();
         }
     } catch (e) {
         if (microphone) microphone.enabled = false;
@@ -237,6 +276,8 @@ el("mic").onclick = async () => {
 el("deafen").onclick = () => {
     deafened = !deafened;
     if (deafened && microphone) microphone.enabled = false;
+    if (deafened) el("playback").hidden = true;
+    else void resumePlayback();
     el("hint").textContent = deafened ? "Playback and microphone are off." : "Your microphone is off. Unmute when you’re ready.";
     controls();
 };
@@ -277,6 +318,8 @@ bridge({op:"setup"}).then(value => {
     setup = value;
     el("room").textContent = setup.room;
     el("partner").textContent = setup.label;
+    el("partner").closest(".card").querySelector(".avatar").textContent =
+        setup.label.replace(/^@/, "").slice(0,2).toUpperCase();
     el("status").textContent = "Ready to join voice";
     el("join").disabled = false;
 }).catch(e => finish(e.message || String(e)));

@@ -27,6 +27,22 @@ private struct VoiceReviewSmoke {
         let fixture = try JSONDecoder().decode(Fixture.self, from: Data(input.utf8))
         let target = try await fixture.target.signIn()
         guard let uid = target.identity?.userID else { throw IdentityIssue.signInAgain }
+        if CommandLine.arguments.dropFirst().first == "squad" {
+            let reporter = try await fixture.reporter.signIn()
+            guard let owner = reporter.identity?.userID, let squad = FirebaseSquadCatalog.squad(forRoom: fixture.room) else {
+                throw CaseServiceIssue.invalidResponse
+            }
+            let listing = ConnectedSquadListing(id: squad, ownerUID: owner, title: "Practice duo", goal: "Practice retakes",
+                                               game: "VALORANT", rank: "Gold", language: "English", style: "Competitive", capacity: 2)
+            try await FirebaseSquadDirectory(account: reporter).create(listing)
+            let found = try await FirebaseSquadDirectory(account: target).listings()
+            guard found.contains(listing) else { throw CaseServiceIssue.missing }
+            _ = try await FirebaseSquadMembership(account: target).join(squad)
+            for actor in [reporter, target] {
+                try await FirebaseLoungeService(account: actor).setJoined(true, room: fixture.room)
+            }
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "rejoin" {
             let lounge = FirebaseLoungeService(account: target)
             guard try await !lounge.membership(room: fixture.room).joined else { throw CaseServiceIssue.invalidResponse }

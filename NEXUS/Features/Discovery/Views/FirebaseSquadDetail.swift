@@ -7,6 +7,9 @@ struct FirebaseSquadDetail: View {
     let back: () -> Void
     let openRoom: (String) -> Void
     @State private var membership: FirebaseSquadMembership.Roster?
+    @State private var promoted = false
+    @State private var queueIssue: String?
+    @Environment(\.scenePhase) private var phase
     private var service: FirebaseSquadMembership { FirebaseSquadMembership(account: model.account) }
     private var roomID: String { LoungeRoom.squad(squad).id }
 
@@ -18,7 +21,7 @@ struct FirebaseSquadDetail: View {
             if let membership {
                 LabeledContent("Players", value: "\(membership.count) / \(squad.capacity)")
                 if membership.joined {
-                    Label("You have a seat", systemImage: "person.fill.checkmark")
+                    Label(promoted ? "A seat opened up. You’re in!" : "You have a seat", systemImage: "person.fill.checkmark")
                     Button("Open squad lounge") {
                         model.perform {
                             let current = try await service.roster(squad.id)
@@ -30,6 +33,7 @@ struct FirebaseSquadDetail: View {
                     }
                     Button("Leave squad", role: .destructive) {
                         model.perform {
+                            promoted = false
                             self.membership = try await service.leave(squad.id, lounge: roomID)
                             return "You left the squad and its lounge."
                         }
@@ -59,14 +63,33 @@ struct FirebaseSquadDetail: View {
                     }
                 }
             }
+            if let queueIssue { Text(queueIssue).foregroundStyle(NexusTheme.danger) }
             Button("Refresh members", action: refresh)
             Button("Back to squads", action: back)
         }.task(id: squad.id) { refresh() }
+        .sensoryFeedback(.success, trigger: promoted) { _, new in new }
+        .task(id: membership?.position != nil && phase == .active) {
+            guard phase == .active, membership?.position != nil else { return }
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(5))
+                    guard !model.busy else { continue }
+                    let actual = try await service.roster(squad.id)
+                    guard !Task.isCancelled, !model.busy, membership?.position != nil else { continue }
+                    membership = actual
+                    promoted = actual.joined
+                    queueIssue = nil
+                    if actual.position == nil { return }
+                } catch is CancellationError { return }
+                catch { if !Task.isCancelled { queueIssue = "Couldn’t update your place. Retrying…" } }
+            }
+        }
     }
 
     private func refresh() {
         model.perform {
             membership = try await service.roster(squad.id)
+            queueIssue = nil
             return nil
         }
     }

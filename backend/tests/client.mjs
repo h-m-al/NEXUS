@@ -76,6 +76,9 @@ export const decision = (path, actor, status, extras = {}, version) => {
 export function presence(room, uid, actor, method = 'GET', value) {
   return realtimeRequest(['loungePresence', room, uid].filter(Boolean), actor, method, value)
 }
+export function squadPresence(room, uid, actor, method = 'GET', value) {
+  return realtimeRequest(['squadLounges', room, 'presence', uid].filter(Boolean), actor, method, value)
+}
 export function loungeSuspension(uid, actor, method = 'GET', expiresAt) {
   return realtimeRequest(['loungeSuspensions', uid], actor, method, expiresAt)
 }

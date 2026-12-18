@@ -8,6 +8,7 @@ import WebKit
 struct LoungeVoiceView: UIViewRepresentable {
     let account: FirebaseIdentityService
     let room: String
+    let displayTitle: String?
     let peer: String
     let label: String
     let onSuspension: (Date) -> Void
@@ -85,7 +86,7 @@ struct LoungeVoiceView: UIViewRepresentable {
                     guard !stopped else { throw CancellationError() }
                     switch op {
                     case "setup":
-                        replyHandler(["room": view.room, "label": view.label, "offerer": (owner ?? "") < view.peer], nil)
+                        replyHandler(["room": view.displayTitle ?? view.room, "label": view.label, "offerer": (owner ?? "") < view.peer], nil)
                     case "read":
                         let state = try await lounge.voiceSignal(room: view.room, peer: view.peer)
                         replyHandler(state, nil)

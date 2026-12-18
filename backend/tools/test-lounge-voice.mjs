@@ -9,13 +9,15 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { checkEnvironment, loungeSuspension, presence, user, voiceSignal } from '../tests/client.mjs'
+import { checkEnvironment, loungeSuspension, presence as publicPresence, squadPresence, user, voiceSignal } from '../tests/client.mjs'
 
 checkEnvironment()
 const browser = process.env.NEXUS_TEST_BROWSER
 assert.ok(browser, 'Set NEXUS_TEST_BROWSER to an installed Chromium or Brave executable.')
 const source = await readFile(new URL('../../NEXUS/Features/Discovery/Views/lounge-voice.html', import.meta.url), 'utf8')
-const room = 'sound-' + randomUUID()
+const squad = process.argv.includes('--squad')
+const room = (squad ? 'voice-squad-' : 'sound-') + randomUUID()
+const presence = squad ? squadPresence : publicPresence
 const folder = await mkdtemp(join(tmpdir(), 'nexus-audio-test-'))
 const [one, two] = await Promise.all([user(), user()])
 const children = []
@@ -61,7 +63,9 @@ addEventListener("load", async () => {
             analyser.getFloatFrequencyData(bins);
             for (let i = 2; i < bins.length; i++) if (bins[i] > peak) { peak = bins[i]; hz = i * context.sampleRate / analyser.fftSize; }
         }
-        const data = {status:document.getElementById("status").textContent, input:document.getElementById("selfState").textContent,
+        const data = {transmitting:document.getElementById("mic").getAttribute("aria-pressed") === "true",
+                      highlighted:document.getElementById("selfState").closest(".card").classList.contains("transmitting"),
+                      status:document.getElementById("status").textContent, input:document.getElementById("selfState").textContent,
                       hint:document.getElementById("hint").textContent, remote:document.getElementById("peerState").textContent, returnTime:document.querySelector("#status time")?.dateTime, confirming:document.getElementById("leaveDialog").open, deaf:audio.muted, icons:[...document.images].every(img => img.complete && img.naturalWidth > 0), hz, peak, receiving:Boolean(stream)};
         const res = await fetch("result", {method:"POST",body:JSON.stringify(data)});
         const action = await res.json();
@@ -154,16 +158,27 @@ try {
     await run('swiftc', ['-parse-as-library','-swift-version','5',
         ...['FirebaseIdentityService','FirebaseCaseService','FirebaseLoungeService','FirebaseSquadMembership','FirebaseSquadDirectory'].map(name => join(core, name+'.swift')),
         join(project,'tools/FirebaseVoiceReviewSmoke.swift'),'-o',executable], {timeout:180000})
-    // Both memberships must exist before either voice client starts.
-    await Promise.all([one,two].map(async actor => check(await presence(room, actor.uid, actor, 'PUT', true))))
+    const moderator = await user({reviewer:true})
+    const login = ({email,password}) => ({email,password})
+    const env = {...process.env, NEXUS_VOICE_REVIEW_FIXTURE:JSON.stringify({room,reporter:login(one),target:login(two),reviewer:login(moderator)})}
+    if (squad) {
+        await run(executable, ['squad'], {env,timeout:30000})
+        const outsider = await user()
+        assert.ok([401,403].includes((await presence(room, outsider.uid, outsider, 'PUT', true)).status))
+        console.log('PASS Swift squad creation, discovery, two real seats and protected lounge Join')
+    } else {
+        await Promise.all([one,two].map(async actor => check(await presence(room, actor.uid, actor, 'PUT', true))))
+    }
     await Promise.all([start(one,two,480),start(two,one,960)])
     await until('voice requires an explicit join from both members', (a,b) => a.status === 'Ready to join voice' && b.status === a.status && a.icons && b.icons)
     actions.set(one,'join'); actions.set(two,'join')
     await until('both peers connect muted', (a,b) => [a,b].every(x => x.status.startsWith('Live') && x.input === 'Muted' && quiet(x)))
     actions.set(one,'mic'); actions.set(two,'mic')
     await until('each decodes the other microphone frequency', (a,b) => hears(a,960) && hears(b,480))
+    await until('both transmitting indicators reflect live audio', (a,b) => [a,b].every(x => x.transmitting && x.highlighted && x.input === 'Mic on'))
     actions.set(one,'mic')
     await until('muting one silences only its outgoing audio', (a,b) => a.input === 'Muted' && b.remote === 'Muted' && quiet(b) && hears(a,960))
+    await until('mute clears only the local transmitting indicator', (a,b) => !a.transmitting && !a.highlighted && b.transmitting)
     actions.set(one,'mic')
     await until('unmuting restores both directions', (a,b) => hears(a,960) && hears(b,480))
     actions.set(two,'deafen')
@@ -188,9 +203,6 @@ try {
     await until('listen-only hears the other speaker and sends silence', (a,b) => hears(b,480) && quiet(a))
     actions.set(two,'mic')
     await until('both directions work after rejoining', (a,b) => hears(a,960) && hears(b,480))
-    const moderator = await user({reviewer:true})
-    const login = ({email,password}) => ({email,password})
-    const env = {...process.env, NEXUS_VOICE_REVIEW_FIXTURE:JSON.stringify({room,reporter:login(one),target:login(two),reviewer:login(moderator)})}
     const decision = await run(executable, ['review'], {env,timeout:45000})
     const deadline = Number(decision.stdout.trim())
     assert.ok(Number.isSafeInteger(deadline) && deadline > Date.now())
