@@ -223,6 +223,9 @@ private struct FirebaseAccountDesk: View {
             Form {
                 if navigation.selected == tab {
                     FirebaseWorkspaceStatus(model: model)
+                    if navigation.page != .warnings {
+                        FirebaseWarningBanner(model: model) { navigation.open(.warnings) }
+                    }
                     if tab == .play || tab == .profile {
                         Section {
                             Picker(tab == .play ? "Play" : "Profile section",
@@ -359,6 +362,8 @@ private struct FirebaseAccountDesk: View {
                 selectedRoom = room
                 navigation.open(.lounge)
             }
+        case .warnings:
+            FirebaseWarningsForm(model: model)
         case .gamer:
             FirebaseGamerProfileForm(model: model, uid: account.userID) { peer in
                 messagePeer = peer
@@ -562,7 +567,8 @@ private struct FirebaseReviewerQueue: View {
                                     Text(outcome == "removed" ? "Remove reported content" : (ReviewStatus(rawValue: outcome)?.label ?? outcome)).tag(outcome)
                                 }
                             }
-                            TextField("Reason for the decision", text: $note, axis: .vertical).lineLimit(2...5)
+                            TextField(decision == "warned" ? "Private warning message for the player" : "Reason for the decision",
+                                      text: $note, axis: .vertical).lineLimit(2...5)
                                 .disabled(item.suspensionRequestedAt != nil)
                             Button(item.suspensionRequestedAt == nil ? "Review decision" : "Finish lounge suspension") { confirm = true }
                                 .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

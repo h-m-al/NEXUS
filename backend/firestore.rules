@@ -166,6 +166,13 @@ service cloud.firestore {
         return 'reportedUID' in old && (removedClip(old)
             || (old.subjectID.matches('comment/[a-z0-9-]{1,64}/[a-f0-9-]{36}') && removedComment(old)));
       }
+      function warningDelivered() {
+        let target = resource.data.get('reportedUID', '');
+        return request.resource.data.status == 'warned' && target != '' && target != request.auth.uid
+            && !('suspensionRequestedAt' in resource.data) && finalReview(resource.data.reporterUID, ['warned'])
+            && request.resource.data.reviewNote == 'Warning issued to the reported player.'
+            && getAfter(/databases/$(database)/documents/accountWarnings/$(target)/notices/$(id)).data.issuedAt == request.time;
+      }
       function reviewSuspension() {
         let old = resource.data;
         let next = request.resource.data;
@@ -193,7 +200,21 @@ service cloud.firestore {
       allow update: if (resource.data.get('reportedUID', '') != request.auth.uid
           && !('suspensionRequestedAt' in resource.data) && (finalReview(resource.data.reporterUID, ['actioned', 'dismissed'])
               || (finalReview(resource.data.reporterUID, ['removed']) && removal())))
-          || reviewSuspension();
+          || reviewSuspension() || warningDelivered();
+    }
+    match /accountWarnings/{uid}/notices/{id} {
+      function confirmed() {
+        let report = getAfter(/databases/$(database)/documents/moderationReports/$(id)).data;
+        return isUUID(id) && report.reportedUID == uid && report.reporterUID != uid
+            && report.status == 'warned' && report.reviewedBy == request.auth.uid && report.reviewedAt == request.time;
+      }
+      allow get, list: if isOwner(uid);
+      allow create: if isReviewer() && request.auth.uid != uid && confirmed()
+          && exactly(request.resource.data, ['message', 'issuedAt', 'acknowledgedAt']) && textWithin(request.resource.data.message, 500)
+          && request.resource.data.issuedAt == request.time && request.resource.data.acknowledgedAt == null;
+      allow update: if isOwner(uid) && resource.data.acknowledgedAt == null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['acknowledgedAt'])
+          && request.resource.data.acknowledgedAt == request.time;
     }
     match /coachApplications/{uid} {
       allow create: if isOwner(uid) && request.resource.data.applicantUID == uid

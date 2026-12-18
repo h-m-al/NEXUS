@@ -9,6 +9,7 @@ nonisolated enum FirebaseWorkspacePage: String, Equatable {
     case sessions = "Coaching sessions", messages = "Messages"
     case gamer = "Gamer profile", profile = "Squad preferences", coach = "Coach application"
     case report = "Report content", receipt = "My reports"
+    case warnings = "Account warnings"
     case review = "Reports", verify = "Coach verification"
 }
 
@@ -34,7 +35,7 @@ nonisolated struct FirebaseWorkspaceNavigation {
         case .play: [.squads, .lounge]
         case .coaching: [.sessions]
         case .inbox: [.messages]
-        case .profile: [.gamer, .profile, .coach, .report, .receipt]
+        case .profile: [.gamer, .profile, .coach, .report, .receipt, .warnings]
         case .reports: account.isReviewer ? [.review] : []
         case .verify: account.isReviewer ? [.verify] : []
         }
