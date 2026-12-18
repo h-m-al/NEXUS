@@ -46,6 +46,8 @@ def main():
         exe = Path(directory) / ("firebase-smoke.exe" if sys.platform == "win32" else "firebase-smoke")
         core = ROOT / "NEXUS/Features/Discovery/Core"
         sources = [str(core / "FirebaseDirectMessages.swift")] if args.messages else []
+        if args.booking:
+            sources.append(str(core / "FirebasePracticePlanService.swift"))
         if args.messages:
             source = "FirebaseDirectMessageSmoke.swift"
         subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "5", str(core / "FirebaseIdentityService.swift"),

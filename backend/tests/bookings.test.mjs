@@ -357,3 +357,21 @@ test('retained emulator openings migrate once while keeping the booking receipt 
   assert.equal(updated.body.fields.createdAt.timestampValue, receiptDoc.body.fields.createdAt.timestampValue)
   assert.deepEqual(planBookingMigration([now.body], [updated.body]), [])
 })
+
+test('a participant cannot change session times, free locks or assign a move without the replacement opening and both calendars', async () => {
+  const startEpoch = futureQuarterHour(340)
+  const choice = startEpoch + 7200
+  const id = randomUUID()
+  const reservation = await reserveIdempotent(playerA, { requestID: id, coachUID: coach.uid, playerUID: playerA.uid,
+    slotID: String(startEpoch), startEpoch, minutes: 60, focus: 'Shared drills' })
+  assert.equal(reservation.status, 200)
+  const fields = { slotID: String(choice), startEpoch: choice, minutes: 30, previousStart: startEpoch,
+    previousMinutes: 60, status: 'confirmed' }
+  for (const actor of [outsider, playerA, coach]) {
+    assert.equal((await write('bookings/' + id, actor, fields,
+      { mask: Object.keys(fields), timestamp: 'movedAt' })).status, 403)
+  }
+  const lock = 'participantLocks/' + coach.uid + '__' + startEpoch
+  assert.equal((await erase(lock, playerA)).status, 403)
+  assert.equal((await read('bookings/' + id, playerA)).body.fields.startEpoch.integerValue, String(startEpoch))
+})

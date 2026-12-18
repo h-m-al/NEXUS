@@ -13,6 +13,9 @@ nonisolated struct ConnectedBooking: Identifiable, Equatable, Sendable {
     let focus: String
     let status: String
     let createdAt: String
+    var version: String? = nil
+    var previousStart: Int? = nil
+    var previousMinutes: Int? = nil
 
     var start: Date { Date(timeIntervalSince1970: Double(startEpoch)) }
     var end: Date { start.addingTimeInterval(Double(minutes) * 60) }
@@ -130,8 +133,12 @@ struct FirebaseBookingService {
         }.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
     }
 
-    func openings(coach: String) async throws -> [Opening] {
+    func openings(coach: String, replacing booking: ConnectedBooking? = nil) async throws -> [Opening] {
         guard FirebaseIdentityService.validUID(coach) else { throw BookingServiceIssue.invalidResponse }
+        if let booking {
+            guard booking.coachUID == coach, let uid = account.identity?.userID,
+                  uid == booking.playerUID || uid == booking.coachUID else { throw BookingServiceIssue.denied }
+        }
         let candidates = try await documents(collection: "openings", parent: "coachDirectory/" + coach,
                                              field: "available", value: ["booleanValue": true]).map { doc in
             guard let raw = doc.fields["startEpoch"]?.integerValue, let start = Int(raw),
@@ -141,18 +148,21 @@ struct FirebaseBookingService {
         }.filter { $0.start > Date() }.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
         var available: [Opening] = []
         for opening in candidates {
-            if try await isFree(opening, coach: coach) { available.append(opening) }
+            if try await isFree(opening, coach: coach, replacing: booking) { available.append(opening) }
         }
         return available
     }
 
-    private func isFree(_ opening: Opening, coach: String) async throws -> Bool {
+    private func isFree(_ opening: Opening, coach: String, replacing booking: ConnectedBooking?) async throws -> Bool {
         let start = Int(opening.start.timeIntervalSince1970)
         guard let viewer = account.identity?.userID else { throw IdentityIssue.signInAgain }
         let participants = Set([coach, viewer])
-        let paths = participants.flatMap { uid in
-            (0..<(opening.minutes / 15)).map { documentPrefix + "coachDirectory/\(uid)/occupied/\(start + $0 * 900)" }
+        let quarters = (0..<(opening.minutes / 15)).map { start + $0 * 900 }.filter { epoch in
+            guard let booking else { return true }
+            return epoch < booking.startEpoch || epoch >= booking.startEpoch + booking.minutes * 60
         }
+        if quarters.isEmpty { return true }
+        let paths = participants.flatMap { uid in quarters.map { documentPrefix + "coachDirectory/\(uid)/occupied/\($0)" } }
         var request = URLRequest(url: URL(string: configuration.firestoreURL.absoluteString + ":batchGet")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -207,7 +217,7 @@ struct FirebaseBookingService {
         }
         var writes: [[String: Any]] = [[
             "update": ["name": documentPrefix + "bookings/" + booking.id, "fields": ["status": ["stringValue": action.rawValue]]],
-            "updateMask": ["fieldPaths": ["status"]], "currentDocument": ["exists": true],
+            "updateMask": ["fieldPaths": ["status"]], "currentDocument": booking.version.map { ["updateTime": $0] as [String: Any] } ?? ["exists": true],
             "updateTransforms": [["fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"]]
         ]]
         if action == .cancel {
@@ -222,7 +232,84 @@ struct FirebaseBookingService {
         }
         do { try await commit(writes) }
         catch {
-            if let saved = try? await self.booking(id: booking.id), saved.status == action.rawValue { return saved }
+            if let saved = try? await self.booking(id: booking.id), saved.status == action.rawValue,
+               saved.slotID == booking.slotID, saved.minutes == booking.minutes { return saved }
+            throw error
+        }
+        return try await self.booking(id: booking.id)
+    }
+
+    /// Holding the replacement and changing the shared receipt is atomic. Releasing the former
+    /// quarters is a second idempotent commit so even a full hour fits the rules' read budget.
+    func reschedule(_ expected: ConnectedBooking, to opening: Opening) async throws -> ConnectedBooking {
+        let saved = try await holdReschedule(expected, to: opening)
+        guard saved.previousStart != nil else { return saved }
+        do { return try await finishReschedule(saved) }
+        catch { return try await booking(id: expected.id) }
+    }
+
+    func holdReschedule(_ expected: ConnectedBooking, to opening: Opening) async throws -> ConnectedBooking {
+        guard let actor = account.identity else { throw IdentityIssue.signInAgain }
+        guard actor.userID == expected.playerUID || (actor.isCoach && actor.userID == expected.coachUID) else {
+            throw BookingServiceIssue.denied
+        }
+        guard let version = expected.version, expected.previousStart == nil,
+              ["requested", "confirmed"].contains(expected.status), expected.start > .now,
+              opening.start > .now, [30, 45, 60].contains(opening.minutes),
+              let start = Int(opening.id), start > 0, start < Int.max - 3600, start % 900 == 0,
+              Double(start) == opening.start.timeIntervalSince1970, start != expected.startEpoch else {
+            throw BookingServiceIssue.invalidInput("Choose a different future opening for this session.")
+        }
+        let status = actor.userID == expected.coachUID ? "confirmed" : "requested"
+        let fields = ["slotID": ["stringValue": opening.id], "startEpoch": ["integerValue": String(start)],
+                      "minutes": ["integerValue": String(opening.minutes)], "status": ["stringValue": status],
+                      "previousStart": ["integerValue": String(expected.startEpoch)],
+                      "previousMinutes": ["integerValue": String(expected.minutes)]]
+        var writes: [[String: Any]] = [["update": ["name": documentPrefix + "bookings/" + expected.id, "fields": fields],
+                                        "updateMask": ["fieldPaths": Array(fields.keys)],
+                                        "currentDocument": ["updateTime": version],
+                                        "updateTransforms": [["fieldPath": "movedAt", "setToServerValue": "REQUEST_TIME"]]],
+                                       markOpening(coach: expected.coachUID, slot: opening.id, available: false)]
+        let old = Self.quarters(start: expected.startEpoch, minutes: expected.minutes)
+        let new = Self.quarters(start: start, minutes: opening.minutes)
+        writes += holdQuarters(id: expected.id, coachUID: expected.coachUID, playerUID: expected.playerUID,
+                               startEpoch: start, quarters: new.subtracting(old))
+        do { try await commit(writes) }
+        catch {
+            // Only the same destination on the same private receipt can satisfy a replay.
+            let saved = try await booking(id: expected.id)
+            guard saved.slotID == opening.id, saved.minutes == opening.minutes, ["requested","confirmed"].contains(saved.status) else {
+                if saved.version != version {
+                    throw BookingServiceIssue.invalidInput("This session changed. Refresh it before choosing another time.")
+                }
+                if (error as? BookingServiceIssue) == .denied || (error as? BookingServiceIssue) == .slotUnavailable {
+                    throw BookingServiceIssue.slotUnavailable
+                }
+                throw error
+            }
+        }
+        return try await booking(id: expected.id)
+    }
+
+    func finishReschedule(_ booking: ConnectedBooking) async throws -> ConnectedBooking {
+        guard let previous = booking.previousStart, let minutes = booking.previousMinutes else { return booking }
+        guard let uid = account.identity?.userID, uid == booking.playerUID || uid == booking.coachUID,
+              let version = booking.version, [30, 45, 60].contains(minutes) else { throw BookingServiceIssue.denied }
+        let release = Self.quarters(start: previous, minutes: minutes)
+            .subtracting(Self.quarters(start: booking.startEpoch, minutes: booking.minutes))
+        var writes: [[String: Any]] = [["update": ["name": documentPrefix + "bookings/" + booking.id, "fields": [:]],
+                                        "updateMask": ["fieldPaths": ["previousStart", "previousMinutes"]],
+                                        "currentDocument": ["updateTime": version]],
+                                       markOpening(coach: booking.coachUID, slot: String(previous), available: true)]
+        for epoch in release.sorted() {
+            for participant in [booking.coachUID, booking.playerUID] {
+                writes.append(["delete": documentPrefix + "participantLocks/\(participant)__\(epoch)"])
+                writes.append(["delete": documentPrefix + "coachDirectory/\(participant)/occupied/\(epoch)"])
+            }
+        }
+        do { try await commit(writes) }
+        catch {
+            if let saved = try? await self.booking(id: booking.id), saved.previousStart == nil { return saved }
             throw error
         }
         return try await self.booking(id: booking.id)
@@ -281,8 +368,19 @@ struct FirebaseBookingService {
         ]
         var ops: [[String: Any]] = [createOp(path: "bookings/\(requestID)", fields: bookingFields)]
         ops.append(markOpening(coach: coachUID, slot: slotID, available: false))
-        for index in 0..<(minutes / 15) {
-            let bucket = startEpoch + index * 900
+        ops += holdQuarters(id: requestID, coachUID: coachUID, playerUID: playerUID, startEpoch: startEpoch,
+                           quarters: Self.quarters(start: startEpoch, minutes: minutes))
+        return ops
+    }
+
+    private static func quarters(start: Int, minutes: Int) -> Set<Int> {
+        Set((0..<(minutes / 15)).map { start + $0 * 900 })
+    }
+
+    private func holdQuarters(id requestID: String, coachUID: String, playerUID: String, startEpoch: Int,
+                              quarters: Set<Int>) -> [[String: Any]] {
+        var ops: [[String: Any]] = []
+        for bucket in quarters.sorted() {
             let lockFields: [String: Any] = [
                 "bookingID": ["stringValue": requestID],
                 "coachUID": ["stringValue": coachUID],
@@ -336,6 +434,7 @@ struct FirebaseBookingService {
     private struct WireDocument: Decodable {
         struct Field: Decodable { let stringValue: String?; let integerValue: String?; let timestampValue: String? }
         let name: String
+        let updateTime: String?
         let fields: [String: Field]
         var id: String { name.components(separatedBy: "/").last ?? "" }
     }
@@ -359,6 +458,8 @@ struct FirebaseBookingService {
             throw BookingServiceIssue.invalidResponse
         }
         return ConnectedBooking(id: expectedID, coachUID: coachUID, playerUID: playerUID, slotID: slotID,
-                                startEpoch: startEpoch, minutes: minutes, focus: focus, status: status, createdAt: createdAt)
+                                startEpoch: startEpoch, minutes: minutes, focus: focus, status: status, createdAt: createdAt, version: doc.updateTime,
+                                previousStart: doc.fields["previousStart"]?.integerValue.flatMap(Int.init),
+                                previousMinutes: doc.fields["previousMinutes"]?.integerValue.flatMap(Int.init))
     }
 }

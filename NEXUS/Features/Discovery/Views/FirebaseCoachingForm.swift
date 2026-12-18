@@ -22,6 +22,7 @@ struct FirebaseCoachingForm: View {
     @State private var minutes = 45
     @State private var cancelBooking: ConnectedBooking?
     @State private var detailBooking: ConnectedBooking?
+    @State private var moving: ConnectedBooking?
     @State private var loaded = false
     @Environment(\.calendar) private var calendar
     @State private var period = Period.all
@@ -53,6 +54,12 @@ struct FirebaseCoachingForm: View {
         }
         .sheet(item: $detailBooking) { booking in
             ConnectedPracticeSessionDetails(model: model, bookingID: booking.id)
+        }
+        .sheet(item: $moving, onDismiss: { refresh() }) { booking in
+            RescheduleSessionForm(service: model.bookings, booking: booking) { saved in
+                if let index = sessions.firstIndex(where: { $0.id == saved.id }) { sessions[index] = saved }
+                moving = nil
+            }
         }
         .onAppear { refresh() }
         .onChange(of: page) { _, _ in
@@ -205,13 +212,23 @@ struct FirebaseCoachingForm: View {
             let status = booking.status == "requested" ? (date <= .now ? "Request expired" : "Pending coach confirmation") : booking.status.capitalized
             Text(status).font(.subheadline.weight(.semibold)).accessibilityLabel("Status: " + status)
             Button("Session details") { detailBooking = booking }.buttonStyle(.bordered)
-            if page == .desk && booking.status == "requested" && date > .now {
+            if booking.previousStart != nil {
+                Button("Finish releasing previous time") {
+                    model.perform {
+                        let saved = try await model.bookings.finishReschedule(booking)
+                        if let index = sessions.firstIndex(where: { $0.id == saved.id }) { sessions[index] = saved }
+                        return "Previous time released."
+                    }
+                }.buttonStyle(.bordered)
+            }
+            if booking.previousStart == nil && page == .desk && booking.status == "requested" && date > .now {
                 Button("Accept request") { change(booking, .confirm) }.buttonStyle(.borderedProminent)
             }
-            if page == .desk && booking.status == "confirmed" && date.addingTimeInterval(Double(booking.minutes * 60)) <= .now {
+            if booking.previousStart == nil && page == .desk && booking.status == "confirmed" && date.addingTimeInterval(Double(booking.minutes * 60)) <= .now {
                 Button("Mark completed") { change(booking, .complete) }.buttonStyle(.bordered)
             }
-            if ["requested", "confirmed"].contains(booking.status) && date > .now {
+            if booking.previousStart == nil && ["requested", "confirmed"].contains(booking.status) && date > .now {
+                Button("Reschedule") { moving = booking }.buttonStyle(.bordered)
                 Button("Cancel session", role: .destructive) { cancelBooking = booking }.buttonStyle(.bordered)
             }
         }.padding(.vertical, 4)
@@ -252,5 +269,87 @@ struct FirebaseCoachingForm: View {
             loaded = true
             return nil
         }
+    }
+}
+
+@MainActor
+private struct RescheduleSessionForm: View {
+    let service: FirebaseBookingService
+    let booking: ConnectedBooking
+    let changed: (ConnectedBooking) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.calendar) private var calendar
+    @State private var openings: [FirebaseBookingService.Opening] = []
+    @State private var selection: FirebaseBookingService.Opening?
+    @State private var busy = false
+    @State private var loaded = false
+    @State private var notice: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Current session") {
+                    Text(booking.focus).font(.headline)
+                    Text(booking.start, format: .dateTime.weekday().month().day())
+                    Text(CoachingDates.windowLabel(start: booking.start, end: booking.end, calendar: calendar))
+                }
+                Section("Choose a new time") {
+                    if busy { ProgressView() }
+                    if loaded && openings.isEmpty { Text("No other openings available.").foregroundStyle(.secondary) }
+                    ForEach(openings) { item in
+                        Button { selection = item } label: {
+                            VStack(alignment: .leading) {
+                                Label(item.start.formatted(date: .abbreviated, time: .omitted),
+                                      systemImage: item == selection ? "checkmark.circle.fill" : "circle")
+                                Text(CoachingDates.windowLabel(start: item.start, end: item.start.addingTimeInterval(Double(item.minutes * 60)),
+                                                              calendar: calendar)).font(.subheadline)
+                            }
+                        }
+                    }
+                    Button("Refresh openings") { Task { await load() } }
+                }
+                if let notice { Text(notice).foregroundStyle(NexusTheme.danger) }
+                if let selection {
+                    Section {
+                        Button("Move session") { Task { await save(selection) } }.buttonStyle(.borderedProminent)
+                    } footer: {
+                        Text(service.account.identity?.userID == booking.playerUID
+                             ? "Your coach will review the new time. Your training focus and drills stay with this session."
+                             : "The new time will be confirmed on both calendars.")
+                    }
+                }
+            }
+            .disabled(busy)
+            .navigationTitle("Reschedule session").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(busy) } }
+            .interactiveDismissDisabled(busy)
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            openings = try await service.openings(coach: booking.coachUID, replacing: booking)
+            if let selection, !openings.contains(selection) { self.selection = nil }
+            loaded = true
+        } catch { notice = error.localizedDescription }
+    }
+
+    private func save(_ choice: FirebaseBookingService.Opening) async {
+        guard !busy else { return }
+        busy = true
+        do {
+            let saved = try await service.reschedule(booking, to: choice)
+            changed(saved)
+            dismiss()
+        } catch {
+            notice = error.localizedDescription
+            busy = false
+            await load()
+        }
+        busy = false
     }
 }

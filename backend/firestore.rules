@@ -30,21 +30,19 @@ service cloud.firestore {
           && next.status in outcomes && next.reviewedBy == request.auth.uid
           && next.reviewedAt == request.time && textWithin(next.reviewNote, 500);
     }
-    function lockMatches(coachUID, bucketEpoch, bookingID, playerUID, startEpoch) {
+    function lockMatches(coachUID, bucketEpoch, bookingID, playerUID) {
       let lock = getAfter(/databases/$(database)/documents/participantLocks/$(coachUID + '__' + string(bucketEpoch))).data;
       return getAfter(/databases/$(database)/documents/participantLocks/$(playerUID + '__' + string(bucketEpoch))).data.bookingID == bookingID
           && lock.bookingID == bookingID
           && lock.coachUID == coachUID
           && lock.playerUID == playerUID
-          && lock.startEpoch == startEpoch
-          && lock.bucketEpoch == bucketEpoch
-          && lock.createdAt == request.time;
+          && lock.bucketEpoch == bucketEpoch;
     }
     function allLocksHeld(data, bookingID) {
-      return lockMatches(data.coachUID, data.startEpoch, bookingID, data.playerUID, data.startEpoch)
-          && lockMatches(data.coachUID, data.startEpoch + 900, bookingID, data.playerUID, data.startEpoch)
-          && (data.minutes < 45 || lockMatches(data.coachUID, data.startEpoch + 1800, bookingID, data.playerUID, data.startEpoch))
-          && (data.minutes < 60 || lockMatches(data.coachUID, data.startEpoch + 2700, bookingID, data.playerUID, data.startEpoch));
+      return lockMatches(data.coachUID, data.startEpoch, bookingID, data.playerUID)
+          && lockMatches(data.coachUID, data.startEpoch + 900, bookingID, data.playerUID)
+          && (data.minutes < 45 || lockMatches(data.coachUID, data.startEpoch + 1800, bookingID, data.playerUID))
+          && (data.minutes < 60 || lockMatches(data.coachUID, data.startEpoch + 2700, bookingID, data.playerUID));
     }
     function lockBelongsToBooking(lock) {
       let booking = getAfter(/databases/$(database)/documents/bookings/$(lock.bookingID)).data;
@@ -55,7 +53,7 @@ service cloud.firestore {
           && booking.minutes in [30, 45, 60]
           && lock.bucketEpoch >= booking.startEpoch
           && lock.bucketEpoch < booking.startEpoch + booking.minutes * 60
-          && booking.createdAt == request.time;
+          && (booking.createdAt == request.time || booking.get('movedAt', null) == request.time);
     }
     function publishedCoach(uid) {
       return get(/databases/$(database)/documents/coachDirectory/$(uid)).data.published == true;
@@ -81,10 +79,48 @@ service cloud.firestore {
       return !existsAfter(/databases/$(database)/documents/participantLocks/$(b.coachUID + '__' + string(epoch)))
           && !existsAfter(/databases/$(database)/documents/participantLocks/$(b.playerUID + '__' + string(epoch)));
     }
+    function outside(start, minutes, t) {
+      return t < start || t >= start + minutes * 60;
+    }
+    function releasedPreviousBucket(b, t) {
+      return !outside(b.startEpoch, b.minutes, t) || freed(b, t);
+    }
+    function moveStart(id) {
+      let old = resource.data;
+      let next = request.resource.data;
+      return participant(old) && !('previousStart' in old) && old.status in ['requested','confirmed']
+          && old.startEpoch * 1000 > request.time.toMillis() && next.movedAt == request.time
+          && next.diff(old).affectedKeys().hasOnly(['slotID','startEpoch','minutes','previousStart','previousMinutes','movedAt','status'])
+          && next.previousStart == old.startEpoch && next.previousMinutes == old.minutes && old.slotID == string(old.startEpoch)
+          && next.startEpoch != old.startEpoch && validSlotStart(next.startEpoch) && next.slotID == string(next.startEpoch)
+          && next.minutes in [30,45,60] && openingReserved(next)
+          && ((isOwner(old.playerUID) && next.status == 'requested' && publishedCoach(old.coachUID))
+              || (verifiedCoach(old.coachUID) && next.status == 'confirmed'))
+          && allLocksHeld(next, id);
+    }
+    function moveRelease() {
+      let old = resource.data;
+      let next = request.resource.data;
+      let path = /databases/$(database)/documents/coachDirectory/$(old.coachUID)/openings/$(string(old.previousStart));
+      return participant(old) && !('previousStart' in next) && !('previousMinutes' in next)
+          && next.diff(old).affectedKeys().hasOnly(['previousStart','previousMinutes'])
+          && getAfter(path).data.available == true
+          && releasedPreviousBucket(old, old.previousStart) && releasedPreviousBucket(old, old.previousStart + 900)
+          && (old.previousMinutes < 45 || releasedPreviousBucket(old, old.previousStart + 1800))
+          && (old.previousMinutes < 60 || releasedPreviousBucket(old, old.previousStart + 2700));
+    }
+    function releasingOld(lock) {
+      let path = /databases/$(database)/documents/bookings/$(lock.bookingID);
+      let old = get(path).data;
+      let next = getAfter(path).data;
+      return participant(old) && 'previousStart' in old && !('previousStart' in next)
+          && !outside(old.previousStart, old.previousMinutes, lock.bucketEpoch)
+          && outside(next.startEpoch, next.minutes, lock.bucketEpoch);
+    }
     function bookingChange(id) {
       let old = resource.data;
       let next = request.resource.data;
-      return participant(old) && next.diff(old).affectedKeys().hasOnly(['status','updatedAt'])
+      return !('previousStart' in old) && participant(old) && next.diff(old).affectedKeys().hasOnly(['status','updatedAt'])
           && next.updatedAt == request.time
           && ((old.status == 'requested' && next.status == 'confirmed'
                && old.startEpoch * 1000 > request.time.toMillis() && verifiedCoach(old.coachUID))
@@ -335,7 +371,7 @@ service cloud.firestore {
         // Only a single quarter of a published opening, or the user's own time, can be checked.
         allow get: if signedIn() && quarter.matches('[0-9]{1,12}') && (isOwner(id) || offered());
         allow create: if signedIn() && exactly(request.resource.data, ['busy']) && request.resource.data.busy == true
-            && getAfter(privateLock()).data.playerUID == request.auth.uid && getAfter(privateLock()).data.createdAt == request.time;
+            && participant(getAfter(privateLock()).data) && getAfter(privateLock()).data.createdAt == request.time;
         allow delete: if signedIn() && !existsAfter(privateLock());
       }
       match /openings/{slot} {
@@ -346,15 +382,17 @@ service cloud.firestore {
           let lock = getAfter(firstLock()).data;
           let b = getAfter(/databases/$(database)/documents/bookings/$(lock.bookingID)).data;
           return resource.data.available == true && request.resource.data.available == false
-              && b.coachUID == id && b.slotID == slot && b.playerUID == request.auth.uid
-              && b.status == 'requested' && b.createdAt == request.time;
+              && b.coachUID == id && b.slotID == slot && participant(b)
+              && ((b.status == 'requested' && b.createdAt == request.time) || b.get('movedAt', null) == request.time);
         }
         function released() {
           let lock = get(firstLock()).data;
           let b = getAfter(/databases/$(database)/documents/bookings/$(lock.bookingID)).data;
           return resource.data.available == false && request.resource.data.available == true
-              && b.coachUID == id && b.slotID == slot && participant(b)
-              && b.status == 'cancelled' && b.updatedAt == request.time;
+              && b.coachUID == id && participant(b)
+              && ((b.slotID == slot && b.status == 'cancelled' && b.updatedAt == request.time)
+                  || (!('previousStart' in b)
+                      && get(/databases/$(database)/documents/bookings/$(lock.bookingID)).data.previousStart == resource.data.startEpoch));
         }
         // Rows from the earlier emulator schema may contain a reservation UUID.
         allow read: if signedIn() && publishedCoach(id) && resource.data.available in [true, false];
@@ -370,7 +408,7 @@ service cloud.firestore {
     // Coaching bookings are created only atomically alongside canonical 15-minute participant locks.
     match /bookings/{id} {
       allow get, list: if participant(resource.data);
-      allow update: if bookingChange(id);
+      allow update: if bookingChange(id) || moveStart(id) || moveRelease();
       allow create: if signedIn() && isUUID(id)
           && exactly(request.resource.data, ['requestID', 'coachUID', 'playerUID', 'slotID', 'startEpoch', 'minutes', 'focus', 'status', 'createdAt'])
           && request.resource.data.requestID == id
@@ -392,8 +430,7 @@ service cloud.firestore {
           && exactly(request.resource.data, ['bookingID', 'coachUID', 'playerUID', 'startEpoch', 'bucketEpoch', 'createdAt'])
           && isUUID(request.resource.data.bookingID)
           && validCoachID(request.resource.data.coachUID)
-          && request.resource.data.coachUID != request.auth.uid
-          && isOwner(request.resource.data.playerUID)
+          && participant(request.resource.data)
           && validSlotStart(request.resource.data.startEpoch)
           && request.resource.data.bucketEpoch is int
           && request.resource.data.bucketEpoch % 900 == 0
@@ -408,7 +445,7 @@ service cloud.firestore {
         return /databases/$(database)/documents/coachDirectory/$(uid)/occupied/$(string(lock.bucketEpoch));
       }
       allow create: if validLock(lockID) && getAfter(marker(request.resource.data)).data.busy == true;
-      allow delete: if signedIn() && cancelled(resource.data.bookingID) && !existsAfter(marker(resource.data));
+      allow delete: if signedIn() && (cancelled(resource.data.bookingID) || releasingOld(resource.data)) && !existsAfter(marker(resource.data));
     }
   }
 }

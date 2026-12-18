@@ -104,5 +104,51 @@ struct FirebaseBookingSmoke {
         _ = try await coach.change(study.booking, to: .cancel)
         let next = try await other.reserve(requestID: UUID(), coachUID: uid, slotID: slot.id, start: start, minutes: 60, focus: "Aim training")
         try check(next.booking.id != accepted.id && next.booking.status == "requested", "Another player can book the released time")
+        let original = try await coach.change(next.booking, to: .confirm)
+        let plan = ConnectedPracticePlan(title: "Rotations", game: "Rocket League", objective: "Recover to goal",
+                                         steps: ["Watch the replay", "Repeat the recovery"], debrief: "Which route saved time?")
+        let assigned = try await FirebasePracticePlanService(account: coachAccount).save(plan, bookingID: original.id, replacing: nil)
+        let fullHour = start.addingTimeInterval(7200)
+        try await coach.publish(start: fullHour, minutes: 60)
+        let later = try await other.openings(coach: uid, replacing: original).first { $0.start == fullHour }
+        guard let later else { throw CheckFailed(description: "No hour available to move") }
+        let rival = try await player.reserve(requestID: UUID(), coachUID: uid, slotID: later.id, start: later.start,
+                                             minutes: later.minutes, focus: "Someone else")
+        do {
+            _ = try await other.reschedule(original, to: later)
+            throw CheckFailed(description: "Busy hour displaced the original session")
+        } catch BookingServiceIssue.slotUnavailable {}
+        try check(try await coach.booking(id: original.id) == original, "A taken replacement keeps the original confirmation and time")
+        _ = try await player.change(rival.booking, to: .cancel)
+        let held = try await other.holdReschedule(original, to: later)
+        try check(held.id == original.id && held.start == fullHour && held.previousStart == original.startEpoch
+                  && held.status == "requested" && held.focus == original.focus,
+                  "A player moves the same receipt and focus to a new hour awaiting coach confirmation")
+        let resumed = try await coach.finishReschedule(try await coach.booking(id: held.id))
+        try check(resumed.previousStart == nil && resumed.start == fullHour && resumed.id == original.id,
+                  "The other participant finishes releasing the old time after an interrupted move")
+        let availableAgain = try await player.openings(coach: uid)
+        try check(availableAgain.contains(slot), "An unrelated player can choose the released hour")
+        let overlappingStart = fullHour.addingTimeInterval(900)
+        try await coach.publish(start: overlappingStart, minutes: 60)
+        guard let overlapping = try await coach.openings(coach: uid, replacing: resumed).first(where: { $0.start == overlappingStart }) else {
+            throw CheckFailed(description: "Partly overlapping replacement missing")
+        }
+        let moved = try await coach.reschedule(resumed, to: overlapping)
+        try check(moved.previousStart == nil && moved.status == "confirmed" && moved.id == original.id
+                  && moved.start == overlappingStart && moved.focus == original.focus,
+                  "The assigned coach confirms an overlapping full-hour move while keeping occupied quarters")
+        let savedPlan = try await FirebasePracticePlanService(account: otherAccount).load(bookingID: moved.id)
+        try check(savedPlan == assigned, "The rescheduled player retains the exact practice plan and drill order")
+        let latest = try await other.booking(id: original.id)
+        try check(latest == moved, "Both accounts read the same rescheduled receipt")
+        do {
+            _ = try await coach.change(original, to: .cancel)
+            throw CheckFailed(description: "A stale cancellation changed the new time")
+        } catch BookingServiceIssue.slotUnavailable {} catch BookingServiceIssue.denied {}
+        do {
+            _ = try await player.reschedule(moved, to: slot)
+            throw CheckFailed(description: "Unrelated account moved the session")
+        } catch BookingServiceIssue.denied {}
     }
 }
