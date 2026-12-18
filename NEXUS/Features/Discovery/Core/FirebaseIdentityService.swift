@@ -102,9 +102,10 @@ protocol AccountIdentityService {
 }
 
 nonisolated enum IdentityIssue: LocalizedError, Equatable {
-    case invalidCredentials, alreadyRegistered, weakPassword, throttled, unavailable, badResponse, signInAgain
+    case invalidCredentials, alreadyRegistered, weakPassword, throttled, unavailable, badResponse, signInAgain, accountDisabled
     var errorDescription: String? {
         switch self {
+        case .accountDisabled: "This account has been disabled. Contact a moderator if you need help."
         case .invalidCredentials: "Check the email and password."
         case .alreadyRegistered: "Try signing in or request a password reset."
         case .weakPassword: "Choose a longer password."
@@ -409,7 +410,11 @@ final class FirebaseIdentityService: AccountIdentityService {
         try check(expected)
         // A separate scene may have signed out or selected another account during the exchange.
         if let sessionStore, try sessionStore.load() != saved { throw CancellationError() }
-        if status == 400 || status == 401 || status == 403 { signOut(); throw IdentityIssue.signInAgain }
+        if status == 400 || status == 401 || status == 403 {
+            signOut()
+            if Self.authError(data) == "USER_DISABLED" { throw IdentityIssue.accountDisabled }
+            throw IdentityIssue.signInAgain
+        }
         struct Reply: Decodable { let id_token: String; let refresh_token: String; let expires_in: String; let user_id: String }
         guard status == 200 else { throw IdentityIssue.unavailable }
         guard let response = try? JSONDecoder().decode(Reply.self, from: data),
@@ -430,14 +435,19 @@ final class FirebaseIdentityService: AccountIdentityService {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data,status) = try await execute(request)
         if (200..<300).contains(status) { return data }
-        struct Failure: Decodable { struct Detail: Decodable { let message: String }; let error: Detail }
-        let code = (try? JSONDecoder().decode(Failure.self, from: data))?.error.message ?? ""
+        let code = Self.authError(data)
+        if code == "USER_DISABLED" { throw IdentityIssue.accountDisabled }
         if reset && code == "EMAIL_NOT_FOUND" { return Data() }
         if status == 429 || code.hasPrefix("TOO_MANY_ATTEMPTS") { throw IdentityIssue.throttled }
         if code == "EMAIL_EXISTS" { throw IdentityIssue.alreadyRegistered }
         if code.hasPrefix("WEAK_PASSWORD") { throw IdentityIssue.weakPassword }
         if status == 400 { throw IdentityIssue.invalidCredentials }
         throw IdentityIssue.unavailable
+    }
+
+    private static func authError(_ data: Data) -> String {
+        struct Failure: Decodable { struct Detail: Decodable { let message: String }; let error: Detail }
+        return (try? JSONDecoder().decode(Failure.self, from: data))?.error.message ?? ""
     }
 
     private func execute(_ request: URLRequest) async throws -> (Data, Int) {

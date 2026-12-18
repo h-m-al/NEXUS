@@ -108,6 +108,30 @@ test('concurrent reviewer decisions result in a single stable terminal decision'
   const current = await ok(read(path, player))
   assert.ok(['actioned', 'dismissed'].includes(current.fields.status.stringValue))
 })
+test('a warning cannot be finalized without its matching private delivery', async () => {
+  const target = await user()
+  const path = reportPath()
+  await ok(submit(path, player, { ...report(player.uid), reportedUID: target.uid }))
+  await denied(decision(path, reviewer, 'warned', { reviewNote: 'Warning issued to the reported player.' }))
+  const warning = 'accountWarnings/' + target.uid + '/notices/' + path.split('/')[1]
+  await denied(write(warning, reviewer, { message: 'Unlinked notice' }, { timestamp: 'issuedAt' }))
+  await denied(write(warning, target, { message: 'Forged notice' }, { timestamp: 'issuedAt' }))
+  assert.equal((await ok(read(path, player))).fields.status.stringValue, 'pending')
+})
+test('permanent enforcement is reserved for trusted execution on an independently reported account', async () => {
+  const target = await user()
+  const path = reportPath()
+  await ok(submit(path, player, { ...report(player.uid), reportedUID: target.uid }))
+  await denied(decision(path, peer, 'banRequested'))
+  await denied(decision(path, reviewer, 'banned'))
+  await denied(write('accountBans/' + target.uid, reviewer, { banned: true }))
+  const selfTarget = reportPath()
+  await ok(submit(selfTarget, player, { ...report(player.uid), reportedUID: reviewer.uid }))
+  await denied(decision(selfTarget, reviewer, 'banRequested'))
+  const noTarget = reportPath()
+  await ok(submit(noTarget, player, report(player.uid)))
+  await denied(decision(noTarget, reviewer, 'banRequested'))
+})
 test('coach applications use the applicant UID; decisions never mint coach privileges', async () => {
   for (const status of ['approved', 'rejected']) {
     const applicant = await user()

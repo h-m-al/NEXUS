@@ -8,16 +8,19 @@ nonisolated enum CaseCollection: String, CaseIterable, Identifiable, Sendable {
     var id: Self { self }
     var title: String { self == .reports ? "Reports" : "Coach applications" }
     var ownerField: String { self == .reports ? "reporterUID" : "applicantUID" }
-    var statuses: [ReviewStatus] { self == .reports ? [.pending, .actioned, .dismissed, .suspended, .elapsed, .removed, .warned] : [.pending, .approved, .rejected] }
-    var decisions: [String] { statuses.filter { $0 != .pending && $0 != .elapsed }.map(\.rawValue) }
+    var statuses: [ReviewStatus] { self == .reports ? [.pending, .actioned, .dismissed, .suspended, .elapsed, .removed, .warned, .banRequested, .banned, .banUnavailable] : [.pending, .approved, .rejected] }
+    var decisions: [String] { statuses.filter { ![.pending, .elapsed, .banRequested, .banUnavailable].contains($0) }.map(\.rawValue) }
 }
 
 nonisolated enum ReviewStatus: String, Identifiable, Sendable {
     case pending, actioned, dismissed, approved, rejected, suspended, elapsed
-    case warned, removed
+    case removed, warned, banRequested, banned, banUnavailable
     var id: Self { self }
     var label: String {
         switch self {
+        case .banned: "Permanent account ban"
+        case .banRequested: "Account ban awaiting enforcement"
+        case .banUnavailable: "Account ban unavailable"
         case .warned: "Player warning"
         case .removed: "Content removed"
         case .actioned: "Action taken"
@@ -52,6 +55,7 @@ nonisolated struct ConnectedCase: Identifiable, Equatable, Sendable {
     var reviewerUID: String? = nil
     var reportedUID: String? = nil
     var suspensionRequestedAt: Date? = nil
+    var banAppliedAt: Date? = nil
 
     var suspensionEndsAt: Date? { suspensionRequestedAt?.addingTimeInterval(7 * 24 * 60 * 60) }
 
@@ -70,7 +74,7 @@ nonisolated struct ConnectedCase: Identifiable, Equatable, Sendable {
     func decisions(for reviewer: String) -> [String] {
         guard status == "pending", reviewer != owner, reviewer != reportedUID else { return [] }
         if suspensionRequestedAt != nil { return ["suspended"] }
-        return collection.decisions.filter { (!["suspended","warned"].contains($0) || reportedUID != nil) && ($0 != "removed" || removalPath != nil) }
+        return collection.decisions.filter { (!["suspended","warned","banned"].contains($0) || reportedUID != nil) && ($0 != "removed" || removalPath != nil) }
     }
 }
 
@@ -252,7 +256,8 @@ struct FirebaseCaseService {
             return try await suspend(item, reviewer: identity.userID, note: note)
         }
         if decision == "warned" { return try await warn(item, reviewer: identity.userID, message: note) }
-        let fields = try ["status": decision, "reviewedBy": identity.userID, "reviewNote": clean(note, limit: 500, title: "Review note")]
+        let recorded = decision == "banned" ? "banRequested" : decision
+        let fields = try ["status": recorded, "reviewedBy": identity.userID, "reviewNote": clean(note, limit: 500, title: "Review note")]
         if decision == "removed", let path = item.removalPath {
             let target = configuration.firestoreURL.appendingPathComponent(path)
             let document = try decode(WireDocument.self, data: try await send(URLRequest(url: target)))
@@ -273,7 +278,7 @@ struct FirebaseCaseService {
             receipt["currentDocument"] = ["updateTime": item.version]
             try await commit([receipt, change])
         } else { try await updateCase(item, fields: fields, timestamp: "reviewedAt") }
-        return decision
+        return recorded
     }
 
     private func warn(_ item: ConnectedCase, reviewer: String, message: String) async throws -> String {
@@ -424,6 +429,7 @@ struct FirebaseCaseService {
                              submittedAt: Self.timestamp(doc.fields["createdAt"]?.timestampValue),
                              reviewedAt: Self.timestamp(doc.fields["reviewedAt"]?.timestampValue),
                              reviewerUID: doc.fields["reviewedBy"]?.stringValue, reportedUID: doc.fields["reportedUID"]?.stringValue,
-                             suspensionRequestedAt: Self.timestamp(doc.fields["suspensionRequestedAt"]?.timestampValue))
+                             suspensionRequestedAt: Self.timestamp(doc.fields["suspensionRequestedAt"]?.timestampValue),
+                             banAppliedAt: Self.timestamp(doc.fields["banAppliedAt"]?.timestampValue))
     }
 }

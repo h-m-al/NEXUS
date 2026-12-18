@@ -52,6 +52,14 @@ With the emulator flag enabled, `swift test --filter ConnectedSquadJourneyTests`
 
 To check a connected practice plan, run `npm run test:practice` from `backend` with the local emulator stack stopped. The fixture signs in two verified coach accounts and uses the Swift app services to book, confirm, attach, replace and remove a plan. The player signs back in to read the saved drills.
 
+## Permanent bans in the local demo
+
+Start from the backend directory with `npm start`. The Auth, Firestore and Realtime Database emulators and the trusted account ban worker use loopback and the `demo-nexus` project. For an already running manual suite, run `npm run worker:bans` in a separate terminal. Only the local worker uses the emulator's administrative credential.
+
+In **Reports**, open a pending report with another player's verified account ID, choose **Permanent account ban**, enter a reason and confirm. The receipt initially shows **Account ban awaiting enforcement**. The worker sets access markers used by Firestore and Realtime Database, disables the Auth user, revokes refresh credentials and removes lounge presence. The receipt shows **Permanent account ban** and its enforcement time once all steps succeed. A failed step is retried. A nonexistent target produces **Account ban unavailable**. The separate **Lounge suspension (7 days)** continues to affect lounge joins only.
+
+On a running suite, set `NEXUS_TEST_EMULATORS=1` and run `swift test --filter ConnectedPermanentBanTests` from the source root. The test uses four disposable accounts, including a reviewer, and verifies both a previously issued token and a fresh login. The local worker must be running for this test.
+
 ## Cold recovery check
 
 Stop any manual emulator session, then run `npm run test:restart`. The first process creates disposable identities, records a terminal moderation decision and joins a lounge, exports all three service stores, and shuts down. A fresh process imports them and signs in again to verify the original UID, reviewer UID, terminal status, two server timestamps and membership. The driver cleans its uniquely allocated `.runtime` subdirectory. Keep real user data out of this test.

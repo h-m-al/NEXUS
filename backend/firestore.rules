@@ -1,7 +1,9 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
+    function signedIn() {
+      return request.auth != null && !exists(/databases/$(database)/documents/accountBans/$(request.auth.uid));
+    }
     function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
     function isReviewer() { return signedIn() && request.auth.token.get('moderator', false) == true; }
     function isUUID(id) {
@@ -166,6 +168,12 @@ service cloud.firestore {
         return 'reportedUID' in old && (removedClip(old)
             || (old.subjectID.matches('comment/[a-z0-9-]{1,64}/[a-f0-9-]{36}') && removedComment(old)));
       }
+      function banRequested() {
+        let target = resource.data.get('reportedUID', '');
+        return request.resource.data.status == 'banRequested' && target != '' && target != request.auth.uid
+            && validTarget(resource.data) && !('suspensionRequestedAt' in resource.data)
+            && finalReview(resource.data.reporterUID, ['banRequested']);
+      }
       function warningDelivered() {
         let target = resource.data.get('reportedUID', '');
         return request.resource.data.status == 'warned' && target != '' && target != request.auth.uid
@@ -200,7 +208,7 @@ service cloud.firestore {
       allow update: if (resource.data.get('reportedUID', '') != request.auth.uid
           && !('suspensionRequestedAt' in resource.data) && (finalReview(resource.data.reporterUID, ['actioned', 'dismissed'])
               || (finalReview(resource.data.reporterUID, ['removed']) && removal())))
-          || reviewSuspension() || warningDelivered();
+          || reviewSuspension() || warningDelivered() || banRequested();
     }
     match /accountWarnings/{uid}/notices/{id} {
       function confirmed() {

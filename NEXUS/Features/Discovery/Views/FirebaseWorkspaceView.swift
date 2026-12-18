@@ -69,7 +69,7 @@ struct FirebaseWorkspaceView: View {
                 retrySavedSession = false
                 return notice
             } catch {
-                retrySavedSession = (error as? IdentityIssue) != .signInAgain
+                retrySavedSession = ![IdentityIssue.signInAgain, .accountDisabled].contains(error as? IdentityIssue ?? .unavailable)
                 throw error
             }
         }
@@ -492,6 +492,7 @@ private struct ConnectedCaseSummary: View {
             LabeledContent("Status", value: ReviewStatus(rawValue: record.status)?.label ?? record.status)
             if let date = record.submittedAt { LabeledContent("Submitted", value: date.formatted()) }
             if let date = record.reviewedAt { LabeledContent("Decision recorded", value: date.formatted()) }
+            if let date = record.banAppliedAt { LabeledContent("Account access disabled", value: date.formatted()) }
             if let note = record.reviewNote { LabeledContent("Reviewer note", value: note) }
             if showReviewer, let reviewer = record.reviewerUID {
                 LabeledContent("Reviewer ID") { Text(reviewer).textSelection(.enabled) }
@@ -572,7 +573,7 @@ private struct FirebaseReviewerQueue: View {
                                 .disabled(item.suspensionRequestedAt != nil)
                             Button(item.suspensionRequestedAt == nil ? "Review decision" : "Finish lounge suspension") { confirm = true }
                                 .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                .confirmationDialog(decision == "suspended" ? "Confirm the seven-day lounge suspension for this reported account?" : "Record \(decision) as the final outcome?", isPresented: $confirm, titleVisibility: .visible) {
+                                .confirmationDialog(decision == "banned" ? "Permanently ban this account from NEXUS? This disables sign-in and access to connected services." : (decision == "suspended" ? "Confirm the seven-day lounge suspension for this reported account?" : "Record \(decision) as the final outcome?"), isPresented: $confirm, titleVisibility: .visible) {
                                     Button("Confirm decision", role: .destructive) { save(item) }
                                     Button("Cancel", role: .cancel) { }
                                 }
