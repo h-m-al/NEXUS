@@ -209,6 +209,7 @@ private struct FirebaseAccountDesk: View {
     @State private var selectedRoom = ""
     @State private var messagePeer: String?
     @State private var subject = ""
+    @State private var reportedItem: String?
     @State private var reportedUID = ""
     @State private var loungeReport: LoungeReportTarget?
     @State private var reason = ""
@@ -310,6 +311,9 @@ private struct FirebaseAccountDesk: View {
                     LabeledContent("Lounge", value: loungeReport.room)
                     LabeledContent("Reporting", value: loungeReport.label)
                     Button("Choose another item") { startReport() }
+                } else if let reportedItem {
+                    Label(reportedItem, systemImage: "flag.fill")
+                    Button("Choose another item") { startReport() }
                 } else {
                     TextField("Item or content ID", text: $subject)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -332,12 +336,14 @@ private struct FirebaseAccountDesk: View {
                         receipt = id.uuidString
                         lastSubmittedReceipt = id.uuidString
                         reportID = UUID()
-                        subject = ""; reason = ""; evidence = ""; reportedUID = ""; loungeReport = nil
+                        subject = ""; reason = ""; evidence = ""; reportedUID = ""; loungeReport = nil; reportedItem = nil
                         return "Report submitted. You can follow the decision in My reports."
                     }
                 }.disabled([subject, reason, evidence].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
             } footer: {
-                Text(loungeReport == nil ? "Include the item ID and describe what a reviewer should check." : "The reviewer receives the selected member’s account ID and room with your description.")
+                Text(loungeReport != nil ? "The selected member and room are included with your description." :
+                     reportedItem != nil ? "The original item is linked to your report. Describe what the moderator should check." :
+                     "Include the item ID and describe what the moderator should check.")
             }
             if let lastSubmittedReceipt {
                 Section("Latest report receipt") {
@@ -396,8 +402,8 @@ private struct FirebaseAccountDesk: View {
                 selectedRoom = room; navigation.open(.lounge)
             }, openMessages: { peer in
                 messagePeer = peer; navigation.open(.messages)
-            }) { subject, owner in
-                startReport(subjectID: subject, owner: owner)
+            }) { subject, owner, title in
+                startReport(subjectID: subject, owner: owner, title: title)
             }
         case .profile, .squads:
             FirebasePreferencesForm(model: model, showSettings: navigation.page == .profile) { room in
@@ -430,7 +436,8 @@ private struct FirebaseAccountDesk: View {
         }
     }
 
-    private func startReport(subjectID: String = "", owner: String? = nil, member: LoungeReportTarget? = nil) {
+    private func startReport(subjectID: String = "", owner: String? = nil, title: String? = nil, member: LoungeReportTarget? = nil) {
+        reportedItem = title
         loungeReport = member
         subject = subjectID
         reportedUID = member?.memberUID ?? owner ?? ""
@@ -506,6 +513,46 @@ private struct FirebaseReportReceipts: View {
     }
 }
 
+@MainActor
+private struct ReportedContentPreview: View {
+    let model: FirebaseWorkspaceModel
+    let item: ConnectedCase
+    @State private var source: FirebaseCaseService.Evidence?
+    @State private var issue: String?
+    @State private var muted = true
+    @State private var attempt = 0
+
+    var body: some View {
+        Section("Original content") {
+            if let source {
+                switch source {
+                case .comment(let text):
+                    Label("Reported comment", systemImage: "text.bubble")
+                    Text(text).textSelection(.enabled)
+                case .clip(let title, let id):
+                    Text(title).font(.headline)
+                    UploadedClipPlayer(account: model.account, id: id, active: true, muted: $muted)
+                        .aspectRatio(16 / 9, contentMode: .fit)
+                    Button(muted ? "Unmute clip" : "Mute clip") { muted.toggle() }
+                }
+            } else if let issue {
+                Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(NexusTheme.danger)
+                Button("Try again") { attempt += 1 }
+            } else { ProgressView("Checking the original item") }
+        }
+        .task(id: attempt) {
+            issue = nil
+            do {
+                let evidence = try await model.cases.evidence(for: item)
+                try Task.checkCancellation()
+                source = evidence
+            } catch is CancellationError { }
+            catch IdentityIssue.signInAgain { model.endSession() }
+            catch { issue = error.localizedDescription }
+        }
+    }
+}
+
 private struct ConnectedCaseSummary: View {
     let record: ConnectedCase
     var showReviewer = false
@@ -557,6 +604,14 @@ private struct FirebaseReviewerQueue: View {
     @State private var decision = ""
     @State private var note = ""
     @State private var confirm = false
+    @State private var filter = ConnectedCase.ReportFilter.all
+    @State private var feedback = 0
+
+    private var visible: [ConnectedCase] {
+        guard collection == .reports else { return rows }
+        let catalog = Set(LocalHighlightRepository.catalog.map(\.id))
+        return rows.filter { filter.includes($0, catalogIDs: catalog) }
+    }
 
     var body: some View {
         Section {
@@ -564,13 +619,21 @@ private struct FirebaseReviewerQueue: View {
                 ForEach(collection.statuses) { option in Text(option.label).tag(option) }
             }
             .pickerStyle(.menu)
+            if collection == .reports {
+                Picker("Report type", selection: $filter) {
+                    ForEach(ConnectedCase.ReportFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                if loaded {
+                    LabeledContent("Matching reports", value: "\(visible.count) of \(rows.count) loaded")
+                }
+            }
             Button(loaded ? "Refresh queue" : "Load queue") { load(more: false) }
         }
         Section(status == .pending ? "Oldest submissions first" : "Most recent decisions first") {
-            if loaded && rows.isEmpty {
-                Text("No records match this status.").foregroundStyle(.secondary)
+            if loaded && visible.isEmpty {
+                Text(next == nil ? "No records match these filters." : "No matches yet. Load more records to continue.").foregroundStyle(.secondary)
             }
-            ForEach(rows) { item in
+            ForEach(visible) { item in
                 Button {
                     selected = item
                     decision = item.decisions(for: reviewer).first ?? ""
@@ -579,7 +642,8 @@ private struct FirebaseReviewerQueue: View {
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(item.subject).font(.headline)
+                            Text(item.displaySubject).font(.headline)
+                                .foregroundStyle(NexusTheme.text).lineLimit(2)
                             Text(item.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                             if let time = status == .pending ? item.submittedAt : item.reviewedAt {
                                 Text(time.formatted()).font(.caption).foregroundStyle(.secondary)
@@ -595,6 +659,7 @@ private struct FirebaseReviewerQueue: View {
             if next != nil { Button("Load more records") { load(more: true) } }
         }
         .onAppear { if !loaded { load(more: false) } }
+        .sensoryFeedback(.success, trigger: feedback)
         .onChange(of: status) { _, _ in reset(); load(more: false) }
         .sheet(item: $selected) { item in
             NavigationStack {
@@ -604,7 +669,13 @@ private struct FirebaseReviewerQueue: View {
                         Label(message, systemImage: "exclamationmark.circle").foregroundStyle(NexusTheme.danger)
                     }
                     ConnectedCaseSummary(record: item, showReviewer: true)
+                    if item.status == "pending" && item.decisions(for: reviewer).isEmpty {
+                        Label("Another moderator must review this submission.", systemImage: "person.2")
+                    }
                     if !item.decisions(for: reviewer).isEmpty {
+                        if item.removalPath != nil {
+                            ReportedContentPreview(model: model, item: item)
+                        }
                         Section("Decision") {
                             Picker("Outcome", selection: $decision) {
                                 ForEach(item.decisions(for: reviewer), id: \.self) { outcome in
@@ -624,6 +695,7 @@ private struct FirebaseReviewerQueue: View {
                     }
                 }
                 .disabled(model.busy)
+                .scrollDismissesKeyboard(.interactively)
                 .navigationTitle(item.collection == .reports ? "Review report" : "Review application")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -683,6 +755,7 @@ private struct FirebaseReviewerQueue: View {
             }
             rows.removeAll { $0.id == item.id }
             selected = nil
+            feedback += 1
             return "Recorded outcome: " + (ReviewStatus(rawValue: outcome)?.label ?? outcome)
         }
     }

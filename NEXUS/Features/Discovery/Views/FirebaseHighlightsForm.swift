@@ -5,8 +5,14 @@ struct FirebaseHighlightsForm: View {
     let model: FirebaseWorkspaceModel
     let openRoom: (String) -> Void
     let openMessages: (String) -> Void
-    let report: (String, String?) -> Void
+    let report: (String, String?, String) -> Void
     @Environment(\.scenePhase) private var scenePhase
+    private struct Destination: Identifiable {
+        let clip: GamingHighlight
+        let sharing: Bool
+        var id: String { (sharing ? "share-" : "comments-") + clip.id }
+    }
+    @State private var destination: Destination?
     @State private var savedOnly = false
     @State private var loaded = false
     @State private var loading = false
@@ -47,6 +53,25 @@ struct FirebaseHighlightsForm: View {
             if submitted {
                 Label("Submitted for review. Check My uploads for the decision.", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(NexusTheme.accent)
+            }
+        }
+        .sheet(item: $destination) { item in
+            NavigationStack {
+                Group {
+                    if item.sharing {
+                        HighlightShareForm(model: model, clip: item.clip) { peer in
+                            destination = nil
+                            openMessages(peer)
+                        }
+                    } else {
+                        CommunityDiscussion(service: service, clip: item.clip) { subject, author, title in
+                            destination = nil
+                            report(subject, author, title)
+                        }
+                    }
+                }
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { destination = nil } } }
             }
         }
         .task { if !loaded { reload() } }
@@ -113,7 +138,7 @@ struct FirebaseHighlightsForm: View {
                     Text("Couldn’t save this change. Refresh highlights and try again.").foregroundStyle(NexusTheme.danger)
                 }
                 if original == nil || original?.owner != model.account.identity?.userID {
-                    Button("Report highlight", systemImage: "flag") { report(clip.id, original?.owner) }
+                    Button("Report highlight", systemImage: "flag") { report(clip.id, original?.owner, clip.title) }
                 }
             } header: { Text(original == nil ? clip.game + " · " + clip.creator : "Community clip") }
         }
@@ -122,11 +147,15 @@ struct FirebaseHighlightsForm: View {
     @ViewBuilder private func actions(_ clip: GamingHighlight, comments: Bool) -> some View {
         reactionButton(.like, clip)
         if comments {
-            NavigationLink { CommunityDiscussion(service: service, clip: clip, report: report) } label: {
-                Label("Comments", systemImage: "bubble.left")
+            Button("Comments", systemImage: "bubble.left") {
+                playingID = nil
+                destination = Destination(clip: clip, sharing: false)
             }
         }
-        NavigationLink { HighlightShareForm(model: model, clip: clip, openMessages: openMessages) } label: { Label("Share", systemImage: "square.and.arrow.up") }
+        Button("Share", systemImage: "square.and.arrow.up") {
+            playingID = nil
+            destination = Destination(clip: clip, sharing: true)
+        }
     }
 
     private func reactionButton(_ action: HighlightAction, _ clip: GamingHighlight) -> some View {
@@ -185,7 +214,7 @@ struct FirebaseHighlightsForm: View {
 private struct CommunityDiscussion: View {
     let service: FirebaseCommunityHighlights
     let clip: GamingHighlight
-    let report: (String, String?) -> Void
+    let report: (String, String?, String) -> Void
     @State private var comments: [CommunityComment] = []
     @State private var bodyText = ""
     @State private var requestID = UUID()
@@ -206,7 +235,7 @@ private struct CommunityDiscussion: View {
                             run { try await service.remove(comment: comment.id, clip: clip.id) }
                         }
                     } else {
-                        Button("Report comment") { report("comment/" + clip.id + "/" + comment.id, comment.author) }
+                        Button("Report comment") { report("comment/" + clip.id + "/" + comment.id, comment.author, "Comment on " + clip.title) }
                     }
                 }
             }
@@ -223,7 +252,7 @@ private struct CommunityDiscussion: View {
             if let errorText { Text(errorText).foregroundStyle(NexusTheme.danger) }
             if busy { ProgressView() }
             Button("Refresh comments") { run {} }
-        }.disabled(busy).navigationTitle("Comments").task { run {} }
+        }.scrollDismissesKeyboard(.interactively).disabled(busy).navigationTitle("Comments").task { run {} }
     }
 
     private func run(_ change: @escaping @MainActor () async throws -> Void) {

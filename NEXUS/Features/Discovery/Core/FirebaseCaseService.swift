@@ -64,6 +64,28 @@ nonisolated struct ConnectedCase: Identifiable, Equatable, Sendable {
 
     var suspensionEndsAt: Date? { suspensionRequestedAt?.addingTimeInterval(7 * 24 * 60 * 60) }
 
+    enum ReportFilter: String, CaseIterable {
+        case all = "All", clips = "Clips", users = "Users"
+
+        func includes(_ report: ConnectedCase, catalogIDs: Set<String> = []) -> Bool {
+            switch self {
+            case .all: true
+            case .clips: report.subject.hasPrefix("comment/") || UUID(uuidString: report.subject) != nil
+                || catalogIDs.contains(report.subject)
+            case .users: report.reportedUID != nil
+            }
+        }
+    }
+
+    var displaySubject: String {
+        if collection == .applications { return subject }
+        if subject.hasPrefix("comment/") { return "Clip comment" }
+        if subject.hasPrefix("dm-") { return "Direct message" }
+        if subject.hasPrefix("lounge-") { return "Lounge member" }
+        if UUID(uuidString: subject) != nil { return "Community clip" }
+        return subject
+    }
+
     var removalPath: String? {
         guard collection == .reports, reportedUID != nil else { return nil }
         if UUID(uuidString: subject)?.uuidString.lowercased() == subject { return "communityHighlights/" + subject }
@@ -252,6 +274,35 @@ struct FirebaseCaseService {
             ?? (try? Date.ISO8601FormatStyle().parse(raw))
     }
 
+    enum Evidence: Equatable {
+        case clip(title: String, id: String)
+        case comment(String)
+    }
+
+    func evidence(for item: ConnectedCase) async throws -> Evidence {
+        guard let identity = account.identity, identity.isReviewer,
+              identity.userID != item.owner, identity.userID != item.reportedUID,
+              let path = item.removalPath else { throw CaseServiceIssue.denied }
+        let document = try await verifiedContent(item, path: path)
+        if path.hasPrefix("communityHighlights/"), let title = document.fields["title"]?.stringValue {
+            return .clip(title: title, id: item.subject)
+        }
+        guard let body = document.fields["body"]?.stringValue else { throw CaseServiceIssue.invalidResponse }
+        return .comment(body)
+    }
+
+    private func verifiedContent(_ item: ConnectedCase, path: String) async throws -> WireDocument {
+        let target = configuration.firestoreURL.appendingPathComponent(path)
+        let document = try decode(WireDocument.self, data: try await send(URLRequest(url: target)))
+        let clip = path.hasPrefix("communityHighlights/")
+        guard document.name == documentPrefix + path,
+              document.fields[clip ? "ownerUID" : "authorUID"]?.stringValue == item.reportedUID,
+              !clip || document.fields["status"]?.stringValue == "approved" else {
+            throw CaseServiceIssue.invalidInput("The reported item or its author changed. Refresh before deciding.")
+        }
+        return document
+    }
+
     @discardableResult
     func review(_ item: ConnectedCase, decision: String, note: String) async throws -> String {
         guard let identity = account.identity else { throw IdentityIssue.signInAgain }
@@ -264,14 +315,8 @@ struct FirebaseCaseService {
         let recorded = ["banned": "banRequested", "accountSuspended": "accountSuspensionRequested"][decision] ?? decision
         let fields = try ["status": recorded, "reviewedBy": identity.userID, "reviewNote": clean(note, limit: 500, title: "Review note")]
         if decision == "removed", let path = item.removalPath {
-            let target = configuration.firestoreURL.appendingPathComponent(path)
-            let document = try decode(WireDocument.self, data: try await send(URLRequest(url: target)))
+            let document = try await verifiedContent(item, path: path)
             let clip = path.hasPrefix("communityHighlights/")
-            guard document.name == documentPrefix + path,
-                  document.fields[clip ? "ownerUID" : "authorUID"]?.stringValue == item.reportedUID,
-                  !clip || document.fields["status"]?.stringValue == "approved" else {
-                throw CaseServiceIssue.invalidInput("The reported item or its author changed. Refresh before deciding.")
-            }
             var change: [String: Any]
             if clip {
                 change = ["update": ["name": document.name, "fields": ["status": ["stringValue": "removed"],

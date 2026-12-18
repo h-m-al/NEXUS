@@ -104,6 +104,13 @@ struct CommunityHighlightTests {
         try await report.submitReport(id: commentReport, subject: "comment/" + key + "/" + comment.uuidString.lowercased(),
                                       reason: "Review this comment", evidence: "Comment in the clip discussion", reportedUID: readerID)
         let flagged = try await moderator.record(.reports, id: commentReport.uuidString)
+        #expect(ConnectedCase.ReportFilter.clips.includes(flagged))
+        #expect(ConnectedCase.ReportFilter.users.includes(flagged))
+        #expect(try await moderator.evidence(for: flagged) == .comment("Nice retake"))
+        await #expect(throws: CaseServiceIssue.denied) { _ = try await report.evidence(for: flagged) }
+        var wrongOwner = flagged
+        wrongOwner.reportedUID = authorID
+        await #expect(throws: CaseServiceIssue.self) { _ = try await moderator.evidence(for: wrongOwner) }
         #expect(try await moderator.review(flagged, decision: "removed", note: "Comment removed after review.") == "removed")
         #expect(try await creator.comments(key).isEmpty)
         #expect(try await report.record(.reports, id: commentReport.uuidString).status == "removed")
@@ -111,6 +118,8 @@ struct CommunityHighlightTests {
         try await FirebaseCaseService(account: reader).submitReport(id: clipReport, subject: key, reason: "Review clip",
                                                                    evidence: "The submitted MP4", reportedUID: authorID)
         let target = try await moderator.record(.reports, id: clipReport.uuidString)
+        #expect(target.displaySubject == "Community clip")
+        #expect(try await moderator.evidence(for: target) == .clip(title: "Final retake", id: key))
         #expect(try await moderator.review(target, decision: "removed", note: "Clip removed after review.") == "removed")
         #expect(try await !feed.approved().contains { $0.id == key })
         await #expect(throws: CaseServiceIssue.denied) { _ = try await reader.highlightMedia(id: id) }
