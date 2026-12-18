@@ -28,7 +28,7 @@ The local project ID is `demo-nexus`. Its RTDB namespace is `demo-nexus-default-
 
 `npm start` runs the local emulators and the trusted squad worker together. If the three emulators are already running, set the three loopback host variables listed below and run `node tools/sync-squad-lounges.mjs` under `backend`. The worker accepts only the local demo project and does not listen on a port. Firebase authenticates the app's own account for each seat, waitlist, presence and signaling request.
 
-The worker reads the six Firestore rosters every half-second. An older roster's members retain their seats. A full squad's waitlist promotes its first account when a seat opens. The server restricts each squad lounge to its seated players, including when someone types its ID directly. Grants expire after 15 seconds if updates stop. Ordinary rooms continue to work independently. A hosted environment would need its own trusted worker.
+The worker reads the six catalog rosters and the rosters of player-created squads every half-second. Players can publish a squad with 2–16 seats. Its creator takes the first seat in the same write. The finder supports title, host, game or goal text, game, rank, language, play style and joined-only filters. An older roster's members retain their seats. A full squad's waitlist promotes its first account when a seat opens. The server restricts each squad lounge to its seated players, including when someone types its ID directly. Grants expire after 15 seconds if updates stop. Ordinary rooms continue to work independently. A hosted environment would need its own trusted worker.
 
 ## Two-client lounge voice check
 

@@ -51,7 +51,7 @@ def main():
         if args.messages:
             source = "FirebaseDirectMessageSmoke.swift"
         subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "5", str(core / "FirebaseIdentityService.swift"),
-                        str(core / "FirebaseCaseService.swift"), str(core / "FirebaseLoungeService.swift"), str(core / "FirebaseSquadMembership.swift"),
+                        str(core / "FirebaseCaseService.swift"), str(core / "FirebaseLoungeService.swift"), str(core / "FirebaseSquadMembership.swift"), str(core / "FirebaseSquadDirectory.swift"),
                         str(core / "FirebaseBookingService.swift"), *sources, str(ROOT / "tools" / source), "-o", str(exe)], check=True, timeout=180)
         if args.booking:
             subprocess.run(["node", str(ROOT / "backend/tools/run-booking-probe.mjs"), str(exe)], check=True, timeout=130)

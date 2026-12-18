@@ -29,7 +29,7 @@ struct LobbyListView: View {
                             Button("Teammates", systemImage: "person.2") { showTeammates = true }
                                 .buttonStyle(.bordered)
                         }
-                        LobbyFilterControls(model: model)
+                        LobbyFilterControls(filters: $model.filters)
                         Text("Squad directory").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         Text("Squad seats are shared by demo personas on this device.")
                             .font(.subheadline).foregroundStyle(NexusTheme.secondary)
@@ -158,8 +158,8 @@ struct LobbyListView: View {
     }
 }
 
-private struct LobbyFilterControls: View {
-    @Bindable var model: CommunityViewModel
+struct LobbyFilterControls: View {
+    @Binding var filters: LobbyFilters
     @State private var expanded = true
 
     var body: some View {
@@ -167,32 +167,32 @@ private struct LobbyFilterControls: View {
             DisclosureGroup("Filter squads", isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 12) {
                     LabeledContent("Game") {
-                        Picker("Game", selection: $model.filters.game) {
+                        Picker("Game", selection: $filters.game) {
                             Text("All games").tag(nil as CommunityGame?)
                             ForEach(CommunityGame.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                         }
                     }
                     LabeledContent("Rank") {
-                        Picker("Rank", selection: $model.filters.rank) {
+                        Picker("Rank", selection: $filters.rank) {
                             Text("Any rank").tag(nil as CommunityRank?)
                             ForEach(CommunityRank.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                         }
                     }
                     LabeledContent("Language") {
-                        Picker("Language", selection: $model.filters.language) {
+                        Picker("Language", selection: $filters.language) {
                             Text("Any language").tag(nil as CommunityLanguage?)
                             ForEach(CommunityLanguage.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                         }
                     }
                     LabeledContent("Play style") {
-                        Picker("Play style", selection: $model.filters.style) {
+                        Picker("Play style", selection: $filters.style) {
                             Text("Either style").tag(nil as PlayStyle?)
                             ForEach(PlayStyle.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                         }
                     }
-                    Toggle("Joined squads only", isOn: $model.filters.joinedOnly)
-                    if model.filters != LobbyFilters() {
-                        Button("Clear search and filters") { model.filters = LobbyFilters() }
+                    Toggle("Joined squads only", isOn: $filters.joinedOnly)
+                    if filters != LobbyFilters() {
+                        Button("Clear search and filters") { filters = LobbyFilters() }
                     }
                 }
                 .pickerStyle(.menu)

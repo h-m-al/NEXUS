@@ -8,10 +8,16 @@ nonisolated enum FirebaseSquadCatalog {
     static let capacities = ["rl-rotations": 3, "val-retakes": 5, "ow-dive": 5,
                                      "apex-route": 3, "rl-doubles": 2, "val-scrim": 5]
 
+    static func isCustom(_ id: String) -> Bool {
+        id.hasPrefix("squad-") && id.count == 42 && UUID(uuidString: String(id.dropFirst(6))) != nil
+    }
+
+    static func supports(_ id: String) -> Bool { capacities[id] != nil || isCustom(id) }
+
     static func squad(forRoom room: String) -> String? {
         guard room.hasPrefix("voice-") else { return nil }
         let id = String(room.dropFirst("voice-".count))
-        return capacities[id] == nil ? nil : id
+        return supports(id) ? id : nil
     }
 }
 

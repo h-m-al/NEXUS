@@ -1,16 +1,25 @@
 import SwiftUI
 
 struct SquadComposer: View {
-    let model: CommunityViewModel
+    private let create: (SquadDraft) async throws -> Void
+    private let membershipHint: String
+    @State private var saving = false
     @Environment(\.dismiss) private var dismiss
     @State private var draft: SquadDraft
     @State private var problem: String?
 
     init(model: CommunityViewModel) {
-        self.model = model
+        create = { _ = try model.createSquad($0) }
+        membershipHint = "Your persona takes the first seat. Squad members can enter the linked local voice room."
         let p = model.profile
         _draft = State(initialValue: SquadDraft(game: p.favouriteGames.sorted { $0.rawValue < $1.rawValue }.first ?? .rocketLeague,
                                                rank: p.rank, language: p.preferredLanguage, style: p.playStyle))
+    }
+
+    init(draft: SquadDraft, create: @escaping (SquadDraft) async throws -> Void) {
+        _draft = State(initialValue: draft)
+        self.create = create
+        membershipHint = "You take the first seat. Players can find your squad and join its lounge after taking a seat."
     }
 
     var body: some View {
@@ -37,20 +46,27 @@ struct SquadComposer: View {
                     Stepper("Seats: \(draft.capacity)", value: $draft.capacity, in: 2...16)
                 }
                 Section {
-                    Text("Your persona takes the first seat. Squad members can enter the linked local voice room.")
+                    Text(membershipHint)
                         .foregroundStyle(.secondary)
                     if let problem { Text(problem).foregroundStyle(NexusTheme.danger) }
                 }
             }
+            .disabled(saving)
+            .interactiveDismissDisabled(saving)
             .navigationTitle("Create squad")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") {
-                        do { try model.createSquad(draft); dismiss() }
-                        catch { problem = error.localizedDescription }
-                    }
+                        guard !saving else { return }
+                        saving = true
+                        Task {
+                            defer { saving = false }
+                            do { try await create(draft); dismiss() }
+                            catch { problem = error.localizedDescription }
+                        }
+                    }.disabled(saving)
                 }
             }
         }

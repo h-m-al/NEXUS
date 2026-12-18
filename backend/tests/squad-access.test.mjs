@@ -60,3 +60,36 @@ test('legacy seats gain protected lounge access and waiters gain it only on prom
   ok(await write(path, waiter, { members: [] }))
   await syncSquadLounges()
 })
+
+
+test('a custom listing reserves its real owner seat and rejects orphan or invalid creation', async () => {
+  checkEnvironment()
+  const [owner, peer] = await Promise.all([user(), user()])
+  const id = 'squad-' + randomUUID()
+  const listing = { ownerUID: owner.uid, title: 'Late rotations', goal: 'Practise quick trades', game: 'VALORANT',
+    rank: 'Gold', language: 'Arabic', style: 'Competitive', capacity: 2 }
+  const prefix = 'projects/demo-nexus/databases/(default)/documents/'
+  async function create(actor, data, firstSeat) {
+    const fields = Object.fromEntries(Object.entries(data).map(([key, value]) =>
+      [key, typeof value === 'number' ? { integerValue: String(value) } : { stringValue: value }]))
+    const writes = [
+      { update: { name: prefix + 'squadListings/' + id, fields }, currentDocument: { exists: false } },
+      { update: { name: prefix + 'squadRosters/' + id,
+        fields: { members: { arrayValue: { values: [{ stringValue: firstSeat }] } } } }, currentDocument: { exists: false } }
+    ]
+    return fetch('http://127.0.0.1:8080/v1/projects/demo-nexus/databases/(default)/documents:commit', {
+      method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + actor.token },
+      body: JSON.stringify({ writes })
+    })
+  }
+  denied(await write('squadListings/' + id, owner, listing))
+  denied(await write('squadRosters/' + id, owner, { members: [owner.uid] }))
+  denied(await create(peer, listing, owner.uid))
+  denied(await create(owner, listing, peer.uid))
+  denied(await create(owner, { ...listing, capacity: 17 }, owner.uid))
+  denied(await create(owner, { ...listing, game: 'Unlisted' }, owner.uid))
+  ok(await create(owner, listing, owner.uid))
+  denied(await write('squadListings/' + id, owner, { ...listing, capacity: 16 }))
+  denied(await presence('voice-' + id, peer.uid, peer, 'PUT', true))
+  ok(await write('squadRosters/' + id, owner, { members: [] }))
+})

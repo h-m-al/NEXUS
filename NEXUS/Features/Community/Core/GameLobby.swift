@@ -64,8 +64,12 @@ nonisolated struct LobbyMatch: Identifiable {
     let reasons: [String]
     var id: String { lobby.id }
 
-    static func catalog(using preferences: NexusPreferences) -> [Self] {
-        GameLobby.samples.map { Self($0, preferences: preferences) }.sorted { $0.score > $1.score }
+    static func catalog(using preferences: NexusPreferences, additional: [GameLobby] = [],
+                        filters: LobbyFilters = LobbyFilters(), joinedIDs: Set<String> = []) -> [Self] {
+        (GameLobby.samples + additional.sorted { $0.id < $1.id })
+            .filter { filters.matches($0, joinedIDs: joinedIDs) }
+            .map { Self($0, preferences: preferences) }
+            .sorted { $0.score > $1.score }
     }
 
     init(_ lobby: GameLobby, preferences: NexusPreferences) {
@@ -86,13 +90,13 @@ nonisolated struct SquadDraft {
     var style: PlayStyle = .casual
     var capacity = 4
 
-    func lobby(host: String) throws -> GameLobby {
+    func lobby(host: String, id: String = "squad-" + UUID().uuidString) throws -> GameLobby {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (3...50).contains(title.count), (5...200).contains(goal.count), (2...16).contains(capacity) else {
             throw CommunityError.invalidLobby
         }
-        return GameLobby(id: "squad-" + UUID().uuidString, title: title, host: host, goal: goal,
+        return GameLobby(id: id, title: title, host: host, goal: goal,
                          game: game, rank: rank, language: language, style: style, occupants: 0, capacity: capacity)
     }
 }

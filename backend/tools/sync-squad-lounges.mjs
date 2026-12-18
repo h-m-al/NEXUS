@@ -24,14 +24,35 @@ function snapshotTime(value) {
   return match[1] + '.' + (match[2] ?? '').padEnd(9, '0') + 'Z'
 }
 
-async function syncRoom(id, row) {
+const customID = /^squad-[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$/
+async function directory() {
+  const catalog = new Map(squads)
+  let cursor
+  do {
+    const url = new URL(documentsURL + '/squadListings')
+    url.searchParams.set('pageSize', '100')
+    url.searchParams.set('mask.fieldPaths', 'capacity')
+    if (cursor) url.searchParams.set('pageToken', cursor)
+    const page = await adminRequest(url, 'GET')
+    for (const doc of page.documents ?? []) {
+      const id = doc.name.split('/').at(-1)
+      const capacity = Number(doc.fields?.capacity?.integerValue)
+      if (customID.test(id) && Number.isInteger(capacity) && capacity >= 2 && capacity <= 16) catalog.set(id, capacity)
+    }
+    if (cursor && page.nextPageToken === cursor) throw Error('Repeated listing page.')
+    cursor = page.nextPageToken
+  } while (cursor)
+  return catalog
+}
+
+async function syncRoom(id, capacity, row) {
   const seen = snapshotTime(row.readTime)
   const expiration = Date.parse(seen) + leaseMilliseconds
   if (expiration <= Date.now()) return
   const members = row.found ? row.found.fields?.members?.arrayValue : { values: [] }
   if (!members || !Array.isArray(members.values ?? [])) throw Error('Malformed roster for ' + id)
   const seated = (members.values ?? []).map(entry => entry.stringValue)
-  if (seated.length > squads.get(id) || new Set(seated).size !== seated.length ||
+  if (seated.length > capacity || new Set(seated).size !== seated.length ||
       seated.some(uid => typeof uid !== 'string' || !uid || Buffer.byteLength(uid) > 128 || /[.$#\[\]/\u0000-\u001f\u007f]/.test(uid))) {
     throw Error('Malformed roster members for ' + id)
   }
@@ -59,15 +80,19 @@ async function syncRoom(id, row) {
 
 export async function syncSquadLounges() {
   ensureLocal()
-  const names = [...squads.keys()].map(id => documentsPath + '/squadRosters/' + id)
-  const rows = await adminRequest(documentsURL + ':batchGet', 'POST', { documents: names })
-  if (!Array.isArray(rows) || rows.length !== names.length) throw Error('Incomplete local Firestore roster snapshot.')
-  const byName = new Map(rows.map(row => [row.found?.name ?? row.missing, row]))
-  await Promise.all([...squads.keys()].map((id, index) => {
-    const row = byName.get(names[index])
-    if (!row) throw Error('Missing roster result for ' + id)
-    return syncRoom(id, row)
-  }))
+  const entries = [...await directory()]
+  for (let start = 0; start < entries.length; start += 50) {
+    const page = entries.slice(start, start + 50)
+    const names = page.map(([id]) => documentsPath + '/squadRosters/' + id)
+    const rows = await adminRequest(documentsURL + ':batchGet', 'POST', { documents: names })
+    if (!Array.isArray(rows) || rows.length !== names.length) throw Error('Incomplete local Firestore roster snapshot.')
+    const byName = new Map(rows.map(row => [row.found?.name ?? row.missing, row]))
+    await Promise.all(page.map(([id, capacity], index) => {
+      const row = byName.get(names[index])
+      if (!row) throw Error('Missing roster result for ' + id)
+      return syncRoom(id, capacity, row)
+    }))
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

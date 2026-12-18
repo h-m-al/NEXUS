@@ -89,6 +89,45 @@ struct ConnectedSquadJourneyTests {
         for player in players[1..<squad.capacity] { _ = try await player.leave(squad.id, lounge: lounge) }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["NEXUS_TEST_EMULATORS"] == "1"))
+    func playerCreatesSquadAndAnotherAccountFindsAndJoinsItsProtectedLounge() async throws {
+        let host = FirebaseIdentityService(configuration: .emulator)
+        let peer = FirebaseIdentityService(configuration: .emulator)
+        let hostIdentity = try await host.register(email: "host-\(UUID().uuidString)@example.test", password: UUID().uuidString)
+        _ = try await peer.register(email: "guest-\(UUID().uuidString)@example.test", password: UUID().uuidString)
+        let draft = SquadDraft(title: "Night rotations", goal: "Practise the back-post recovery", game: .rocketLeague,
+                               rank: .gold, language: .arabic, style: .competitive, capacity: 2)
+        let lobby = try draft.lobby(host: hostIdentity.userID)
+        let room = LoungeRoom.squad(lobby).id
+        let listing = ConnectedSquadListing(id: lobby.id, ownerUID: lobby.host, title: lobby.title, goal: lobby.goal,
+            game: lobby.game.rawValue, rank: lobby.rank.rawValue, language: lobby.language.rawValue, style: lobby.style.rawValue, capacity: lobby.capacity)
+        let ownerDirectory = FirebaseSquadDirectory(account: host)
+        let guestDirectory = FirebaseSquadDirectory(account: peer)
+        try await ownerDirectory.create(listing)
+        try await ownerDirectory.create(listing)
+        #expect(try await ownerDirectory.joinedIDs() == [lobby.id])
+        #expect(try await guestDirectory.joinedIDs().isEmpty)
+        #expect(try await guestDirectory.listings().contains(listing))
+        let prefs = SquadPreferences().matching
+        var filters = LobbyFilters(search: "back-post recovery", game: .rocketLeague, rank: .gold, language: .arabic, style: .competitive)
+        #expect(LobbyMatch.catalog(using: prefs, additional: [lobby], filters: filters).map(\.id) == [lobby.id])
+        filters.rank = .bronze
+        #expect(LobbyMatch.catalog(using: prefs, additional: [lobby], filters: filters).isEmpty)
+        #expect(LobbyMatch.catalog(using: prefs, additional: [lobby], filters: LobbyFilters()).contains { $0.id == lobby.id })
+        let guest = FirebaseSquadMembership(account: peer)
+        let voice = FirebaseLoungeService(account: peer)
+        await #expect(throws: CaseServiceIssue.invalidInput("Join this squad before opening its lounge.")) {
+            try await voice.setJoined(true, room: room)
+        }
+        #expect(try await guest.firstAvailable(in: [(lobby.id, lobby.capacity)]) == lobby.id)
+        #expect(try await guest.join(lobby.id).count == 2)
+        #expect(try await guestDirectory.joinedIDs() == [lobby.id])
+        try await voice.setJoined(true, room: room)
+        #expect(try await voice.membership(room: room).joined)
+        _ = try await guest.leave(lobby.id, lounge: room)
+        _ = try await FirebaseSquadMembership(account: host).leave(lobby.id, lounge: room)
+    }
+
     private func compete(_ service: FirebaseSquadMembership, for id: String) async throws -> Bool {
         do {
             _ = try await service.join(id)

@@ -239,9 +239,27 @@ service cloud.firestore {
           && request.resource.data.readAt == request.time && contactAllowed(resource.data.senderUID, request.auth.uid);
     }
 
+    function customSquad(id) { return id.matches('squad-[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}'); }
+    match /squadListings/{id} {
+      allow get, list: if signedIn();
+      allow create: if signedIn() && customSquad(id) && isOwner(request.resource.data.ownerUID)
+          && exactly(request.resource.data, ['ownerUID','title','goal','game','rank','language','style','capacity'])
+          && textWithin(request.resource.data.title, 50) && request.resource.data.title.size() >= 3
+          && textWithin(request.resource.data.goal, 200) && request.resource.data.goal.size() >= 5
+          && request.resource.data.game in ['Rocket League','VALORANT','Overwatch 2','Apex Legends']
+          && request.resource.data.rank in ['Bronze','Silver','Gold','Platinum','Diamond']
+          && request.resource.data.language in ['Arabic','English','French']
+          && request.resource.data.style in ['Casual','Competitive']
+          && request.resource.data.capacity is int && request.resource.data.capacity >= 2 && request.resource.data.capacity <= 16
+          && !exists(/databases/$(database)/documents/squadRosters/$(id))
+          && getAfter(/databases/$(database)/documents/squadRosters/$(id)).data.members == [request.auth.uid];
+    }
     match /squadRosters/{id} {
-      function capacity() {
+      function catalogCapacity() {
         return {'rl-rotations': 3, 'val-retakes': 5, 'ow-dive': 5, 'apex-route': 3, 'rl-doubles': 2, 'val-scrim': 5}.get(id, 0);
+      }
+      function capacity() {
+        return customSquad(id) ? getAfter(/databases/$(database)/documents/squadListings/$(id)).data.capacity : catalogCapacity();
       }
       function validRoster() {
         let d = request.resource.data;
@@ -264,8 +282,10 @@ service cloud.firestore {
             || (old.hasAny(me) && line.size() > 0
                 && next == old.removeAll(me).concat([line[0]]) && after == line.removeAll([line[0]]));
       }
-      allow get: if signedIn() && capacity() > 0;
+      allow get: if signedIn() && (catalogCapacity() > 0 || (customSquad(id) && exists(/databases/$(database)/documents/squadListings/$(id))));
+      allow list: if signedIn() && request.auth.uid in resource.data.members;
       allow create: if signedIn() && capacity() > 0 && validRoster()
+          && (!customSquad(id) || getAfter(/databases/$(database)/documents/squadListings/$(id)).data.ownerUID == request.auth.uid)
           && request.resource.data.members == [request.auth.uid] && request.resource.data.get('waiting', []).size() == 0;
       allow update: if signedIn() && capacity() > 0 && validRoster() && ownChange();
     }
