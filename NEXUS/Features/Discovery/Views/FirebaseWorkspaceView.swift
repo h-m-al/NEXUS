@@ -65,9 +65,9 @@ struct FirebaseWorkspaceView: View {
     private func restore() {
         model.perform {
             do {
-                _ = try await model.account.restoreSession()
+                let notice = try await model.restoreAccount()
                 retrySavedSession = false
-                return nil
+                return notice
             } catch {
                 retrySavedSession = (error as? IdentityIssue) != .signInAgain
                 throw error
@@ -153,15 +153,14 @@ private struct FirebaseAccessForm: View {
         confirmation = ""
         model.perform {
             switch action {
-            case .login: _ = try await model.account.signIn(email: address, password: secret)
-            case .register: _ = try await model.account.register(email: address, password: secret)
+            case .login, .register:
+                return try await model.enterAccount(email: address, password: secret, registering: action == .register)
             case .reset:
                 try await model.account.requestPasswordReset(email: address)
                 return model.account.configuration.isEmulator
                     ? "For an eligible account, the emulator console displays a reset link."
                     : "For an eligible account, Firebase sends a reset email."
             }
-            return nil
         }
     }
 }

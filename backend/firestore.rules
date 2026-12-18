@@ -156,7 +156,7 @@ service cloud.firestore {
       allow list: if isReviewer();
       allow update: if finalReview(uid, ['approved', 'rejected']);
     }
-    // Inbox membership is private. Another account can send only after its recipient opens Messages.
+    // The app activates a private mailbox on account entry. Contact still checks preferences and blocks.
     match /mailboxes/{uid} {
       allow get: if isOwner(uid);
       allow create, update: if isOwner(uid) && exactly(request.resource.data, ['active'])

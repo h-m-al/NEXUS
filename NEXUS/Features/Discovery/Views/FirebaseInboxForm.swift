@@ -7,6 +7,7 @@ struct FirebaseInboxForm: View {
     @State private var recipient = ""
     @State private var acceptsMessages = true
     @State private var conversation: Contact?
+    @State private var requestedPeer: String?
     @State private var history = ConnectedMessageHistory()
     private var messages: [ConnectedMessage] { history.messages }
     @State private var loaded = false
@@ -18,6 +19,7 @@ struct FirebaseInboxForm: View {
         self.model = model
         self.viewer = viewer
         _recipient = State(initialValue: initialPeer)
+        _requestedPeer = State(initialValue: FirebaseIdentityService.validUID(initialPeer) && initialPeer != viewer ? initialPeer : nil)
     }
 
     private struct Contact: Identifiable, Equatable { let id: String }
@@ -36,7 +38,7 @@ struct FirebaseInboxForm: View {
         } header: {
             Text("New conversation")
         } footer: {
-            Text("Both players must open Messages once before exchanging private messages.")
+            Text("Use the player’s account ID or open a conversation from their shared profile.")
         }
         Section("Message privacy") {
             Toggle("Allow incoming messages", isOn: Binding(get: { acceptsMessages }, set: { value in
@@ -90,6 +92,10 @@ struct FirebaseInboxForm: View {
             history = refreshed
             loaded = true
             errorText = nil
+            if let requestedPeer {
+                self.requestedPeer = nil
+                conversation = Contact(id: requestedPeer)
+            }
         } catch is CancellationError { }
         catch IdentityIssue.signInAgain { model.endSession() }
         catch { errorText = error.localizedDescription }
