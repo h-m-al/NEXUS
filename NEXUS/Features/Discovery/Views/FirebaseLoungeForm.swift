@@ -1,3 +1,5 @@
+import AVFAudio
+import Combine
 import SwiftUI
 
 @MainActor
@@ -6,6 +8,9 @@ struct FirebaseLoungeForm: View {
         let room: String
         let revision = UUID()
     }
+
+    private struct Partner: Identifiable { let id: String; let label: String; let room: String }
+    @State private var partner: Partner?
 
     let model: FirebaseWorkspaceModel
     @Environment(\.scenePhase) private var scenePhase
@@ -50,8 +55,15 @@ struct FirebaseLoungeForm: View {
                         Text("This room has no members yet.").foregroundStyle(.secondary)
                     } else {
                         if roster.joined { Label("You", systemImage: "person.fill") }
-                        ForEach(Array(labels.values.sorted().prefix(20)), id: \.self) { number in
-                            Label("Member \(number)", systemImage: "person")
+                        ForEach(labels.keys.sorted { labels[$0, default: 0] < labels[$1, default: 0] }.prefix(20), id: \.self) { uid in
+                            let name = "Member \(labels[uid, default: 0])"
+                            if roster.joined {
+                                Button {
+                                    partner = Partner(id: uid, label: name, room: subscription.room)
+                                } label: { Label("Voice with \(name)", systemImage: "waveform") }
+                            } else {
+                                Label(name, systemImage: "person")
+                            }
                         }
                         if labels.count > 20 { Text("Showing 20 other members.").font(.footnote).foregroundStyle(.secondary) }
                     }
@@ -64,7 +76,19 @@ struct FirebaseLoungeForm: View {
                 }
             }
         } footer: {
-            Text("Membership updates while you watch. Other members appear with numbered labels. Leaving removes your membership; closing this screen stops updates. Audio is unavailable.")
+            Text("Join the room, then select each other for voice on the same Wi-Fi. You start muted. Closing voice stops audio. Leave removes your room membership.")
+        }
+        .sheet(item: $partner) { member in
+            NavigationStack {
+                LoungeVoiceView(account: model.account, room: member.room, peer: member.id, label: member.label) { partner = nil }
+                    .navigationTitle("Voice lounge").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close voice") { partner = nil } } }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { partner = nil } }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
+            if let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+               AVAudioSession.InterruptionType(rawValue: raw) == .began { partner = nil }
         }
         .onChange(of: room) { _, _ in clear() }
         .task(id: active) {
@@ -73,7 +97,10 @@ struct FirebaseLoungeForm: View {
                 try await FirebaseLoungeService(account: model.account).observe(room: watching.room) { change in
                     guard active == watching else { return }
                     status = change
-                    if case .live(let roster) = change { updateLabels(roster) }
+                    if case .live(let roster) = change {
+                        updateLabels(roster)
+                        if let partner, !roster.joined || !roster.members.contains(partner.id) { self.partner = nil }
+                    } else if change == .reconnecting { partner = nil }
                 }
             } catch is CancellationError {
                 if model.account.identity == nil { model.endSession() }
@@ -81,12 +108,14 @@ struct FirebaseLoungeForm: View {
                 if active == watching { model.endSession() }
             } catch {
                 guard active == watching, !Task.isCancelled else { return }
+                partner = nil
                 failure = error.localizedDescription
             }
         }
     }
 
     private func clear() {
+        partner = nil
         subscription = nil
         status = .connecting
         failure = nil

@@ -79,6 +79,10 @@ export function presence(room, uid, actor, method = 'GET', value) {
 export function loungeSuspension(uid, actor, method = 'GET', expiresAt) {
   return realtimeRequest(['loungeSuspensions', uid], actor, method, expiresAt)
 }
+export function voiceSignal(room, sender, peer, actor, packet) {
+  return realtimeRequest(['loungeVoice', room, sender.uid, peer.uid], actor,
+    packet ? 'PUT' : 'GET', packet ? { ...packet, stamp: { '.sv': 'timestamp' } } : undefined)
+}
 function realtimeRequest(path, actor, method, value) {
   const url = new URL(realtime + path.map(encodeURIComponent).join('/') + '.json')
   url.searchParams.set('ns', 'demo-nexus-default-rtdb')

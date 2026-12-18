@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { before, test } from 'node:test'
-import { application, checkEnvironment, decision, erase, list, loungeSuspension, presence, read, report, signIn, submit, user, write } from './client.mjs'
+import { application, checkEnvironment, decision, erase, list, loungeSuspension, presence, read, report, signIn, submit, user, voiceSignal, write } from './client.mjs'
 
 let player, peer, reviewer
 before(async () => {
@@ -223,4 +223,30 @@ test('only a moderator can set or lift a lounge suspension on another account', 
   assert.equal((await presence(room, member.uid, member, 'PUT', true)).status, 401)
   await ok(loungeSuspension(member.uid, reviewer, 'DELETE'))
   await ok(presence(room, member.uid, member, 'PUT', true))
+})
+
+test('voice setup is private to the joined pair and stops when access changes', async () => {
+  const room = 'voice-' + randomUUID()
+  const member = await user()
+  const friend = await user()
+  const packet = { session: randomUUID(), state: 'ready' }
+  const send = (actor, data) => voiceSignal(room, member, friend, actor, data)
+  const okSignal = async (actor, data) => ok(send(actor, data))
+  const deniedSignal = async (actor, data) => assert.equal((await send(actor, data)).status, 401)
+  await deniedSignal(member, packet)
+  for (const account of [member, friend, peer]) await ok(presence(room, account.uid, account, 'PUT', true))
+  await okSignal(member, packet)
+  assert.equal((await okSignal(friend)).session, packet.session)
+  await deniedSignal(peer)
+  await deniedSignal(friend, packet)
+  await deniedSignal(member, { ...packet, extra: true })
+  await deniedSignal(member, { ...packet, session: randomUUID(), state: 'answer', target: randomUUID(), sdp: 'v=0' })
+  await ok(loungeSuspension(member.uid, reviewer, 'PUT', Date.now() + 60000))
+  await deniedSignal(friend)
+  await deniedSignal(member, packet)
+  await okSignal(member, { ...packet, state: 'ended' })
+  await ok(loungeSuspension(member.uid, reviewer, 'DELETE'))
+  await ok(presence(room, friend.uid, friend, 'DELETE'))
+  await deniedSignal(member)
+  await deniedSignal(member, packet)
 })

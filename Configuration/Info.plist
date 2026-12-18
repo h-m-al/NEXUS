@@ -25,6 +25,8 @@
 	<string>$(NEXUS_FIREBASE_WEB_API_KEY)</string>
 	<key>NexusCloudinaryCloud</key>
 	<string>$(NEXUS_CLOUDINARY_CLOUD)</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Connect directly to another lounge member on your Wi-Fi for two-way voice.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

@@ -182,6 +182,14 @@ final class FirebaseIdentityService: AccountIdentityService {
         return try await authenticated(input, usingQuery: true)
     }
 
+    func authorizedVoiceSignal(_ input: URLRequest) async throws -> (Data, Int) {
+        guard identity != nil, let url = input.url,
+              url.absoluteString.hasPrefix(configuration.databaseOrigin.absoluteString + "/loungeVoice/") else {
+            throw IdentityIssue.signInAgain
+        }
+        return try await authenticated(input, usingQuery: true)
+    }
+
     static func validLoungeUID(_ uid: String) -> Bool {
         validUID(uid) && uid.rangeOfCharacter(from: CharacterSet(charactersIn: ".$#[]")) == nil &&
             uid == uid.trimmingCharacters(in: .whitespacesAndNewlines)

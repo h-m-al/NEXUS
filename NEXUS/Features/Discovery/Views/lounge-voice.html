@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; media-src blob:">
+<title>Lounge voice</title>
+<style>
+:root{color-scheme:dark;font:100% -apple-system,BlinkMacSystemFont,system-ui,sans-serif;background:#0b1118;color:#f4f7fb}
+body{margin:20px auto;padding:0 20px;max-width:36rem}h1{font-size:1.75rem;overflow-wrap:anywhere}
+#status,.card{background:#15202c;border-radius:20px;padding:16px}#status{color:#63cdbd}
+.people,.controls{display:flex;gap:12px}.card{flex:1;text-align:center}.card.speaking{outline:2px solid #63cdbd;background:#203537}.avatar{display:grid;place-items:center;background:#213040;color:#63cdbd;border-radius:50%;width:56px;height:56px;margin:auto;font-size:1.4rem;font-weight:600}
+small,p{line-height:1.4}.controls{justify-content:space-around}button{background:transparent;color:inherit;border:0;font:inherit;padding:4px;min-width:4rem}
+button:disabled{opacity:.55}.circle{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:#213040;margin:0 auto 6px}.circle img{width:23px;height:23px}
+#mic .circle{background:#63cdbd}#leave .circle{background:#432733}#leave{color:#ff91a4}#hint,small{color:#b2c1d0}
+</style></head><body>
+<h1 id="room">Lounge</h1><p id="status" role="status">Connecting to voice…</p>
+<div class="people"><div class="card"><div class="avatar" aria-hidden="true">Y</div><h3>You</h3><small id="selfState">Muted</small></div>
+<div class="card"><div class="avatar" aria-hidden="true">M</div><h3 id="partner">Member</h3><small id="peerState">Waiting</small></div></div>
+<p id="hint">You join muted. Unmute when you’re ready.</p>
+<button id="join" disabled>Join voice muted</button>
+<div class="controls"><button id="mic" disabled><span class="circle"><img src="nexus-voice-mic-off.svg" alt=""></span><span>Unmute</span></button>
+<button id="deafen" disabled><span class="circle"><img src="nexus-voice-headphones.svg" alt=""></span><span>Deafen</span></button>
+<button id="leave"><span class="circle"><img src="nexus-voice-leave.svg" alt=""></span><span>Leave</span></button></div>
+<audio id="speaker" autoplay playsinline></audio>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const bridge = message => window.webkit.messageHandlers.loungeVoice.postMessage(message);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const session = crypto.randomUUID();
+let pc, sender, microphone, controlChannel, remoteSession, remoteStamp, heardFrom, lastAccess, readyAt;
+let setup;
+let running = true, registered = false, requesting = false, deafened = false;
+let packet = {session, state:"ready"};
+let lastWrite = 0;
+let candidateSession, candidateStamp, freshPeer = false;
+let peerMode = "Connecting";
+function showPeer() {
+    if (!running || !pc) return;
+    const source = pc.getReceivers().find(r => r.track?.kind === "audio");
+    const speaking = peerMode === "Mic on" && (source?.getSynchronizationSources?.()[0]?.audioLevel ?? 0) > 0.025;
+    el("peerState").textContent = speaking ? "Speaking" : peerMode;
+    el("peerState").closest(".card").classList.toggle("speaking", speaking);
+}
+function bindControls(channel) {
+    if (channel.label !== "room-controls" || controlChannel) { channel.close(); return; }
+    controlChannel = channel;
+    channel.onopen = controls;
+    channel.onmessage = ({data}) => {
+        if (["Muted","Mic on","Deafened"].includes(data)) { peerMode = data; showPeer(); }
+    };
+}
+
+function controls() {
+    const live = running && pc?.connectionState === "connected";
+    const speaking = microphone?.enabled === true;
+    el("mic").disabled = !live || deafened || requesting;
+    el("deafen").disabled = !live;
+    el("mic").lastElementChild.textContent = speaking ? "Mute" : "Unmute";
+    el("mic").querySelector("img").src = speaking ? "nexus-voice-mic.svg" : "nexus-voice-mic-off.svg";
+    el("deafen").lastElementChild.textContent = deafened ? "Undeafen" : "Deafen";
+    el("selfState").textContent = deafened ? "Deafened" : speaking ? "Mic on" : "Muted";
+    el("speaker").muted = deafened;
+    if (controlChannel?.readyState === "open") controlChannel.send(el("selfState").textContent);
+}
+
+function closeMedia() {
+    if (microphone) microphone.stop();
+    microphone = null;
+    if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; }
+    sender = null;
+    controlChannel = null;
+    el("peerState").closest(".card").classList.remove("speaking");
+    el("speaker").srcObject = null;
+    el("peerState").textContent = "Disconnected";
+    controls();
+}
+
+function finish(message) {
+    if (!running) return;
+    running = false;
+    closeMedia();
+    el("status").textContent = message;
+    el("hint").textContent = "Close voice and select the member again to reconnect.";
+    if (registered) bridge({op:"write", packet:{session,state:"ended"}}).catch(() => {});
+}
+
+async function write() {
+    await bridge({op:"write", packet});
+    lastWrite = performance.now();
+}
+
+function openPeer() {
+    // Only direct ICE candidates. No STUN/TURN provider and no audio stored in Firebase.
+    pc = new RTCPeerConnection({iceServers:[]});
+    pc.ondatachannel = e => bindControls(e.channel);
+    pc.ontrack = e => {
+        el("speaker").srcObject = new MediaStream([e.track]);
+        el("speaker").play().catch(() => { el("hint").textContent = "Tap Unmute to enable voice playback."; });
+    };
+    pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "connected") {
+            el("status").textContent = "Live · 2 in voice";
+            if (peerMode === "Connecting") peerMode = "Connected";
+            showPeer();
+        } else if (["failed","disconnected"].includes(pc.connectionState)) {
+            finish("Voice connection lost. Check that both devices can reach each other.");
+        }
+        controls();
+    };
+}
+
+async function publish(description, target) {
+    const connection = pc;
+    await connection.setLocalDescription(description);
+    const until = performance.now() + 6000;
+    while (running && connection.iceGatheringState !== "complete" && performance.now() < until) await sleep(80);
+    if (!running) return;
+    const local = connection.localDescription;
+    if (!local?.sdp.includes("a=candidate:")) throw Error("No direct network route. Use the same Wi-Fi and allow local network access.");
+    packet = {session, target, state:local.type, sdp:local.sdp};
+    await write();
+}
+
+async function run() {
+    // WebKit may withhold direct host candidates until the user allows capture.
+    // Hold the microphone muted before negotiating and never attach an enabled track here.
+    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw Error("Voice capture is unavailable in this browser. Reopen voice on a supported device.");
+    const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true}, video:false});
+    const track = stream.getAudioTracks()[0];
+    track.enabled = false;
+    if (!running) { track.stop(); return; }
+    microphone = track;
+    track.onended = () => { if (running) finish("Microphone interrupted. Reopen voice to reconnect."); };
+    await write();
+    registered = true;
+    el("join").hidden = true;
+    if (!running) { await bridge({op:"write",packet:{session,state:"ended"}}); return; }
+    packet = {session,state:"waiting"};
+    readyAt = lastAccess = performance.now();
+    el("status").textContent = "Waiting for the other member to open voice with you…";
+    while (running) {
+        const remote = await bridge({op:"read"});
+        if (!running) return;
+        lastAccess = performance.now();
+        if (remoteSession && remote?.session !== remoteSession) {
+            finish("The other member left or restarted voice."); return;
+        }
+        if (remote && remote.state !== "ended" && (!remote.target || remote.target === session)) {
+            if (remoteStamp !== remote.stamp) { remoteStamp = remote.stamp; heardFrom = lastAccess; }
+            if (candidateSession !== remote.session) {
+                candidateSession = remote.session;
+                candidateStamp = remote.stamp;
+                freshPeer = false;
+            } else if (candidateStamp !== remote.stamp) freshPeer = true;
+            if (!pc && ((setup.offerer && freshPeer) || (!setup.offerer && remote.state === "offer"))) {
+                openPeer();
+                remoteSession = remote.session;
+                el("status").textContent = "Connecting to the other member…";
+                if (setup.offerer) {
+                    bindControls(pc.createDataChannel("room-controls"));
+                    sender = pc.addTransceiver("audio", {direction:"sendrecv"}).sender;
+                    await sender.replaceTrack(microphone);
+                    await publish(await pc.createOffer(), remoteSession);
+                }
+            }
+            if (pc && remote.target === session && !pc.remoteDescription) {
+                if ((!setup.offerer && remote.state === "offer") || (setup.offerer && remote.state === "answer")) {
+                    await pc.setRemoteDescription({type:remote.state, sdp:remote.sdp});
+                    if (!setup.offerer) {
+                        const audio = pc.getTransceivers().find(t => t.receiver.track.kind === "audio");
+                        audio.direction = "sendrecv";
+                        sender = audio.sender;
+                        await sender.replaceTrack(microphone);
+                        await publish(await pc.createAnswer(), remoteSession);
+                    }
+                }
+            }
+        } else if (remoteSession && remote?.state === "ended") {
+            finish("The other member left voice."); return;
+        }
+        if (remoteSession && lastAccess - heardFrom > 15000) { finish("The other member stopped responding."); return; }
+        if (pc?.connectionState !== "connected" && lastAccess - readyAt > 45000) {
+            finish("Voice timed out. Both members must select each other on a reachable network."); return;
+        }
+        if (running && lastAccess - lastWrite > 4500) await write();
+        await sleep(1100);
+    }
+}
+
+el("mic").onclick = async () => {
+    if (requesting || !running || !sender || deafened) return;
+    if (microphone?.enabled) { microphone.enabled = false; el("hint").textContent = "Your microphone is off."; controls(); return; }
+    requesting = true; controls();
+    try {
+        if (running && !deafened && microphone) {
+            microphone.enabled = true;
+            el("hint").textContent = "Mute to stop sending your microphone.";
+            await el("speaker").play();
+        }
+    } catch (e) {
+        if (microphone) microphone.enabled = false;
+        el("hint").textContent = e.name === "NotAllowedError" ? "Microphone access is off. Allow it in Settings, then tap Unmute." : "Microphone unavailable. Check your input and try again.";
+    } finally { requesting = false; controls(); }
+};
+el("deafen").onclick = () => {
+    deafened = !deafened;
+    if (deafened && microphone) microphone.enabled = false;
+    el("hint").textContent = deafened ? "Playback and microphone are off." : "Your microphone is off. Unmute when you�re ready.";
+    controls();
+};
+el("leave").onclick = async () => {
+    finish("You left voice.");
+    try { await bridge({op:"leave"}); } catch { el("status").textContent = "Voice stopped. Room leave failed. Try Leave again."; }
+};
+window.addEventListener("pagehide", () => finish("Voice closed."));
+document.addEventListener("visibilitychange", () => { if (document.hidden) finish("Voice paused."); });
+setInterval(showPeer, 350);
+setInterval(() => { if (running && lastAccess && performance.now() - lastAccess > 12000) finish("Room access could not be verified."); }, 1000);
+el("join").onclick = async () => {
+    el("join").disabled = true;
+    el("status").textContent = "Checking microphone access�";
+    try {
+        // Verify current room access before requesting hardware access.
+        await bridge({op:"read"});
+        await run();
+    } catch (e) {
+        if (running && !registered && e.name === "NotAllowedError") {
+            closeMedia();
+            el("join").disabled = false;
+            el("status").textContent = "Microphone access is off. Allow it in Settings, then retry.";
+        } else finish(e.message || String(e));
+    }
+};
+bridge({op:"setup"}).then(value => {
+    setup = value;
+    el("room").textContent = setup.room;
+    el("partner").textContent = setup.label;
+    el("status").textContent = "Ready to join voice";
+    el("join").disabled = false;
+}).catch(e => finish(e.message || String(e)));
+</script></body></html>

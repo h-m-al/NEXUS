@@ -24,6 +24,12 @@ On Windows use `npm.cmd` if PowerShell's script policy prevents the npm script f
 
 The local project ID is `demo-nexus`. Its RTDB namespace is `demo-nexus-default-rtdb`. Keep the 127.0.0.1 bindings from `firebase.json`. Emulator tokens and the emulator-only owner fixture have no production authority.
 
+## Two-client lounge voice check
+
+Start the local stack. In a second terminal under `backend`, set `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099`, `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080`, and `FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000`. Set `NEXUS_TEST_BROWSER` to the executable path of an installed Chromium-based browser. Run `node tools/test-lounge-voice.mjs`.
+
+Two disposable browser profiles load the bundled lounge client. Each receives a different synthetic microphone signal. The test measures the decoded remote audio, checks mute and deafen, leaves, rejoins and suspends an account during the call. The iOS app uses WebKit's WebRTC implementation and keeps Firebase tokens in Swift. Realtime Database rules restrict setup to the two selected room members. Each client checks access during the call and stops on failure. Only connection details and a session timestamp pass through Firebase. The media connection needs a direct network route between the devices.
+
 ## Individual moderation queue indexes
 
 The reviewer’s pending filter orders the oldest creation time first. Each terminal outcome orders the latest decision time first. The app reads at most 26 documents per default 25-row page, with document name as a deterministic tie-breaker. It never downloads the backlog to compute a total. The individual branch includes four composite indexes in `backend/firestore.indexes.json`, referenced by `backend/firebase.json`. Existing data and the original unfiltered listing remain compatible.
