@@ -8,6 +8,7 @@ struct FirebaseHighlightsForm: View {
     let report: (String, String?) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var savedOnly = false
+    @Environment(\.nexusDefaultClipMute) private var defaultMute
     @State private var muted = true
     @State private var playingID: String?
     @State private var preferences = SquadPreferences()
@@ -24,7 +25,7 @@ struct FirebaseHighlightsForm: View {
                 Text("Bookmarks").tag(true)
             }.pickerStyle(.segmented)
             Button("Refresh highlights", action: reload)
-        }.task { reload() }
+        }.task { reload() }.onChange(of: defaultMute, initial: true) { _, value in muted = value }
         if !uploads.isEmpty {
             Section("My uploads") {
                 ForEach(uploads) { clip in
@@ -200,6 +201,7 @@ struct SharedHighlightView: View {
     let id: String
     @State private var entry: GamingHighlight?
     @State private var errorText: String?
+    @Environment(\.nexusDefaultClipMute) private var defaultMute
     @State private var muted = true
     @State private var playing = false
     @Environment(\.scenePhase) private var phase
@@ -221,6 +223,7 @@ struct SharedHighlightView: View {
             } else if let errorText { Text(errorText); Button("Retry") { Task { await load() } } }
             else { ProgressView("Loading highlight") }
         }.navigationTitle("Shared highlight").task { await load() }
+            .onChange(of: defaultMute, initial: true) { _, value in muted = value }
     }
     private func load() async {
         errorText = nil

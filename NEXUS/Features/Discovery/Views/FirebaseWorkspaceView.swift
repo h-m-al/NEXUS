@@ -169,6 +169,7 @@ private struct FirebaseAccessForm: View {
 private struct FirebaseAccountDesk: View {
     let model: FirebaseWorkspaceModel
     let account: ExternalIdentity
+    @State private var display = AccountDisplaySettings()
     @State private var navigation: FirebaseWorkspaceNavigation
     @State private var selectedRoom = ""
     @State private var messagePeer = ""
@@ -208,6 +209,12 @@ private struct FirebaseAccountDesk: View {
             Tab("Profile", systemImage: "person.crop.circle", value: FirebaseWorkspaceTab.profile) { screen(.profile, title: "Profile") }
         }
         .disabled(model.busy)
+        .preferredColorScheme(display.appearance == .system ? nil : (display.appearance == .dark ? .dark : .light))
+        .environment(\.nexusDefaultClipMute, display.muteClips)
+        .transaction { if display.reduceMotion { $0.disablesAnimations = true; $0.animation = nil } }
+        .task(id: account.userID) {
+            if let loaded = try? await FirebaseDisplaySettings(account: model.account).load() { display = loaded.settings }
+        }
         .onChange(of: navigation.page) { _, _ in result = nil; model.clearMessage() }
     }
 
@@ -229,6 +236,9 @@ private struct FirebaseAccountDesk: View {
                     pageContent
                     if tab == .profile {
                         Section {
+                            NavigationLink("Display and playback") {
+                                AccountDisplayForm(service: .init(account: model.account)) { display = $0 }
+                            }
                             if account.isCoach { Label("Verified coach", systemImage: "checkmark.seal") }
                             LabeledContent("Your account ID") { Text(account.userID).textSelection(.enabled) }
                             if account.isReviewer {

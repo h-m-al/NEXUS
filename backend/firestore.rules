@@ -317,6 +317,12 @@ service cloud.firestore {
           && request.resource.data.keys().hasAny(['liked', 'saved'])
           && request.resource.data.get('liked', false) is bool && request.resource.data.get('saved', false) is bool;
     }
+    match /displaySettings/{uid} {
+      allow get: if isOwner(uid);
+      allow create, update: if isOwner(uid) && exactly(request.resource.data, ['appearance','reduceMotion','muteClips'])
+          && request.resource.data.appearance in ['system','light','dark']
+          && request.resource.data.reduceMotion is bool && request.resource.data.muteClips is bool;
+    }
     match /gamerProfiles/{uid} {
       function sharing() {
         return get(/databases/$(database)/documents/privatePreferences/$(uid)).data.discoverable == true;
