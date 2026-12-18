@@ -19,15 +19,21 @@ struct FirebaseHighlightsForm: View {
 
     var body: some View {
         Section {
-            NavigationLink("Upload clip") { CommunityClipComposer(service: service, completed: reload) }
+            HStack {
+                NavigationLink { CommunityClipComposer(service: service, completed: reload) } label: {
+                    Label("Upload clip", systemImage: "square.and.arrow.up").font(.headline)
+                }
+                Spacer()
+                Button("Refresh highlights", systemImage: "arrow.clockwise", action: reload).labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+            }.buttonStyle(.borderless)
             Picker("Show highlights", selection: $savedOnly) {
                 Text("For you").tag(false)
                 Text("Bookmarks").tag(true)
             }.pickerStyle(.segmented)
-            Button("Refresh highlights", action: reload)
         }.task { reload() }.onChange(of: defaultMute, initial: true) { _, value in muted = value }
         if !uploads.isEmpty {
-            Section("My uploads") {
+            DisclosureGroup("My uploads") {
                 ForEach(uploads) { clip in
                     if clip.status == "draft" {
                         NavigationLink("Resume upload · " + clip.title) {
@@ -64,17 +70,26 @@ struct FirebaseHighlightsForm: View {
                 }
                 if !clip.summary.isEmpty { Text(clip.summary).foregroundStyle(.secondary) }
                 if !ranked.match.reasons.isEmpty { Text(ranked.match.reasons.joined(separator: " · ")).font(.caption) }
-                reactionButton(.like, clip)
+                ViewThatFits(in: .horizontal) {
+                    HStack { actions(clip, comments: original?.allowComments != false) }
+                    VStack(alignment: .leading) { actions(clip, comments: original?.allowComments != false) }
+                }.buttonStyle(.borderless).labelStyle(HighlightActionLabel())
                 reactionButton(.save, clip)
-                if original?.allowComments != false {
-                    NavigationLink("Comments") { CommunityDiscussion(service: service, clip: clip, report: report) }
-                }
-                NavigationLink("Share to inbox") { HighlightShareForm(model: model, clip: clip) }
                 if original == nil || original?.owner != model.account.identity?.userID {
                     Button("Report highlight", systemImage: "flag") { report(clip.id, original?.owner) }
                 }
             } header: { Text(clip.game + " · " + clip.creator) }
         }
+    }
+
+    @ViewBuilder private func actions(_ clip: GamingHighlight, comments: Bool) -> some View {
+        reactionButton(.like, clip)
+        if comments {
+            NavigationLink { CommunityDiscussion(service: service, clip: clip, report: report) } label: {
+                Label("Comments", systemImage: "bubble.left")
+            }
+        }
+        NavigationLink { HighlightShareForm(model: model, clip: clip) } label: { Label("Share", systemImage: "square.and.arrow.up") }
     }
 
     private func reactionButton(_ action: HighlightAction, _ clip: GamingHighlight) -> some View {
@@ -292,5 +307,15 @@ private struct HighlightCreatorCard: View {
             card = try await FirebaseGamerCards(account: model.account).read(owner)?.card
             notice = card == nil ? "This player has no shared profile available." : nil
         } catch { card = nil; notice = error.localizedDescription }
+    }
+}
+
+private struct HighlightActionLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 4) {
+            configuration.icon.font(.title3.weight(.semibold)).frame(width: 48, height: 48)
+                .background(NexusTheme.raised, in: Circle())
+            configuration.title.font(.caption)
+        }.foregroundStyle(NexusTheme.text).frame(maxWidth: .infinity).fixedSize(horizontal: false, vertical: true)
     }
 }
