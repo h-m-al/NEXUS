@@ -24,6 +24,41 @@ struct ConnectedGamerProfileTests {
         }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["NEXUS_TEST_EMULATORS"] == "1"))
+    func aProfileDraftCanBeSavedAfterAnotherClientChangesUnrelatedPrivacyAndSquadPreferences() async throws {
+        let email = "draft-\(UUID())@example.test", password = UUID().uuidString
+        let editor = FirebaseIdentityService(configuration: .emulator)
+        let id = try await editor.register(email: email, password: password)
+        let settings = FirebasePrivatePreferences(account: editor)
+        let cards = FirebaseGamerCards(account: editor)
+        let input = GamerCard(handle: "GoldDune", bio: "Learning rotations.")
+        try await cards.save(input, share: false, previous: nil, preferences: try await settings.load())
+        let openedProfile = try #require(try await cards.read(id.userID))
+        let openedPreferences = try await settings.load()
+
+        let second = FirebaseIdentityService(configuration: .emulator)
+        _ = try await second.signIn(email: email, password: password)
+        let inbox = FirebaseDirectMessages(account: second, viewer: id.userID)
+        try await inbox.setAcceptsMessages(false)
+        let otherPreferences = FirebasePrivatePreferences(account: second)
+        let choice = SquadPreferences(personalized: false, favouriteGame: "Apex Legends")
+        _ = try await otherPreferences.save(choice, basedOn: try await otherPreferences.load())
+
+        var edited = input
+        edited.bio = "Practising together."
+        try await cards.save(edited, share: false, previous: openedProfile, preferences: openedPreferences)
+        #expect(try await cards.read(id.userID)?.card == edited)
+        let final = try await settings.load()
+        #expect(final.squad == choice && !final.discoverable && !final.acceptsMessages)
+
+        let beforeSharing = try #require(try await cards.read(id.userID))
+        try await FirebaseGamerCards(account: second).save(edited, share: true, previous: beforeSharing, preferences: final)
+        await #expect(throws: CaseServiceIssue.self) {
+            try await cards.save(edited, share: false, previous: beforeSharing, preferences: final)
+        }
+        #expect(try await settings.load().discoverable)
+    }
+
     @Test func mailboxSetupFailureKeepsTheAuthenticatedSessionAndCanBeRetried() async throws {
         var writes = 0
         let account = FirebaseIdentityService { request in

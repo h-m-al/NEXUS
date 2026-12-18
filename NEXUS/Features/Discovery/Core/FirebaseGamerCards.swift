@@ -54,15 +54,20 @@ struct FirebaseGamerCards {
         let cardVersion: [String: Any] = previous.map { ["updateTime": $0.version] } ?? ["exists": false]
         var writes: [[String: Any]] = [["update": ["name": root + "gamerProfiles/" + uid, "fields": fields],
                                         "currentDocument": cardVersion]]
-        // Updating a single preference preserves the inbox and recommendation settings.
+        // An inbox or match preference may have changed since this profile editor opened.
+        let current = try await FirebasePrivatePreferences(account: account).load()
+        guard current.uid == uid, account.identity?.userID == uid else { throw IdentityIssue.signInAgain }
+        guard current.discoverable == preferences.discoverable || current.discoverable == share else {
+            throw CaseServiceIssue.invalidInput("Profile sharing changed on another device. Reload before saving.")
+        }
         var privacy: [String: Any] = ["discoverable": ["booleanValue": share]]
         var preferenceWrite: [String: Any] = [:]
-        if let version = preferences.version {
+        if let version = current.version {
             preferenceWrite["updateMask"] = ["fieldPaths": ["discoverable"]]
             preferenceWrite["currentDocument"] = ["updateTime": version]
         } else {
-            privacy["personalized"] = ["booleanValue": preferences.squad.personalized]
-            privacy["acceptsMessages"] = ["booleanValue": preferences.acceptsMessages]
+            privacy["personalized"] = ["booleanValue": current.squad.personalized]
+            privacy["acceptsMessages"] = ["booleanValue": current.acceptsMessages]
             preferenceWrite["currentDocument"] = ["exists": false]
         }
         preferenceWrite["update"] = ["name": root + "privatePreferences/" + uid, "fields": privacy]
