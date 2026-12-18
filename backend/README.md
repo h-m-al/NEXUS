@@ -26,9 +26,9 @@ The local project ID is `demo-nexus`. Its RTDB namespace is `demo-nexus-default-
 
 ## Two-client lounge voice check
 
-Start the local stack. In a second terminal under `backend`, set `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099`, `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080`, and `FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000`. Set `NEXUS_TEST_BROWSER` to the executable path of an installed Chromium-based browser. Run `node tools/test-lounge-voice.mjs`.
+Start the local stack. In a second terminal under `backend`, set `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099`, `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080`, and `FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000`. Use the project’s Swift compiler and set `NEXUS_TEST_BROWSER` to the executable path of an installed Chromium-based browser. Run `node tools/test-lounge-voice.mjs`.
 
-Two disposable browser profiles load the bundled lounge client. Each receives a different synthetic microphone signal. The test measures the decoded remote audio, checks mute and deafen, leaves, rejoins and suspends an account during the call. The iOS app uses WebKit's WebRTC implementation and keeps Firebase tokens in Swift. Realtime Database rules restrict setup to the two selected room members. Each client checks access during the call and stops on failure. Only connection details and a session timestamp pass through Firebase. The media connection needs a direct network route between the devices.
+Two disposable browser profiles load the bundled lounge client. Each receives a different synthetic microphone signal. The test measures the decoded remote audio, checks mute and deafen, cancels and confirms leaving, and rejoins with microphone permission denied. A separate Swift client submits a report and an authorized reviewer suspends the target through the app services. The test compares the private return time in the voice page, the report receipt and the next Join attempt. The iOS app uses WebKit's WebRTC implementation and keeps Firebase tokens in Swift. Realtime Database rules restrict setup to the two selected room members. Each client checks access during the call and stops on failure. Only connection details and a session timestamp pass through Firebase. The media connection needs a direct network route between the devices.
 
 ## Individual moderation queue indexes
 

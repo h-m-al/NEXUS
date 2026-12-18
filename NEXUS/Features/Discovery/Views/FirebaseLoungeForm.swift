@@ -13,6 +13,7 @@ struct FirebaseLoungeForm: View {
     @State private var partner: Partner?
 
     let model: FirebaseWorkspaceModel
+    let onReport: (LoungeReportTarget) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var room = ""
     @State private var subscription: Subscription?
@@ -20,9 +21,13 @@ struct FirebaseLoungeForm: View {
     @State private var failure: String?
     @State private var labels: [String: Int] = [:]
     @State private var nextLabel = 1
+    @State private var suspensionEnd: Date?
+    @State private var roomNotice: String?
+    @State private var leaveRequest: Subscription?
 
-    init(model: FirebaseWorkspaceModel, initialRoom: String = "") {
+    init(model: FirebaseWorkspaceModel, initialRoom: String = "", onReport: @escaping (LoungeReportTarget) -> Void) {
         self.model = model
+        self.onReport = onReport
         _room = State(initialValue: initialRoom)
         _subscription = State(initialValue: initialRoom.isEmpty ? nil : Subscription(room: initialRoom))
     }
@@ -58,37 +63,71 @@ struct FirebaseLoungeForm: View {
                         ForEach(labels.keys.sorted { labels[$0, default: 0] < labels[$1, default: 0] }.prefix(20), id: \.self) { uid in
                             let name = "Member \(labels[uid, default: 0])"
                             if roster.joined {
-                                Button {
-                                    partner = Partner(id: uid, label: name, room: subscription.room)
-                                } label: { Label("Voice with \(name)", systemImage: "waveform") }
+                                HStack {
+                                    Button {
+                                        partner = Partner(id: uid, label: name, room: subscription.room)
+                                    } label: { Label("Voice with \(name)", systemImage: "waveform") }
+                                    Spacer()
+                                    Menu {
+                                        Button("Report \(name)", systemImage: "flag") {
+                                            onReport(LoungeReportTarget(room: subscription.room, memberUID: uid, label: name))
+                                        }
+                                    } label: { Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44) }
+                                    .accessibilityLabel("Options for \(name)")
+                                }.buttonStyle(.borderless)
                             } else {
                                 Label(name, systemImage: "person")
                             }
                         }
                         if labels.count > 20 { Text("Showing 20 other members.").font(.footnote).foregroundStyle(.secondary) }
                     }
-                    Button(roster.joined ? "Leave room" : "Join room") {
-                        model.perform {
-                            try await FirebaseLoungeService(account: model.account).setJoined(!roster.joined, room: subscription.room)
-                            return nil
+                    if let end = suspensionEnd, end > .now {
+                        TimelineView(.explicit([Date.now, end])) { tick in
+                            if tick.date < end {
+                                Label(LoungeSuspension(endsAt: end).localizedDescription, systemImage: "clock")
+                                    .foregroundStyle(NexusTheme.danger)
+                            }
                         }
+                    }
+                    if let roomNotice { Text(roomNotice).foregroundStyle(.secondary) }
+                    Button(roster.joined ? "Leave room" : "Join room") {
+                        if roster.joined { leaveRequest = subscription }
+                        else { changeMembership(true, watching: subscription) }
                     }
                 }
             }
         } footer: {
             Text("Join the room, then select each other for voice on the same Wi-Fi. You start muted. Closing voice stops audio. Leave removes your room membership.")
         }
+        .confirmationDialog("Leave this lounge?", isPresented: Binding(
+            get: { leaveRequest != nil }, set: { if !$0 { leaveRequest = nil } }),
+            titleVisibility: .visible, presenting: leaveRequest) { watching in
+                Button("Leave lounge", role: .destructive) { changeMembership(false, watching: watching) }
+                Button("Stay in lounge", role: .cancel) {}
+            } message: { _ in Text("If you joined through a squad, you’ll keep your seat.") }
         .sheet(item: $partner) { member in
             NavigationStack {
-                LoungeVoiceView(account: model.account, room: member.room, peer: member.id, label: member.label) { partner = nil }
+                LoungeVoiceView(account: model.account, room: member.room, peer: member.id, label: member.label,
+                                onSuspension: { suspensionEnd = $0 }) {
+                    roomNotice = "You left this room."
+                    partner = nil
+                }
                     .navigationTitle("Voice lounge").navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close voice") { partner = nil } } }
             }
         }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { partner = nil } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background && partner != nil {
+                partner = nil
+                roomNotice = "Voice paused in the background. Select a member to reconnect."
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
             if let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-               AVAudioSession.InterruptionType(rawValue: raw) == .began { partner = nil }
+               AVAudioSession.InterruptionType(rawValue: raw) == .began, partner != nil {
+                partner = nil
+                roomNotice = "Audio was interrupted. Select a member to reconnect."
+            }
         }
         .onChange(of: room) { _, _ in clear() }
         .task(id: active) {
@@ -99,7 +138,10 @@ struct FirebaseLoungeForm: View {
                     status = change
                     if case .live(let roster) = change {
                         updateLabels(roster)
-                        if let partner, !roster.joined || !roster.members.contains(partner.id) { self.partner = nil }
+                        if let partner, !roster.joined || !roster.members.contains(partner.id) {
+                            roomNotice = roster.joined ? "\(partner.label) left the room. You’re still a member." : "You left this room."
+                            self.partner = nil
+                        }
                     } else if change == .reconnecting { partner = nil }
                 }
             } catch is CancellationError {
@@ -114,9 +156,28 @@ struct FirebaseLoungeForm: View {
         }
     }
 
+    private func changeMembership(_ joined: Bool, watching: Subscription) {
+        guard subscription == watching else { return }
+        model.perform {
+            roomNotice = nil
+            do {
+                try await FirebaseLoungeService(account: model.account).setJoined(joined, room: watching.room)
+                guard subscription == watching else { return nil }
+                if joined { suspensionEnd = nil }
+                roomNotice = joined ? "You joined this room. Your microphone is off." : "You left this room."
+            } catch let restriction as LoungeSuspension {
+                if subscription == watching { suspensionEnd = restriction.endsAt }
+            }
+            return nil
+        }
+    }
+
     private func clear() {
         partner = nil
         subscription = nil
+        leaveRequest = nil
+        roomNotice = nil
+        suspensionEnd = nil
         status = .connecting
         failure = nil
         labels.removeAll()

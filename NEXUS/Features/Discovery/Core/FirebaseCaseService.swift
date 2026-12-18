@@ -27,6 +27,13 @@ nonisolated enum ReviewStatus: String, Identifiable, Sendable {
     var direction: String { self == .pending ? "ASCENDING" : "DESCENDING" }
 }
 
+nonisolated struct LoungeReportTarget: Equatable {
+    let room: String
+    let memberUID: String
+    let label: String
+    var subject: String { "lounge-" + room }
+}
+
 nonisolated struct ConnectedCase: Identifiable, Equatable, Sendable {
     let id: String
     let collection: CaseCollection
@@ -157,14 +164,7 @@ struct FirebaseCaseService {
             let reference = documentPrefix + collection.rawValue + "/" + cursor.documentID
             query["startAt"] = ["before": false, "values": [["timestampValue": cursor.timestamp], ["referenceValue": reference]]]
         }
-        let url = URL(string: configuration.firestoreURL.absoluteString + ":runQuery")!
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["structuredQuery": query])
-        struct Row: Decodable { let document: WireDocument? }
-        let data = try await send(request, querying: true)
-        let documents = try decode([Row].self, data: data).compactMap(\.document)
+        let documents = try await queryDocuments(query)
         guard documents.count <= pageSize + 1 else { throw CaseServiceIssue.invalidResponse }
         let records = try documents.map { document in
             let record = try parse(document, collection: collection)
@@ -177,6 +177,49 @@ struct FirebaseCaseService {
         guard let time = documents[index].fields[status.timeField]?.timestampValue else { throw CaseServiceIssue.invalidResponse }
         return ReviewPage(records: Array(records.prefix(pageSize)), next: ReviewCursor(
             collection: collection, status: status, timestamp: time, documentID: records[index].id))
+    }
+
+    private func queryDocuments(_ query: [String: Any]) async throws -> [WireDocument] {
+        let url = URL(string: configuration.firestoreURL.absoluteString + ":runQuery")!
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["structuredQuery": query])
+        struct Row: Decodable { let document: WireDocument? }
+        let data = try await send(request, querying: true)
+        return try decode([Row].self, data: data).compactMap(\.document)
+    }
+
+    struct ReceiptCursor {
+        let owner: String
+        let createdAt: String
+        let id: String
+    }
+
+    func myReports(after cursor: ReceiptCursor? = nil, pageSize: Int = 20) async throws
+        -> (records: [ConnectedCase], next: ReceiptCursor?) {
+        guard let owner = account.identity?.userID else { throw IdentityIssue.signInAgain }
+        guard (1...25).contains(pageSize) else { throw CaseServiceIssue.invalidInput("Invalid receipt page size.") }
+        let collection = CaseCollection.reports
+        var query: [String: Any] = [
+            "from": [["collectionId": collection.rawValue]],
+            "where": ["fieldFilter": ["field": ["fieldPath": collection.ownerField], "op": "EQUAL", "value": ["stringValue": owner]]],
+            "orderBy": ["createdAt", "__name__"].map { ["field": ["fieldPath": $0], "direction": "DESCENDING"] as [String: Any] },
+            "limit": pageSize + 1
+        ]
+        if let cursor {
+            guard cursor.owner == owner else { throw IdentityIssue.signInAgain }
+            query["startAt"] = ["before": false, "values": [["timestampValue": cursor.createdAt],
+                ["referenceValue": documentPrefix + collection.rawValue + "/" + cursor.id]]]
+        }
+        let documents = try await queryDocuments(query)
+        let rows = try documents.map { try parse($0, collection: collection) }
+        guard rows.count <= pageSize + 1, rows.allSatisfy({ $0.owner == owner && $0.submittedAt != nil }) else {
+            throw CaseServiceIssue.invalidResponse
+        }
+        guard rows.count > pageSize else { return (rows, nil) }
+        guard let stamp = documents[pageSize - 1].fields["createdAt"]?.timestampValue else { throw CaseServiceIssue.invalidResponse }
+        return (Array(rows.prefix(pageSize)), ReceiptCursor(owner: owner, createdAt: stamp, id: rows[pageSize - 1].id))
     }
 
     private static func timestamp(_ raw: String?) -> Date? {

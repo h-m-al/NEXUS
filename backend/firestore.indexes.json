@@ -50,6 +50,14 @@
       "collectionGroup": "moderationReports",
       "queryScope": "COLLECTION",
       "fields": [
+        {"fieldPath": "reporterUID", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "moderationReports",
+      "queryScope": "COLLECTION",
+      "fields": [
         {
           "fieldPath": "status",
           "order": "ASCENDING"

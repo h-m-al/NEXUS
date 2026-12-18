@@ -57,7 +57,7 @@ def bundle_contents(app, *, hosted=False):
     require(info.get("FIREBASE_ANALYTICS_COLLECTION_ENABLED") is False, "Unsafe analytics default.")
     require(info.get("NSLocalNetworkUsageDescription", "").strip(), "Missing direct voice network purpose.")
     files = ["NEXUS", "Info.plist", "PrivacyInfo.xcprivacy", "Assets.car", "lounge-voice.html"]
-    files.extend("nexus-voice-" + icon + ".svg" for icon in ("mic", "mic-off", "headphones", "leave"))
+    files.extend("nexus-voice-" + icon + ".svg" for icon in ("mic", "mic-off", "headphones", "leave", "confirm-leave"))
     for stem in CLIP_IDS:
         for name in (stem + ".mp4", stem + "-poster.jpg"):
             relative = name if (app / name).is_file() else "Media/" + name

@@ -124,7 +124,8 @@ service cloud.firestore {
           && textWithin(request.resource.data.subjectID, 180) && textWithin(request.resource.data.reason, 300)
           && textWithin(request.resource.data.evidence, 4096);
       allow get: if isReviewer() || isOwner(resource.data.reporterUID);
-      allow list: if isReviewer();
+      allow list: if isReviewer() || (isOwner(resource.data.reporterUID)
+        && request.query.limit != null && request.query.limit <= 26);
       allow update: if (resource.data.get('reportedUID', '') != request.auth.uid
           && !('suspensionRequestedAt' in resource.data) && finalReview(resource.data.reporterUID, ['actioned', 'dismissed']))
           || reviewSuspension();

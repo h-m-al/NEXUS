@@ -149,11 +149,13 @@ private struct FirebaseAccountDesk: View {
     @State private var messagePeer = ""
     @State private var subject = ""
     @State private var reportedUID = ""
+    @State private var loungeReport: LoungeReportTarget?
     @State private var reason = ""
     @State private var evidence = ""
     @State private var reportID = UUID()
     @State private var receipt = ""
     @State private var lastSubmittedReceipt: String?
+    @State private var openLatestReceipt = false
     @State private var name = ""
     @State private var game = ""
     @State private var statement = ""
@@ -224,15 +226,21 @@ private struct FirebaseAccountDesk: View {
         switch navigation.page {
         case .report:
             Section {
-                TextField("Item or content ID", text: $subject)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                Menu("Choose a catalog highlight") {
-                    ForEach(LocalHighlightRepository.catalog) { clip in
-                        Button(clip.title + " · " + clip.game) { subject = clip.id }
+                if let loungeReport {
+                    LabeledContent("Lounge", value: loungeReport.room)
+                    LabeledContent("Reporting", value: loungeReport.label)
+                    Button("Choose another item") { startReport() }
+                } else {
+                    TextField("Item or content ID", text: $subject)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Menu("Choose a catalog highlight") {
+                        ForEach(LocalHighlightRepository.catalog) { clip in
+                            Button(clip.title + " · " + clip.game) { subject = clip.id }
+                        }
                     }
+                    TextField("Reported player’s account ID (optional)", text: $reportedUID)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
-                TextField("Reported player’s account ID (optional)", text: $reportedUID)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Reason", text: $reason, axis: .vertical)
                 TextField("What happened?", text: $evidence, axis: .vertical).lineLimit(2...6)
                 Button("Submit report") {
@@ -244,12 +252,12 @@ private struct FirebaseAccountDesk: View {
                         receipt = id.uuidString
                         lastSubmittedReceipt = id.uuidString
                         reportID = UUID()
-                        subject = ""; reason = ""; evidence = ""; reportedUID = ""
-                        return "Report submitted. Keep your receipt to check the decision."
+                        subject = ""; reason = ""; evidence = ""; reportedUID = ""; loungeReport = nil
+                        return "Report submitted. You can follow the decision in My reports."
                     }
                 }.disabled([subject, reason, evidence].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
             } footer: {
-                Text("Use the item’s stable identifier, such as a highlight ID. Describe what a reviewer should check.")
+                Text(loungeReport == nil ? "Include the item ID and describe what a reviewer should check." : "The reviewer receives the selected member’s account ID and room with your description.")
             }
             if let lastSubmittedReceipt {
                 Section("Latest report receipt") {
@@ -257,6 +265,7 @@ private struct FirebaseAccountDesk: View {
                     ShareLink(item: lastSubmittedReceipt) { Label("Save or share receipt", systemImage: "square.and.arrow.up") }
                     Button("Check this report") {
                         receipt = lastSubmittedReceipt
+                        openLatestReceipt = true
                         navigation.open(.receipt)
                     }
                 }
@@ -277,7 +286,8 @@ private struct FirebaseAccountDesk: View {
             }
             if let result { ConnectedCaseSummary(record: result) }
         case .receipt:
-            Section("Report receipt") {
+            FirebaseReportReceipts(model: model)
+            Section("Look up a receipt by ID") {
                 TextField("Report ID", text: $receipt).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("Check report") {
                     if let id = UUID(uuidString: receipt.trimmingCharacters(in: .whitespacesAndNewlines)) {
@@ -286,15 +296,16 @@ private struct FirebaseAccountDesk: View {
                 }.disabled(UUID(uuidString: receipt.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
             }
             .onChange(of: receipt) { _, _ in result = nil }
+            .task {
+                if openLatestReceipt {
+                    openLatestReceipt = false
+                    lookup(.reports, id: receipt)
+                }
+            }
             if let result { ConnectedCaseSummary(record: result) }
         case .highlights:
             FirebaseHighlightsForm(model: model) { clip in
-                subject = clip.id
-                reportedUID = ""
-                reason = ""
-                evidence = ""
-                reportID = UUID()
-                navigation.open(.report)
+                startReport(subjectID: clip.id)
             }
         case .profile, .squads:
             FirebasePreferencesForm(model: model, showSettings: navigation.page == .profile) { room in
@@ -309,7 +320,9 @@ private struct FirebaseAccountDesk: View {
         case .messages:
             FirebaseInboxForm(model: model, viewer: account.userID, initialPeer: messagePeer)
         case .lounge:
-            FirebaseLoungeForm(model: model, initialRoom: selectedRoom)
+            FirebaseLoungeForm(model: model, initialRoom: selectedRoom) { member in
+                startReport(subjectID: member.subject, member: member)
+            }
         case .sessions:
             FirebaseCoachingForm(model: model, account: account)
         case .review, .verify:
@@ -318,6 +331,14 @@ private struct FirebaseAccountDesk: View {
                                       collection: navigation.page == .review ? .reports : .applications)
             }
         }
+    }
+
+    private func startReport(subjectID: String = "", member: LoungeReportTarget? = nil) {
+        loungeReport = member
+        subject = subjectID
+        reportedUID = member?.memberUID ?? ""
+        reason = ""; evidence = ""; reportID = UUID()
+        navigation.open(.report)
     }
 
     private func lookup(_ collection: CaseCollection, id: String) {
@@ -329,6 +350,64 @@ private struct FirebaseAccountDesk: View {
     }
 }
 
+
+@MainActor
+private struct FirebaseReportReceipts: View {
+    let model: FirebaseWorkspaceModel
+    @State private var rows: [ConnectedCase] = []
+    @State private var next: FirebaseCaseService.ReceiptCursor?
+    @State private var selected: ConnectedCase?
+    @State private var loading = false
+    @State private var loaded = false
+    @State private var problem: String?
+
+    var body: some View {
+        Section("My reports") {
+            if let problem { Text(problem).foregroundStyle(NexusTheme.danger) }
+            if loaded && rows.isEmpty { Text("You haven’t submitted any reports.").foregroundStyle(.secondary) }
+            ForEach(rows) { row in
+                Button {
+                    model.perform {
+                        selected = try await model.cases.record(.reports, id: row.id)
+                        return nil
+                    }
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(row.detail)
+                        Text(ReviewStatus(rawValue: row.status)?.label ?? row.status).font(.caption)
+                    }
+                }
+            }
+            if loading { ProgressView("Loading receipts") }
+            if next != nil { Button("Older reports") { Task { await load(more: true) } }.disabled(loading) }
+            Button("Refresh reports") { Task { await load(more: false) } }.disabled(loading)
+        }
+        .task { await load(more: false) }
+        .sheet(item: $selected) { item in
+            NavigationStack {
+                Form { ConnectedCaseSummary(record: item) }
+                    .navigationTitle("Report receipt")
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { selected = nil } } }
+            }
+        }
+    }
+
+    private func load(more: Bool) async {
+        guard !loading, !more || next != nil else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let page = try await model.cases.myReports(after: more ? next : nil)
+            try Task.checkCancellation()
+            rows = more ? rows + page.records : page.records
+            next = page.next
+            loaded = true
+            problem = nil
+        } catch is CancellationError { }
+        catch IdentityIssue.signInAgain { model.endSession() }
+        catch { problem = error.localizedDescription }
+    }
+}
 
 private struct ConnectedCaseSummary: View {
     let record: ConnectedCase

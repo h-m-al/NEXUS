@@ -1,11 +1,13 @@
 // Runs the shipped media client in two independent Chromium profiles against loopback Firebase.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { checkEnvironment, loungeSuspension, presence, user, voiceSignal } from '../tests/client.mjs'
 
@@ -21,6 +23,9 @@ const servers = []
 const reports = new Map()
 const actions = new Map()
 const failures = []
+const run = promisify(execFile)
+const executable = join(folder, process.platform === 'win32' ? 'review.exe' : 'review')
+const project = fileURLToPath(new URL('../../', import.meta.url))
 const check = async response => { assert.equal(response.status, 200); return response.body }
 
 // Only test code analyses the decoded remote track. The app never records or inspects speech.
@@ -57,7 +62,7 @@ addEventListener("load", async () => {
             for (let i = 2; i < bins.length; i++) if (bins[i] > peak) { peak = bins[i]; hz = i * context.sampleRate / analyser.fftSize; }
         }
         const data = {status:document.getElementById("status").textContent, input:document.getElementById("selfState").textContent,
-                      hint:document.getElementById("hint").textContent, remote:document.getElementById("peerState").textContent, confirming:document.getElementById("leaveDialog").open, deaf:audio.muted, icons:[...document.images].every(img => img.complete && img.naturalWidth > 0), hz, peak, receiving:Boolean(stream)};
+                      hint:document.getElementById("hint").textContent, remote:document.getElementById("peerState").textContent, returnTime:document.querySelector("#status time")?.dateTime, confirming:document.getElementById("leaveDialog").open, deaf:audio.muted, icons:[...document.images].every(img => img.complete && img.naturalWidth > 0), hz, peak, receiving:Boolean(stream)};
         const res = await fetch("result", {method:"POST",body:JSON.stringify(data)});
         const action = await res.json();
         if (action === 'listenOnly') { sessionStorage.setItem("denyNext","1"); document.getElementById("join").click(); }
@@ -90,7 +95,7 @@ async function start(actor, peer, hz) {
                     .replace('<script>', '<script>' + instrumentation + '</script><script>')
                 res.writeHead(200, {'content-type':'text/html; charset=utf-8'}).end(page); return
             }
-            if (/^nexus-voice-(mic|mic-off|headphones|leave)\.svg$/.test(path)) {
+            if (/^nexus-voice-(mic|mic-off|headphones|leave|confirm-leave)\.svg$/.test(path)) {
                 const icon = await readFile(new URL('../../NEXUS/Features/Discovery/Views/' + path, import.meta.url))
                 res.writeHead(200, {'content-type':'image/svg+xml'}).end(icon); return
             }
@@ -105,6 +110,10 @@ async function start(actor, peer, hz) {
             }
             assert.equal(path, 'signal')
             if (data.op === 'setup') { res.end(JSON.stringify({room,label:'Member',offerer:actor.uid < peer.uid})); return }
+            if (data.op === 'suspensionEnd') {
+                const deadline = await loungeSuspension(actor.uid, actor)
+                res.end(JSON.stringify(deadline.status === 200 ? deadline.body : null)); return
+            }
             let reply
             if (data.op === 'leave') reply = await presence(room, actor.uid, actor, 'DELETE')
             else if (data.op === 'read') reply = await voiceSignal(room, peer, actor, actor)
@@ -141,6 +150,10 @@ async function until(name, matches) {
 const hears = (state, hz) => state.peak > -55 && Math.abs(state.hz - hz) < 50
 const quiet = state => state.peak < -66
 try {
+    const core = join(project, 'NEXUS/Features/Discovery/Core')
+    await run('swiftc', ['-parse-as-library','-swift-version','5',
+        ...['FirebaseIdentityService','FirebaseCaseService','FirebaseLoungeService'].map(name => join(core, name+'.swift')),
+        join(project,'tools/FirebaseVoiceReviewSmoke.swift'),'-o',executable], {timeout:180000})
     // Both memberships must exist before either voice client starts.
     await Promise.all([one,two].map(async actor => check(await presence(room, actor.uid, actor, 'PUT', true))))
     await Promise.all([start(one,two,480),start(two,one,960)])
@@ -176,8 +189,23 @@ try {
     actions.set(two,'mic')
     await until('both directions work after rejoining', (a,b) => hears(a,960) && hears(b,480))
     const moderator = await user({reviewer:true})
-    await check(await loungeSuspension(two.uid, moderator, 'PUT', Date.now() + 60000))
+    const login = ({email,password}) => ({email,password})
+    const env = {...process.env, NEXUS_VOICE_REVIEW_FIXTURE:JSON.stringify({room,reporter:login(one),target:login(two),reviewer:login(moderator)})}
+    const decision = await run(executable, ['review'], {env,timeout:45000})
+    const deadline = Number(decision.stdout.trim())
+    assert.ok(Number.isSafeInteger(deadline) && deadline > Date.now())
+    console.log('PASS the player report and moderator decision produced a seven-day receipt through the Swift app services')
     await until('an active suspension cuts both streams', (a,b) => !a.receiving && !b.receiving && !a.status.startsWith('Live') && !b.status.startsWith('Live'))
+    await until('only the suspended member sees the return time from the moderator decision',
+        (a,b) => !a.returnTime && Date.parse(b.returnTime) === deadline && b.status.includes('suspended'))
+    actions.set(two,'leave')
+    await until('suspended member can still choose to leave', (a,b) => b.confirming)
+    actions.set(two,'confirmLeave')
+    await until('suspended member left the room', (a,b) => b.status === 'You left the lounge.')
+    const denied = await run(executable, ['rejoin'], {env,timeout:15000})
+    assert.equal(Number(denied.stdout.trim()), deadline)
+    console.log('PASS a fresh Join returns the same deadline as the live interruption and the receipt')
+
 } finally {
     for (const child of children) child.kill()
     for (const server of servers) { server.closeAllConnections(); server.close() }

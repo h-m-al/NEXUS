@@ -8,7 +8,7 @@ nonisolated enum FirebaseWorkspacePage: String, Equatable {
     case highlights = "Highlights", squads = "Squad finder", lounge = "Lounges"
     case sessions = "Coaching sessions", messages = "Messages"
     case gamer = "Gamer profile", profile = "Squad preferences", coach = "Coach application"
-    case report = "Report content", receipt = "Check a report"
+    case report = "Report content", receipt = "My reports"
     case review = "Reports", verify = "Coach verification"
 }
 

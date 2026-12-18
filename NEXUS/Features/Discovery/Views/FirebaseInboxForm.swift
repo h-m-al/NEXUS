@@ -231,27 +231,38 @@ private struct ConnectedMessageReport: View {
     @State private var reason = ""
     @State private var reportID = UUID()
     @State private var sending = false
+    @State private var submitted = false
     @State private var errorText: String?
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Evidence shared with the reviewer") { Text(String(message.body.prefix(400))) }
-                TextField("Reason", text: $reason, axis: .vertical)
-                if let errorText { Text(errorText).foregroundStyle(NexusTheme.danger) }
-                Button("Submit report") {
-                    sending = true
-                    Task {
-                        do {
-                            try await model.cases.submitReport(id: reportID, subject: "dm-" + message.id,
-                                reason: reason, evidence: String(message.body.prefix(400)), reportedUID: message.sender)
-                            dismiss()
-                        } catch { sending = false; errorText = error.localizedDescription }
+                if submitted {
+                    Section("Report submitted") {
+                        Text("Check the moderator’s decision under Profile → My reports.")
+                        Text(reportID.uuidString).textSelection(.enabled)
+                        ShareLink(item: reportID.uuidString) { Label("Share receipt", systemImage: "square.and.arrow.up") }
                     }
-                }.disabled(sending || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                } else {
+                    Section("Evidence shared with the reviewer") { Text(String(message.body.prefix(400))) }
+                    TextField("Reason", text: $reason, axis: .vertical)
+                    if let errorText { Text(errorText).foregroundStyle(NexusTheme.danger) }
+                    Button("Submit report") {
+                        sending = true
+                        Task {
+                            do {
+                                try await model.cases.submitReport(id: reportID, subject: "dm-" + message.id,
+                                    reason: reason, evidence: String(message.body.prefix(400)), reportedUID: message.sender)
+                                submitted = true
+                                sending = false
+                            } catch { sending = false; errorText = error.localizedDescription }
+                        }
+                    }.disabled(sending || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
+            .interactiveDismissDisabled(sending)
             .navigationTitle("Report message").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(sending) } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(submitted ? "Done" : "Cancel") { dismiss() }.disabled(sending) } }
         }
     }
 }

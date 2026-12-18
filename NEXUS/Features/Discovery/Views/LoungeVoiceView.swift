@@ -10,6 +10,7 @@ struct LoungeVoiceView: UIViewRepresentable {
     let room: String
     let peer: String
     let label: String
+    let onSuspension: (Date) -> Void
     let onLeave: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -95,12 +96,21 @@ struct LoungeVoiceView: UIViewRepresentable {
                         _ = try await lounge.voiceSignal(room: view.room, peer: view.peer, writing: packet)
                         if stopped { await retire(id) }
                         replyHandler(true, nil)
+                    case "suspensionEnd":
+                        guard let owner else { throw IdentityIssue.signInAgain }
+                        if let end = try await view.account.activeLoungeSuspensionEnd(for: owner) {
+                            guard !stopped else { throw CancellationError() }
+                            view.onSuspension(end)
+                            replyHandler(end.timeIntervalSince1970 * 1000, nil)
+                        } else { replyHandler(NSNull(), nil) }
                     case "leave":
                         try await lounge.setJoined(false, room: view.room)
                         replyHandler(true, nil)
                         view.onLeave()
                     default: throw CaseServiceIssue.invalidResponse
                     }
+                } catch CaseServiceIssue.denied where op == "read" || op == "write" {
+                    replyHandler(nil, "Voice ended. Both players must still have access to this room.")
                 } catch { replyHandler(nil, error.localizedDescription) }
             }
         }
