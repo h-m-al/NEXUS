@@ -3,6 +3,18 @@ import Foundation
 import FoundationNetworking
 #endif
 
+nonisolated enum FirebaseSquadCatalog {
+    // The same six IDs and capacities are enforced by the squadRosters rules.
+    static let capacities = ["rl-rotations": 3, "val-retakes": 5, "ow-dive": 5,
+                                     "apex-route": 3, "rl-doubles": 2, "val-scrim": 5]
+
+    static func squad(forRoom room: String) -> String? {
+        guard room.hasPrefix("voice-") else { return nil }
+        let id = String(room.dropFirst("voice-".count))
+        return capacities[id] == nil ? nil : id
+    }
+}
+
 /// Only Google-owned HTTPS endpoints or the simulator host's loopback are supported.
 nonisolated struct FirebaseConfiguration: Equatable, Sendable {
     let projectID: String
@@ -226,7 +238,7 @@ final class FirebaseIdentityService: AccountIdentityService {
 
     func hasSquadLoungeGrant(squad: String, uid: String) async throws -> Bool {
         guard identity?.userID == uid, Self.validLoungeUID(uid),
-              FirebaseSquadMembership.squad(forRoom: "voice-" + squad) == squad else { throw IdentityIssue.signInAgain }
+              FirebaseSquadCatalog.squad(forRoom: "voice-" + squad) == squad else { throw IdentityIssue.signInAgain }
         let url = configuration.databaseOrigin.appendingPathComponent("squadLounges/voice-" + squad + "/members/" + uid + ".json")
         let (data, status) = try await authenticated(URLRequest(url: url), usingQuery: true)
         if status == 401 || status == 403 { return false }
@@ -239,7 +251,7 @@ final class FirebaseIdentityService: AccountIdentityService {
         if url.absoluteString.hasPrefix(base + "/loungePresence/") { return true }
         guard url.absoluteString.hasPrefix(base + "/squadLounges/") else { return false }
         let parts = url.pathComponents
-        guard parts.count >= 4, parts[1] == "squadLounges", FirebaseSquadMembership.squad(forRoom: parts[2]) != nil else { return false }
+        guard parts.count >= 4, parts[1] == "squadLounges", FirebaseSquadCatalog.squad(forRoom: parts[2]) != nil else { return false }
         return (parts.count == 4 && parts[3] == "presence.json") ||
             (parts.count == 5 && parts[3] == "presence" && parts[4].hasSuffix(".json"))
     }

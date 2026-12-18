@@ -20,7 +20,7 @@ struct FirebaseLoungeService {
 
     func membership(room: String) async throws -> Membership {
         guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
-        if let squad = FirebaseSquadMembership.squad(forRoom: room) {
+        if let squad = FirebaseSquadCatalog.squad(forRoom: room) {
             try await FirebaseSquadMembership(account: account).waitForLoungeAccess(squad)
         }
         let request = URLRequest(url: try endpoint(room: room, uid: nil))
@@ -34,7 +34,7 @@ struct FirebaseLoungeService {
 
     func setJoined(_ joined: Bool, room: String) async throws {
         guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
-        if joined, let squad = FirebaseSquadMembership.squad(forRoom: room) {
+        if joined, let squad = FirebaseSquadCatalog.squad(forRoom: room) {
             try await FirebaseSquadMembership(account: account).waitForLoungeAccess(squad)
         }
         var request = URLRequest(url: try endpoint(room: room, uid: uid))
@@ -54,7 +54,7 @@ struct FirebaseLoungeService {
     func endpoint(room: String, uid: String?) throws -> URL {
         try Self.validateRoom(room)
         let base = account.configuration.databaseOrigin
-        let path = FirebaseSquadMembership.squad(forRoom: room) == nil ? "loungePresence/" + room : "squadLounges/" + room + "/presence"
+        let path = FirebaseSquadCatalog.squad(forRoom: room) == nil ? "loungePresence/" + room : "squadLounges/" + room + "/presence"
         if let uid {
             guard FirebaseIdentityService.validUID(uid), uid.rangeOfCharacter(from: CharacterSet(charactersIn: ".$#[]")) == nil else {
                 throw CaseServiceIssue.invalidInput("This account identifier cannot be used for room membership.")

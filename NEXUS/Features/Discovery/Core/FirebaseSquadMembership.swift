@@ -23,16 +23,7 @@ struct FirebaseSquadMembership {
         }
     }
 
-    // The same six IDs and capacities are enforced by the squadRosters rules.
-    private static let capacities = ["rl-rotations": 3, "val-retakes": 5, "ow-dive": 5,
-                                     "apex-route": 3, "rl-doubles": 2, "val-scrim": 5]
     let account: FirebaseIdentityService
-
-    static func squad(forRoom room: String) -> String? {
-        guard room.hasPrefix("voice-") else { return nil }
-        let id = String(room.dropFirst("voice-".count))
-        return capacities[id] == nil ? nil : id
-    }
 
     func waitForLoungeAccess(_ squad: String) async throws {
         guard try await roster(squad).joined else {
@@ -82,7 +73,7 @@ struct FirebaseSquadMembership {
     }
 
     func leave(_ squad: String, lounge: String) async throws -> Roster {
-        guard Self.capacities[squad] != nil, lounge == "voice-" + squad else {
+        guard FirebaseSquadCatalog.capacities[squad] != nil, lounge == "voice-" + squad else {
             throw CaseServiceIssue.invalidInput("Choose a catalog squad.")
         }
         guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
@@ -99,7 +90,7 @@ struct FirebaseSquadMembership {
     }
 
     private func change(_ squad: String, edit: (inout Seats, String, Int) throws -> Void) async throws -> Roster {
-        guard let capacity = Self.capacities[squad] else { throw CaseServiceIssue.invalidInput("Choose a catalog squad.") }
+        guard let capacity = FirebaseSquadCatalog.capacities[squad] else { throw CaseServiceIssue.invalidInput("Choose a catalog squad.") }
         guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
         for _ in 0..<8 {
             let before = try await read(squad)
@@ -118,7 +109,7 @@ struct FirebaseSquadMembership {
     }
 
     private func read(_ squad: String) async throws -> Seats {
-        guard Self.capacities[squad] != nil else { throw CaseServiceIssue.invalidInput("Choose a catalog squad.") }
+        guard FirebaseSquadCatalog.capacities[squad] != nil else { throw CaseServiceIssue.invalidInput("Choose a catalog squad.") }
         let url = account.configuration.firestoreURL.appendingPathComponent("squadRosters").appendingPathComponent(squad)
         let (data, status) = try await account.authorized(URLRequest(url: url))
         if status == 404 { return Seats(members: [], waiting: [], version: nil) }

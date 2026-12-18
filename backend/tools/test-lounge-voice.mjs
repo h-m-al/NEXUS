@@ -152,7 +152,7 @@ const quiet = state => state.peak < -66
 try {
     const core = join(project, 'NEXUS/Features/Discovery/Core')
     await run('swiftc', ['-parse-as-library','-swift-version','5',
-        ...['FirebaseIdentityService','FirebaseCaseService','FirebaseLoungeService'].map(name => join(core, name+'.swift')),
+        ...['FirebaseIdentityService','FirebaseCaseService','FirebaseLoungeService','FirebaseSquadMembership'].map(name => join(core, name+'.swift')),
         join(project,'tools/FirebaseVoiceReviewSmoke.swift'),'-o',executable], {timeout:180000})
     // Both memberships must exist before either voice client starts.
     await Promise.all([one,two].map(async actor => check(await presence(room, actor.uid, actor, 'PUT', true))))

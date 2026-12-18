@@ -14,7 +14,7 @@ def main():
         binary = Path(directory) / ("lounge-stream.exe" if sys.platform == "win32" else "lounge-stream")
         core = ROOT / "NEXUS" / "Features" / "Discovery" / "Core"
         sources = [core / name for name in (
-            "FirebaseIdentityService.swift", "FirebaseCaseService.swift", "FirebaseLoungeService.swift",
+            "FirebaseIdentityService.swift", "FirebaseCaseService.swift", "FirebaseLoungeService.swift", "FirebaseSquadMembership.swift",
             "FirebaseLoungeEvents.swift", "FirebaseLoungeTransport.swift", "FirebaseLoungeObservation.swift"
         )]
         subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "5", *map(str, sources),
