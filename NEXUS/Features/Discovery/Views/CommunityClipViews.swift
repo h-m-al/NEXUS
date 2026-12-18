@@ -11,6 +11,7 @@ struct UploadedClipPlayer: View {
     let id: String
     let active: Bool
     @Binding var muted: Bool
+    var readiness: (Bool) -> Void = { _ in }
     @State private var player: AVPlayer?
     @State private var file: URL?
     @State private var errorText: String?
@@ -24,6 +25,8 @@ struct UploadedClipPlayer: View {
             } else if let player, let item = player.currentItem {
                 VideoPlayer(player: player).accessibilityLabel("Highlight video")
                     .onReceive(item.publisher(for: \.status).receive(on: RunLoop.main)) { status in
+                        guard self.player?.currentItem === item else { return }
+                        readiness(status == .readyToPlay)
                         if status == .failed { stop(); errorText = "This MP4 could not be played." }
                     }
             } else if active { ProgressView("Loading clip") }
@@ -56,6 +59,7 @@ struct UploadedClipPlayer: View {
     }
 
     private func stop() {
+        readiness(false)
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
@@ -213,6 +217,7 @@ struct CommunityClipReview: View {
     @State private var busy = false
     @State private var notice: String?
     @State private var playing: String?
+    @State private var playable: String?
     @State private var muted = true
 
     var body: some View {
@@ -224,11 +229,14 @@ struct CommunityClipReview: View {
                 Section(clip.game) {
                     Text(clip.title).font(.headline)
                     if playing == clip.id {
-                        UploadedClipPlayer(account: service.account, id: clip.id, active: true, muted: $muted)
+                        UploadedClipPlayer(account: service.account, id: clip.id, active: true, muted: $muted) { ready in
+                            if ready && playing == clip.id { playable = clip.id }
+                            else if playable == clip.id { playable = nil }
+                        }
                         Toggle("Mute playback", isOn: $muted)
-                    } else { Button("Preview clip") { playing = clip.id } }
+                    } else { Button("Preview clip") { playable = nil; playing = clip.id } }
                     if clip.owner != service.account.identity?.userID {
-                        Button("Approve clip") { act(clip, approve: true) }.disabled(playing != clip.id)
+                        Button("Approve clip") { act(clip, approve: true) }.disabled(playable != clip.id)
                         Button("Reject clip", role: .destructive) { act(clip, approve: false) }
                     } else { Text("Another moderator must review your clip.").font(.caption) }
                 }
@@ -243,7 +251,7 @@ struct CommunityClipReview: View {
         catch { notice = error.localizedDescription }
     }
     private func act(_ clip: CommunityHighlight, approve: Bool) {
-        guard !busy else { return }
+        guard !busy, !approve || (playable == clip.id && playing == clip.id) else { return }
         busy = true
         Task {
             do {
