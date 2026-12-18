@@ -21,6 +21,30 @@ struct ConnectedMessageHistory {
     private(set) var messages: [ConnectedMessage] = []
     private(set) var older: ConnectedMessage?
 
+    struct Thread: Identifiable, Equatable {
+        let id: String
+        let latest: ConnectedMessage
+        var unread: Bool
+    }
+
+    // Pages arrive newest first. An outgoing reply must not hide an earlier
+    // unread message from the same player.
+    func threads(for viewer: String) -> [Thread] {
+        var threads: [Thread] = []
+        var index: [String: Int] = [:]
+        for message in messages where message.sender == viewer || message.recipient == viewer {
+            let peer = message.peer(for: viewer)
+            let unread = message.recipient == viewer && message.readAt == nil
+            if let offset = index[peer] {
+                if unread { threads[offset].unread = true }
+            } else {
+                index[peer] = threads.count
+                threads.append(Thread(id: peer, latest: message, unread: unread))
+            }
+        }
+        return threads
+    }
+
     @MainActor
     func loading(more: Bool,
                  fetch: (ConnectedMessage?) async throws -> [ConnectedMessage]) async throws -> Self {

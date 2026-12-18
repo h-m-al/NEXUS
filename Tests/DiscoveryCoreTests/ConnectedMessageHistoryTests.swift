@@ -9,6 +9,19 @@ struct ConnectedMessageHistoryTests {
                          serverTimestamp: "t", readAt: nil)
     }
 
+    @Test func inboxKeepsOneThreadPerPeerAndFindsUnreadMessagesBehindReplies() async throws {
+        let sent = ConnectedMessage(id: "3", sender: "b", recipient: "a", body: "Reply", sentAt: .now,
+                                    serverTimestamp: "t3", readAt: nil)
+        let read = ConnectedMessage(id: "2", sender: "c", recipient: "b", body: "Hello", sentAt: .now,
+                                    serverTimestamp: "t2", readAt: .now)
+        let history = try await ConnectedMessageHistory().loading(more: false) { _ in [sent, read, message(1)] }
+        let rows = history.threads(for: "b")
+        #expect(rows.map(\.id) == ["a", "c"])
+        #expect(rows.first?.latest == sent)
+        #expect(rows.map(\.unread) == [true, false])
+        #expect(history.threads(for: "other").isEmpty)
+    }
+
     @Test func reconnectPreservesHistoryAcrossMultipleMissedPagesAndFailedRetry() async throws {
         var store = Array((1...95).reversed()).map(message)
         var failAfterFirstPage = false
