@@ -19,7 +19,7 @@ struct FirebasePreferencesForm: View {
     private var directory: FirebaseSquadDirectory { FirebaseSquadDirectory(account: model.account) }
 
     var body: some View {
-        Section(showSettings ? "Profile & privacy" : "Squad finder") {
+        Section(showSettings ? "Match preferences" : "Squad finder") {
             if showSettings, let saved {
                 Toggle("Personalize squad suggestions", isOn: $draft.personalized)
                 Picker("Favourite game", selection: $draft.favouriteGame) {
@@ -68,7 +68,7 @@ struct FirebasePreferencesForm: View {
         if let selectedSquad {
             FirebaseSquadDetail(model: model, squad: selectedSquad, back: { self.selectedSquad = nil; reload() }, openRoom: openRoom)
                 .id(selectedSquad.id)
-        } else if let saved {
+        } else if !showSettings, let saved {
             Section {
                 let results = LobbyMatch.catalog(using: saved.squad.matching(profile: profile), additional: customSquads,
                                                  filters: filters, joinedIDs: joinedIDs)
@@ -153,6 +153,7 @@ struct FirebasePreferencesForm: View {
     private func apply(_ result: PrivatePreferencesRecord) async throws {
         saved = result
         draft = result.squad
+        guard !showSettings else { return }
         profile = nil
         profile = try await FirebasePrivatePreferences(account: model.account).squadProfile(for: result)
         try await loadDirectory()

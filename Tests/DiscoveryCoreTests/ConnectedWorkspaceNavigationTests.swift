@@ -9,6 +9,8 @@ struct ConnectedWorkspaceNavigationTests {
         #expect(coach.tabs == player.tabs)
         #expect(player.page == .highlights)
         #expect(coach.page == .sessions)
+        #expect(!coach.pages(in: .profile).contains(.coach))
+        #expect(player.pages(in: .profile).contains(.coach))
         var routes = player
         routes.open(.review)
         routes.select(.verify)

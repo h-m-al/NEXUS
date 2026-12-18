@@ -77,6 +77,7 @@ struct FirebaseWorkspaceView: View {
                         Section { Text(model.account.configuration.label).font(.footnote).foregroundStyle(.secondary) }
                     }
                     .disabled(model.busy)
+                    .scrollDismissesKeyboard(.interactively)
                     .navigationTitle(action.title)
                 }
             }
@@ -115,7 +116,7 @@ private struct FirebaseWorkspaceStatus: View {
     var body: some View {
         if model.busy || model.notice != nil {
             Section {
-                if model.busy { ProgressView("Contacting Firebase") }
+                if model.busy { ProgressView("Working…") }
                 if let notice = model.notice {
                     Label(notice, systemImage: model.failed ? "exclamationmark.circle" : "checkmark.circle")
                         .foregroundStyle(model.failed ? NexusTheme.danger : NexusTheme.text)
@@ -173,7 +174,7 @@ private struct FirebaseAccessForm: View {
         } footer: {
             Text(model.account.configuration.isEmulator
                  ? "Use a test account on the Mac hosting the local Firebase emulators."
-                 : "Sign in to your team’s Firebase project to submit reports and coach applications.")
+                 : "Sign in to find squads, share clips and manage your sessions.")
         }
         .onChange(of: action) { _, _ in password = ""; confirmation = ""; model.clearMessage() }
     }
@@ -206,6 +207,7 @@ private struct FirebaseAccountDesk: View {
     @Environment(\.scenePhase) private var phase
     @State private var unreadWarning = false
     private struct WarningLookup: Equatable { let page: FirebaseWorkspacePage; let foreground: Bool }
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var selectedRoom = ""
     @State private var messagePeer: String?
     @State private var subject = ""
@@ -247,7 +249,7 @@ private struct FirebaseAccountDesk: View {
         .disabled(model.busy)
         .preferredColorScheme(display.appearance == .system ? nil : (display.appearance == .dark ? .dark : .light))
         .environment(\.nexusDefaultClipMute, display.muteClips)
-        .transaction { if display.reduceMotion { $0.disablesAnimations = true; $0.animation = nil } }
+        .transaction { if display.reduceMotion || systemReduceMotion { $0.disablesAnimations = true; $0.animation = nil } }
         .task(id: account.userID) {
             if let loaded = try? await FirebaseDisplaySettings(account: model.account).load() { display = loaded.settings }
         }
@@ -297,7 +299,10 @@ private struct FirebaseAccountDesk: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .scrollContentBackground(.hidden)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
             .background(NexusTheme.background)
             .navigationTitle(title)
         }

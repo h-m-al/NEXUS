@@ -14,6 +14,7 @@ final class FirebaseWorkspaceModel {
     private(set) var identity: ExternalIdentity?
     private(set) var access = ConnectedAccountAccess.checking
     private var accessRequest = UUID()
+    private var sessionObserver: UUID?
     private var readyInbox: String?
     private(set) var busy = false
     private(set) var notice: String?
@@ -36,7 +37,10 @@ final class FirebaseWorkspaceModel {
     }
 
     func refreshAccountAccess(retryInbox: Bool = true) async {
-        guard let uid = account.identity?.userID else { return }
+        guard let uid = account.identity?.userID else {
+            if identity != nil { endSession() }
+            return
+        }
         let attempt = UUID()
         accessRequest = attempt
         do {
@@ -101,6 +105,7 @@ final class FirebaseWorkspaceModel {
             defer {
                 if generation == current {
                     identity = account.identity
+                    observeSessionIfNeeded()
                     busy = false
                     request = nil
                 }
@@ -119,14 +124,33 @@ final class FirebaseWorkspaceModel {
 
     func clearMessage() { notice = nil; failed = false }
 
+    // A reader in an independent sheet or a live subscription can invalidate
+    // the same token without going through perform(_:).
+    private func observeSessionIfNeeded() {
+        guard identity != nil, sessionObserver == nil else { return }
+        sessionObserver = account.onSessionEnd { [weak self] in
+            guard let self else { return }
+            self.sessionObserver = nil
+            self.clearWorkspace()
+            self.notice = IdentityIssue.signInAgain.localizedDescription
+            self.failed = true
+        }
+    }
+
     func endSession() {
+        if let sessionObserver { account.removeSessionEndHandler(sessionObserver) }
+        sessionObserver = nil
+        if account.identity != nil { account.signOut() }
+        clearWorkspace()
+    }
+
+    private func clearWorkspace() {
         accessRequest = UUID()
         readyInbox = nil
         access = .checking
         generation = UUID()
         request?.cancel()
         request = nil
-        account.signOut()
         identity = nil
         busy = false
         clearMessage()

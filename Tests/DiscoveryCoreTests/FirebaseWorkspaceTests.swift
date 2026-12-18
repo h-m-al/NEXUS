@@ -172,6 +172,20 @@ struct FirebaseWorkspaceTests {
         #expect(account.identity == nil)
     }
 
+    @Test func independentReaderLosingAccessClearsTheVisibleWorkspaceImmediately() async throws {
+        let account = try await signedIn { _ in (Data(), 401) }
+        let model = FirebaseWorkspaceModel(account: account)
+        await model.perform { "Signed in" }?.value
+        #expect(model.identity?.userID == "gamer")
+        await #expect(throws: IdentityIssue.signInAgain) {
+            _ = try await FirebaseGamerCards(account: account).read("gamer")
+        }
+        #expect(model.identity == nil && account.identity == nil)
+        #expect(!model.busy && model.failed)
+        #expect(model.notice == IdentityIssue.signInAgain.localizedDescription)
+        #expect(model.access == .checking)
+    }
+
     @Test func refusalFromFirestoreRemainsAuthoritativeAndDoesNotPopulateQueue() async throws {
         let account=try await signedIn(reviewer:true) { _ in (Data(),403) }
         let model=FirebaseWorkspaceModel(account:account)

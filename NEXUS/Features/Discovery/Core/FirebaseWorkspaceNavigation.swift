@@ -35,7 +35,9 @@ nonisolated struct FirebaseWorkspaceNavigation {
         case .play: [.squads, .lounge]
         case .coaching: [.sessions]
         case .inbox: [.messages]
-        case .profile: [.gamer, .profile, .coach, .report, .receipt, .warnings]
+        case .profile: account.isCoach
+            ? [.gamer, .profile, .report, .receipt, .warnings]
+            : [.gamer, .profile, .coach, .report, .receipt, .warnings]
         case .reports: account.isReviewer ? [.review] : []
         case .verify: account.isReviewer ? [.verify] : []
         }
