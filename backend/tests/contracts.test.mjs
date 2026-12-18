@@ -274,3 +274,11 @@ test('voice setup is private to the joined pair and stops when access changes', 
   await deniedSignal(member)
   await deniedSignal(member, packet)
 })
+
+test('a public clip can link an ordinary lounge but cannot expose either kind of squad room ID', async () => {
+  const draft = { ownerUID:player.uid, title:'Squad highlight', game:'VALORANT', allowComments:true, status:'draft' }
+  for (const [room,expected] of [['practice-group',200],['voice-val-retakes',403],['voice-squad-' + randomUUID(),403]]) {
+    const response = await submit('communityHighlights/' + randomUUID(), player, { ...draft, lounge:room })
+    assert.equal(response.status, expected)
+  }
+})

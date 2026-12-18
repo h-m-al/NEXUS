@@ -341,7 +341,7 @@ service cloud.firestore {
           && request.resource.data.keys().hasAll(['ownerUID','title','game','allowComments','status','createdAt'])
           && request.resource.data.keys().hasOnly(['ownerUID','title','game','allowComments','status','createdAt','lounge'])
           && (!('lounge' in request.resource.data) || (request.resource.data.lounge.matches('[A-Za-z0-9_-]{1,80}')
-              && !request.resource.data.lounge.matches('voice-(rl-rotations|val-retakes|ow-dive|apex-route|rl-doubles|val-scrim)')))
+              && !request.resource.data.lounge.matches('voice-(rl-rotations|val-retakes|ow-dive|apex-route|rl-doubles|val-scrim|squad-[a-fA-F0-9-]{36})')))
           && isOwner(request.resource.data.ownerUID) && request.resource.data.status == 'draft'
           && request.resource.data.createdAt == request.time && textWithin(request.resource.data.title, 80)
           && request.resource.data.game in ['VALORANT','Rocket League','Overwatch 2','Apex Legends','MW4']
