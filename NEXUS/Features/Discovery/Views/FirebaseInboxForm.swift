@@ -7,8 +7,8 @@ struct FirebaseInboxForm: View {
     @State private var recipient = ""
     @State private var acceptsMessages = true
     @State private var conversation: Contact?
-    @State private var messages: [ConnectedMessage] = []
-    @State private var older: ConnectedMessage?
+    @State private var history = ConnectedMessageHistory()
+    private var messages: [ConnectedMessage] { history.messages }
     @State private var loaded = false
     @State private var busy = false
     @State private var errorText: String?
@@ -56,7 +56,7 @@ struct FirebaseInboxForm: View {
                     }
                 }
             }
-            if older != nil { Button("Load earlier conversations") { Task { await load(more: true) } }.disabled(busy) }
+            if history.older != nil { Button("Load earlier conversations") { Task { await load(more: true) } }.disabled(busy) }
             Button("Refresh messages") { Task { await load() } }.disabled(busy)
         }
         .task(id: phase == .active && conversation == nil) {
@@ -84,11 +84,10 @@ struct FirebaseInboxForm: View {
         do {
             if !loaded { try await service.openInbox() }
             let preference = try await service.acceptsMessages()
-            let page = try await service.page(after: more ? older : nil)
+            let refreshed = try await history.loading(more: more) { try await service.page(after: $0) }
             try Task.checkCancellation()
             acceptsMessages = preference
-            messages = more ? messages + page : page
-            older = page.count == 40 ? page.last : nil
+            history = refreshed
             loaded = true
             errorText = nil
         } catch is CancellationError { }
@@ -104,8 +103,8 @@ private struct FirebaseConversationView: View {
     let model: FirebaseWorkspaceModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
-    @State private var messages: [ConnectedMessage] = []
-    @State private var older: ConnectedMessage?
+    @State private var history = ConnectedMessageHistory()
+    private var messages: [ConnectedMessage] { history.messages }
     @State private var loaded = false
     @State private var blocked = false
     @State private var draft = ""
@@ -118,7 +117,7 @@ private struct FirebaseConversationView: View {
         List {
             if let errorText { Text(errorText).foregroundStyle(NexusTheme.danger) }
             if !loaded { ProgressView("Loading conversation") }
-            if older != nil { Button("Load older messages") { Task { await load(more: true) } }.disabled(busy) }
+            if history.older != nil { Button("Load older messages") { Task { await load(more: true) } }.disabled(busy) }
             if loaded && messages.isEmpty { Text("Start the conversation").foregroundStyle(.secondary) }
             ForEach(messages.reversed()) { message in
                 let own = message.sender == service.viewer
@@ -188,17 +187,9 @@ private struct FirebaseConversationView: View {
         defer { busy = false }
         do {
             let isBlocked = try await service.isBlocked(peer)
-            let page = try await service.page(peer: peer, after: more ? older : nil)
+            let refreshed = try await history.loading(more: more) { try await service.page(peer: peer, after: $0) }
             try Task.checkCancellation()
-            if more {
-                messages.append(contentsOf: page)
-                older = page.count == 40 ? page.last : nil
-            } else if let oldestNew = page.last, let index = messages.firstIndex(where: { $0.id == oldestNew.id }) {
-                messages = page + Array(messages.dropFirst(index + 1))
-            } else {
-                messages = page
-                older = page.count == 40 ? page.last : nil
-            }
+            history = refreshed
             blocked = isBlocked
             loaded = true
             errorText = nil

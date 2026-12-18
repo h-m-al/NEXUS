@@ -15,6 +15,41 @@ nonisolated struct ConnectedMessage: Identifiable, Equatable {
     func peer(for viewer: String) -> String { sender == viewer ? recipient : sender }
 }
 
+/// A refresh reconnects the newest page to already loaded history before publishing it.
+struct ConnectedMessageHistory {
+    static let pageSize = 40
+    private(set) var messages: [ConnectedMessage] = []
+    private(set) var older: ConnectedMessage?
+
+    @MainActor
+    func loading(more: Bool,
+                 fetch: (ConnectedMessage?) async throws -> [ConnectedMessage]) async throws -> Self {
+        if more && older == nil { return self }
+        var batch = try await fetch(more ? older : nil)
+        try Task.checkCancellation()
+        var next = self
+        if more {
+            next.messages.append(contentsOf: batch)
+        } else {
+            var fresh = batch
+            let indexes = Dictionary(uniqueKeysWithValues: messages.enumerated().map { ($1.id, $0) })
+            while batch.count == Self.pageSize, let tail = batch.last {
+                if let overlap = indexes[tail.id] {
+                    next.messages = fresh + messages.dropFirst(overlap + 1)
+                    return next
+                }
+                guard !messages.isEmpty else { break }
+                batch = try await fetch(tail)
+                try Task.checkCancellation()
+                fresh.append(contentsOf: batch)
+            }
+            next.messages = fresh
+        }
+        next.older = batch.count == Self.pageSize ? batch.last : nil
+        return next
+    }
+}
+
 @MainActor
 struct FirebaseDirectMessages {
     let account: FirebaseIdentityService
@@ -139,7 +174,7 @@ struct FirebaseDirectMessages {
             "where": ["compositeFilter": ["op": "OR", "filters": [direction("senderUID", "recipientUID"),
                                                                    direction("recipientUID", "senderUID")]]],
             "orderBy": ["sentAt", "__name__"].map { ["field": ["fieldPath": $0], "direction": "DESCENDING"] as [String: Any] },
-            "limit": 40
+            "limit": ConnectedMessageHistory.pageSize
         ]
         if let cursor {
             query["startAt"] = ["before": false, "values": [["timestampValue": cursor.serverTimestamp],
