@@ -34,6 +34,14 @@ struct FirebaseSquadDetail: View {
                             return "You left the squad and its lounge."
                         }
                     }
+                } else if let position = membership.position {
+                    Label("Waitlist position #\(position) of \(membership.waitingCount)", systemImage: "clock")
+                    Button("Leave waitlist") {
+                        model.perform {
+                            self.membership = try await service.withdraw(squad.id)
+                            return "You left the waitlist."
+                        }
+                    }
                 } else if membership.count < squad.capacity {
                     Button("Join squad") {
                         model.perform {
@@ -43,6 +51,12 @@ struct FirebaseSquadDetail: View {
                     }
                 } else {
                     Text("This squad is full.").foregroundStyle(.secondary)
+                    Button("Join waitlist") {
+                        model.perform {
+                            self.membership = try await service.wait(squad.id)
+                            return nil
+                        }
+                    }
                 }
             }
             Button("Refresh members", action: refresh)

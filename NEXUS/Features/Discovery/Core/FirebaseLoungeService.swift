@@ -20,6 +20,9 @@ struct FirebaseLoungeService {
 
     func membership(room: String) async throws -> Membership {
         guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
+        if let squad = FirebaseSquadMembership.squad(forRoom: room) {
+            try await FirebaseSquadMembership(account: account).waitForLoungeAccess(squad)
+        }
         let request = URLRequest(url: try endpoint(room: room, uid: nil))
         let (data, status) = try await account.authorizedPresence(request)
         try check(status)
@@ -31,6 +34,9 @@ struct FirebaseLoungeService {
 
     func setJoined(_ joined: Bool, room: String) async throws {
         guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
+        if joined, let squad = FirebaseSquadMembership.squad(forRoom: room) {
+            try await FirebaseSquadMembership(account: account).waitForLoungeAccess(squad)
+        }
         var request = URLRequest(url: try endpoint(room: room, uid: uid))
         request.httpMethod = joined ? "PUT" : "DELETE"
         if joined {
@@ -47,14 +53,15 @@ struct FirebaseLoungeService {
 
     func endpoint(room: String, uid: String?) throws -> URL {
         try Self.validateRoom(room)
-        let root = account.configuration.databaseOrigin.appendingPathComponent("loungePresence")
+        let base = account.configuration.databaseOrigin
+        let path = FirebaseSquadMembership.squad(forRoom: room) == nil ? "loungePresence/" + room : "squadLounges/" + room + "/presence"
         if let uid {
             guard FirebaseIdentityService.validUID(uid), uid.rangeOfCharacter(from: CharacterSet(charactersIn: ".$#[]")) == nil else {
                 throw CaseServiceIssue.invalidInput("This account identifier cannot be used for room membership.")
             }
-            return root.appendingPathComponent(room).appendingPathComponent(uid + ".json")
+            return base.appendingPathComponent(path).appendingPathComponent(uid + ".json")
         }
-        return root.appendingPathComponent(room + ".json")
+        return base.appendingPathComponent(path + ".json")
     }
 
     private static func validateRoom(_ room: String) throws {

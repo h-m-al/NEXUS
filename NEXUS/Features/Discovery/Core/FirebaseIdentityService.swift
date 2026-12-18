@@ -224,9 +224,29 @@ final class FirebaseIdentityService: AccountIdentityService {
         return data
     }
 
+    func hasSquadLoungeGrant(squad: String, uid: String) async throws -> Bool {
+        guard identity?.userID == uid, Self.validLoungeUID(uid),
+              FirebaseSquadMembership.squad(forRoom: "voice-" + squad) == squad else { throw IdentityIssue.signInAgain }
+        let url = configuration.databaseOrigin.appendingPathComponent("squadLounges/voice-" + squad + "/members/" + uid + ".json")
+        let (data, status) = try await authenticated(URLRequest(url: url), usingQuery: true)
+        if status == 401 || status == 403 { return false }
+        guard status == 200 else { throw IdentityIssue.unavailable }
+        return try JSONDecoder().decode(Bool?.self, from: data) == true
+    }
+
+    private func permitsPresenceURL(_ url: URL) -> Bool {
+        let base = configuration.databaseOrigin.absoluteString
+        if url.absoluteString.hasPrefix(base + "/loungePresence/") { return true }
+        guard url.absoluteString.hasPrefix(base + "/squadLounges/") else { return false }
+        let parts = url.pathComponents
+        guard parts.count >= 4, parts[1] == "squadLounges", FirebaseSquadMembership.squad(forRoom: parts[2]) != nil else { return false }
+        return (parts.count == 4 && parts[3] == "presence.json") ||
+            (parts.count == 5 && parts[3] == "presence" && parts[4].hasSuffix(".json"))
+    }
+
     func authorizedPresence(_ input: URLRequest) async throws -> (Data, Int) {
         guard identity != nil, let url = input.url,
-              url.absoluteString.hasPrefix(configuration.databaseOrigin.absoluteString + "/loungePresence/") else {
+              permitsPresenceURL(url) else {
             throw IdentityIssue.signInAgain
         }
         return try await authenticated(input, usingQuery: true)
@@ -277,7 +297,7 @@ final class FirebaseIdentityService: AccountIdentityService {
     /// Prepare only an authenticated stream to this project's lounge subtree.
     func preparePresenceStream(_ input: URLRequest, refreshToken: Bool) async throws -> URLRequest {
         guard identity != nil, let url = input.url, input.httpMethod == "GET",
-              url.absoluteString.hasPrefix(configuration.databaseOrigin.absoluteString + "/loungePresence/") else {
+              permitsPresenceURL(url) else {
             throw IdentityIssue.signInAgain
         }
         return try await prepared(input, usingQuery: true, forceRefresh: refreshToken).request

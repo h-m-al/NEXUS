@@ -28,6 +28,9 @@ extension FirebaseLoungeService {
             while true {
                 try Task.checkCancellation()
                 do {
+                    if let squad = FirebaseSquadMembership.squad(forRoom: room) {
+                        try await FirebaseSquadMembership(account: account).waitForLoungeAccess(squad)
+                    }
                     let signed = try await account.preparePresenceStream(request, refreshToken: forceRefresh)
                     forceRefresh = false
                     try Task.checkCancellation()

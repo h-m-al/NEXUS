@@ -24,6 +24,12 @@ On Windows use `npm.cmd` if PowerShell's script policy prevents the npm script f
 
 The local project ID is `demo-nexus`. Its RTDB namespace is `demo-nexus-default-rtdb`. Keep the 127.0.0.1 bindings from `firebase.json`. Emulator tokens and the emulator-only owner fixture have no production authority.
 
+## Connected squad lounges
+
+`npm start` runs the local emulators and the trusted squad worker together. If the three emulators are already running, set the three loopback host variables listed below and run `node tools/sync-squad-lounges.mjs` under `backend`. The worker accepts only the local demo project and does not listen on a port. Firebase authenticates the app's own account for each seat, waitlist, presence and signaling request.
+
+The worker reads the six Firestore rosters every half-second. An older roster's members retain their seats. A full squad's waitlist promotes its first account when a seat opens. The server restricts each squad lounge to its seated players, including when someone types its ID directly. Grants expire after 15 seconds if updates stop. Ordinary rooms continue to work independently. A hosted environment would need its own trusted worker.
+
 ## Two-client lounge voice check
 
 Start the local stack. In a second terminal under `backend`, set `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099`, `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080`, and `FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000`. Use the project’s Swift compiler and set `NEXUS_TEST_BROWSER` to the executable path of an installed Chromium-based browser. Run `node tools/test-lounge-voice.mjs`.

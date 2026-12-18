@@ -197,18 +197,29 @@ service cloud.firestore {
         return {'rl-rotations': 3, 'val-retakes': 5, 'ow-dive': 5, 'apex-route': 3, 'rl-doubles': 2, 'val-scrim': 5}.get(id, 0);
       }
       function validRoster() {
-        let members = request.resource.data.members;
-        return exactly(request.resource.data, ['members']) && members is list && members.size() <= capacity()
-            && members.toSet().size() == members.size();
+        let d = request.resource.data;
+        let members = d.members;
+        let waiting = d.get('waiting', []);
+        return d.keys().hasOnly(['members', 'waiting']) && members is list && waiting is list
+            && members.size() <= capacity() && members.toSet().size() == members.size()
+            && waiting.toSet().size() == waiting.size() && !members.hasAny(waiting)
+            && (waiting.size() == 0 || members.size() == capacity());
       }
       function ownChange() {
-        let old = resource.data.members.toSet();
-        let next = request.resource.data.members.toSet();
-        return next == old || next == old.union([request.auth.uid].toSet())
-            || next == old.difference([request.auth.uid].toSet());
+        let old = resource.data.members;
+        let next = request.resource.data.members;
+        let line = resource.data.get('waiting', []);
+        let after = request.resource.data.get('waiting', []);
+        let me = [request.auth.uid];
+        return (line == after && (next == old || (line.size() == 0
+                && (next == old.concat(me) || next == old.removeAll(me)))))
+            || (next == old && (after == line.concat(me) || after == line.removeAll(me)))
+            || (old.hasAny(me) && line.size() > 0
+                && next == old.removeAll(me).concat([line[0]]) && after == line.removeAll([line[0]]));
       }
       allow get: if signedIn() && capacity() > 0;
-      allow create: if signedIn() && capacity() > 0 && validRoster() && request.resource.data.members == [request.auth.uid];
+      allow create: if signedIn() && capacity() > 0 && validRoster()
+          && request.resource.data.members == [request.auth.uid] && request.resource.data.get('waiting', []).size() == 0;
       allow update: if signedIn() && capacity() > 0 && validRoster() && ownChange();
     }
     function catalogClip(id) {

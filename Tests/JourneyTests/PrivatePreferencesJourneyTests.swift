@@ -109,10 +109,16 @@ struct PrivatePreferencesJourneyTests {
         #expect(room.lobby.game == .apex)
         let roomID = LoungeRoom.squad(room.lobby).id
         let presence = FirebaseLoungeService(account: fresh)
+        let squad = FirebaseSquadMembership(account: fresh)
+        await #expect(throws: CaseServiceIssue.invalidInput("Join this squad before opening its lounge.")) {
+            try await presence.setJoined(true, room: roomID)
+        }
+        _ = try await squad.join(room.lobby.id)
         try await presence.setJoined(true, room: roomID)
         #expect(try await presence.membership(room: roomID).joined)
         try await presence.setJoined(false, room: roomID)
         #expect(try await !presence.membership(room: roomID).joined)
+        _ = try await squad.leave(room.lobby.id, lounge: roomID)
 
         let noSuggestions = SquadPreferences(personalized: false, favouriteGame: selected.favouriteGame)
         let optedOut = try await freshService.save(noSuggestions, basedOn: restored)

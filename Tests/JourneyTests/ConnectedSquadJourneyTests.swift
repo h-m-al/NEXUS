@@ -24,7 +24,7 @@ struct ConnectedSquadJourneyTests {
         }
         #expect(requests.count == 2)
         #expect(requests.last?.httpMethod == "DELETE")
-        #expect(requests.last?.url?.path.contains("/loungePresence/" + LoungeRoom.squad(squad).id + "/member.json") == true)
+        #expect(requests.last?.url?.path.contains("/squadLounges/" + LoungeRoom.squad(squad).id + "/presence/member.json") == true)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["NEXUS_TEST_EMULATORS"] == "1"))
@@ -51,12 +51,42 @@ struct ConnectedSquadJourneyTests {
         try await lounge.setJoined(true, room: room)
         #expect(try await lounge.membership(room: room).joined)
         #expect(try await rosters[winner].leave(squad.id, lounge: room) == .init(count: 1, joined: false))
-        #expect(try await !lounge.membership(room: room).joined)
+        await #expect(throws: CaseServiceIssue.invalidInput("Join this squad before opening its lounge.")) {
+            try await lounge.membership(room: room)
+        }
         #expect(try await rosters[winner].leave(squad.id, lounge: room).count == 1)
         #expect(try await rosters[waiting].join(squad.id) == .init(count: 2, joined: true))
         #expect(try await rosters[0].roster(squad.id).count == 2)
         _ = try await rosters[waiting].leave(squad.id, lounge: room)
         #expect(try await rosters[0].leave(squad.id, lounge: room).count == 0)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["NEXUS_TEST_EMULATORS"] == "1"))
+    func fullSquadQueuesAndPromotesInOrderAcrossAccountsAndReloads() async throws {
+        let squad = try #require(GameLobby.samples.first { $0.id == "val-scrim" })
+        let lounge = LoungeRoom.squad(squad).id
+        var players: [FirebaseSquadMembership] = []
+        for _ in 0..<(squad.capacity + 3) {
+            let account = FirebaseIdentityService(configuration: .emulator)
+            _ = try await account.register(email: "queue-\(UUID().uuidString)@example.test", password: UUID().uuidString)
+            players.append(FirebaseSquadMembership(account: account))
+        }
+        for player in players.prefix(squad.capacity) { _ = try await player.join(squad.id) }
+        let first = players[squad.capacity], second = players[squad.capacity + 1], third = players[squad.capacity + 2]
+        #expect(try await first.wait(squad.id).position == 1)
+        #expect(try await second.wait(squad.id).position == 2)
+        #expect(try await first.wait(squad.id).position == 1)
+        #expect(try await third.wait(squad.id).position == 3)
+        #expect(try await second.withdraw(squad.id).position == nil)
+        #expect(try await third.roster(squad.id).position == 2)
+        _ = try await players[0].leave(squad.id, lounge: lounge)
+        let promoted = try await first.roster(squad.id)
+        #expect(promoted.joined && promoted.position == nil && promoted.count == squad.capacity)
+        #expect(try await third.roster(squad.id).position == 1)
+        _ = try await first.leave(squad.id, lounge: lounge)
+        #expect(try await third.roster(squad.id).joined)
+        _ = try await third.leave(squad.id, lounge: lounge)
+        for player in players[1..<squad.capacity] { _ = try await player.leave(squad.id, lounge: lounge) }
     }
 
     private func compete(_ service: FirebaseSquadMembership, for id: String) async throws -> Bool {
