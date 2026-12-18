@@ -13,6 +13,12 @@ import Testing
         let (moderator, _, _) = try await ModerationLoopback.registration(moderator: true)
         let (peer, _, _) = try await ModerationLoopback.registration()
         let uid = try #require(target.identity?.userID), reportID = UUID()
+        let squad = "squad-" + UUID().uuidString.lowercased()
+        let listing = ConnectedSquadListing(id: squad, ownerUID: uid, title: "Tournament practice", goal: "Practice rotations",
+                                           game: "VALORANT", rank: "Gold", language: "English", style: "Competitive", capacity: 2)
+        try await FirebaseSquadDirectory(account: target).create(listing)
+        _ = try await FirebaseSquadMembership(account: reporter).join(squad)
+        _ = try await FirebaseSquadMembership(account: peer).wait(squad)
         let prefs = FirebasePrivatePreferences(account: target)
         _ = try await prefs.save(SquadPreferences(personalized: false), basedOn: try await prefs.load())
         let room = "ban-test-" + UUID().uuidString
@@ -30,6 +36,8 @@ import Testing
         #expect(try await review.review(item, decision: "banned", note: "Confirmed repeated abuse.") == "banRequested")
         let receipt = try await ModerationLoopback.settled(cases, id: reportID, pending: "banRequested")
         try #require(receipt.status == "banned" && receipt.banAppliedAt != nil, "Start the local account ban worker.")
+        let promoted = try await FirebaseSquadMembership(account: peer).roster(squad)
+        #expect(promoted.joined && promoted.count == 2)
         let temporaryID = UUID()
         try await cases.submitReport(id: temporaryID, subject: "separate-case", reason: "Abuse", evidence: "Separate issue", reportedUID: uid)
         let next = try await review.record(.reports, id: temporaryID.uuidString)

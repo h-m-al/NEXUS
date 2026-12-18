@@ -4,6 +4,7 @@ import { before, test } from 'node:test'
 import { application, checkEnvironment, decision, list, read, signIn, submit, user, write } from './client.mjs'
 import { adminRequest, documentsURL } from '../tools/local-authority.mjs'
 import { fulfillDemoCoach } from '../tools/fulfill-demo-coach.mjs'
+import { syncAccountBans } from '../tools/process-account-bans.mjs'
 import { fulfillApprovedCoaches } from '../tools/coach-fulfillment-worker.mjs'
 import { verifiedCoach } from './booking-fixture.mjs'
 import { updateCoachProgress } from '../tools/coach-progress.mjs'
@@ -122,4 +123,18 @@ test('completed-session feedback is private while verified coach achievements ex
   await updateCoachProgress()
   assert.equal((await read(summary, observer)).body.updateTime, result.body.updateTime)
   assert.equal((await read(summary)).status, 403)
+})
+
+test('a permanent decision retires the coach listing and prevents a new grant', async () => {
+  const [coach, reporter, moderator] = await Promise.all([verifiedCoach(), user(), user({ reviewer:true })])
+  const listing = 'coachDirectory/' + coach.uid
+  assert.equal((await read(listing, reporter)).status, 200)
+  const path = 'moderationReports/' + randomUUID()
+  assert.equal((await submit(path, reporter, { reporterUID:reporter.uid, reportedUID:coach.uid,
+    subjectID:'player-profile', reason:'Demo decision', evidence:'Reviewed by a separate account', status:'pending' })).status, 200)
+  assert.equal((await decision(path, moderator, 'banRequested')).status, 200)
+  await syncAccountBans()
+  assert.equal((await read(path, reporter)).body.fields.status.stringValue, 'banned')
+  assert.equal((await read(listing, reporter)).status, 403)
+  await assert.rejects(fulfillDemoCoach(coach.uid), /disabled|unavailable/)
 })

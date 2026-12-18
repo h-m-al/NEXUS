@@ -15,8 +15,12 @@ export async function fulfillDemoCoach(uid) {
   try {
     const source = 'coachApplications/' + uid
     const records = await adminRequest(documentsURL + ':batchGet', 'POST', {
-      documents: [documentsPath + '/' + source, documentsPath + '/coachDirectory/' + uid], transaction
+      documents: [documentsPath + '/' + source, documentsPath + '/coachDirectory/' + uid, documentsPath + '/accountBans/' + uid], transaction
     })
+    const restriction = records.find(row => row.found?.name === documentsPath + '/accountBans/' + uid)?.found?.fields
+    if (restriction?.banned?.booleanValue || Date.parse(restriction?.suspendedUntil?.timestampValue) > Date.now()) {
+      throw Error('This account is unavailable for coach fulfillment.')
+    }
     const doc = records.find(row => row.found?.name === documentsPath + '/' + source)?.found
     if (!doc) throw Error('The local coach application is missing.')
     const values = doc.fields ?? {}

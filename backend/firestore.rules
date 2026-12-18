@@ -63,7 +63,7 @@ service cloud.firestore {
           && (booking.createdAt == request.time || booking.get('movedAt', null) == request.time);
     }
     function publishedCoach(uid) {
-      return get(/databases/$(database)/documents/coachDirectory/$(uid)).data.published == true;
+      return accountAccess(uid) && get(/databases/$(database)/documents/coachDirectory/$(uid)).data.published == true;
     }
     function verifiedCoach(uid) {
       return isOwner(uid) && request.auth.token.get('coach', false) == true && publishedCoach(uid);

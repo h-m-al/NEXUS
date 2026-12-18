@@ -63,6 +63,37 @@ async function extendRealtime(uid, until) {
   return until
 }
 
+async function retireParticipation(uid) {
+  // Ban markers already block the owner. Release occupied seats with compare-and-swap
+  // so a concurrent join or promotion cannot be overwritten.
+  for (const field of ['members','waiting']) {
+    const query = { from:[{ collectionId:'squadRosters' }], where:{ fieldFilter:{
+      field:{ fieldPath:field }, op:'ARRAY_CONTAINS', value:{ stringValue:uid } } }, limit:50 }
+    for (;;) {
+      const rows = await admin(firestore + ':runQuery', 'POST', { structuredQuery:query })
+      const rosters = rows.flatMap(row => row.document ? [row.document] : [])
+      if (!rosters.length) break
+      const writes = rosters.map(row => {
+        const before = row.fields.members.arrayValue.values ?? []
+        const members = before.filter(member => member.stringValue !== uid)
+        const waiting = (row.fields.waiting?.arrayValue?.values ?? []).filter(member => member.stringValue !== uid)
+        if (members.length < before.length && waiting.length) members.push(waiting.shift())
+        return { update:{ name:row.name, fields:{ members:{ arrayValue:{ values:members } },
+          waiting:{ arrayValue:{ values:waiting } } } }, updateMask:{ fieldPaths:['members','waiting'] },
+          currentDocument:{ updateTime:row.updateTime } }
+      })
+      await admin(firestore + ':commit', 'POST', { writes })
+    }
+  }
+  const name = documents + 'coachDirectory/' + uid
+  const rows = await admin(firestore + ':batchGet', 'POST', { documents:[name] })
+  const listing = rows[0]?.found
+  if (listing?.fields.published?.booleanValue === true) {
+    await admin(firestore + ':commit', 'POST', { writes:[{ update:{ name, fields:{ published:{ booleanValue:false } } },
+      updateMask:{ fieldPaths:['published'] }, currentDocument:{ updateTime:listing.updateTime } }] })
+  }
+}
+
 async function clearPresence(target) {
   const rooms = await admin(realtime + '/loungePresence.json' + namespace + '&shallow=true')
   const updates = Object.fromEntries(Object.keys(rooms ?? {}).map(room => [room + '/' + target, null]))
@@ -112,6 +143,7 @@ async function apply(doc) {
   if (!(await lookup(target))?.disabled) throw Error('Firebase Auth has not confirmed the account is disabled.')
 
   // Existing peers receive a roster removal and their voice sessions can disconnect.
+  await retireParticipation(target)
   await clearPresence(target)
   await finish(doc, 'banned')
 }
