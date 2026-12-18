@@ -24,6 +24,14 @@ On Windows use `npm.cmd` if PowerShell's script policy prevents the npm script f
 
 The local project ID is `demo-nexus`. Its RTDB namespace is `demo-nexus-default-rtdb`. Keep the 127.0.0.1 bindings from `firebase.json`. Emulator tokens and the emulator-only owner fixture have no production authority.
 
+## Run the connected demo
+
+From `backend`, use `npm start` with the installed Firebase CLI and emulator binaries. The command starts Auth, Firestore, RTDB, the trusted seat, moderation and coach workers, and a private clip server on loopback port 8787. In another terminal run `npm run demo:seed`. It creates two fictional players, one independently approved coach, a moderator, shared profiles and three openings for tomorrow. Running it again reuses those accounts. The generated sign-ins and player IDs are in the two ignored JSON files under `.runtime`.
+
+With that stack running, set `NEXUS_TEST_EMULATORS=1` and `NEXUS_TEST_MEDIA=1` before running SwiftPM from the project root. The clip test sends a real bundled MP4 through the same service as the app. The standalone `npm test` and `npm run test:restart` each require the standard emulator ports to be free.
+
+The iOS Simulator reaches the emulators on its Mac's loopback interface. The media handler checks the caller's Firebase access before reading a clip and checks draft ownership before accepting an upload. Local video bytes live under `.runtime/media`; Firestore holds clip metadata. A hosted build expects the team's `highlightMedia` HTTPS handler in the selected Firebase project's `us-central1` region, a restricted signed Cloudinary video preset, and server-side credentials. The handler uses authenticated originals and never gives the app an upload secret. Hosted setup, quota and end-to-end delivery require the project owner. The local squad, coaching and moderation workers use emulator-only authority. They need equivalent trusted execution before a hosted rollout.
+
 ## Connected squad lounges
 
 `npm start` runs the local emulators and the trusted squad worker together. If the three emulators are already running, set the three loopback host variables listed below and run `node tools/sync-squad-lounges.mjs` under `backend`. The worker accepts only the local demo project and does not listen on a port. Firebase authenticates the app's own account for each seat, waitlist, presence and signaling request.
@@ -99,7 +107,7 @@ The project owner performs the following after team approval. Use one team-owned
 
 ## Cloudinary storage and delivery
 
-The trusted-operator adapter in `media/upload-clip.mjs` signs and submits an MP4, verifies the returned asset ID, format, version and delivery type, and emits its versioned HTTPS CDN URL. The upload secret stays on the operator's machine. This version processes operator-approved media. It has no public upload endpoint.
+The trusted-operator adapter in `media/upload-clip.mjs` signs and submits an MP4, verifies the returned asset ID, format, version and delivery type, and emits its versioned HTTPS CDN URL. The upload secret stays on the operator's machine. The catalog uploader processes operator-approved media. The signed-in community feed uses the authenticated media gateway described above.
 
 1. The account owner selects a team-owned Cloudinary environment and checks its current free allocation, permissions and plan. Only use media that the team owns or may publish. If team seats are unavailable within the budget, designate one uploader. Never share that person's password.
 2. Create a **signed** upload preset for video. Restrict formats to MP4 and enforce the agreed size limit in the provider preset where supported. Avoid incoming transformations that change the format or public ID. Keep inbound unsigned uploads disabled. The local adapter limits inputs to 8 MiB and rejects an unexpected container signature. Provider-side media validation and rights review are still required.

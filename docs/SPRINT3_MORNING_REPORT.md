@@ -1,26 +1,42 @@
 # Sprint 3 morning report
 
-## What changed
+The 13 features below use the signed-in NEXUS workspace and the local Firebase emulators. The demonstration assessment brief and the team's submitted prototype guided the review. Reels uses the prototype's upload, creator, LIVE lounge, comment and share controls.
 
-| Journey | Result |
+## What to try
+
+Run `npm start` under `backend` on the machine hosting the simulator. In a second terminal, `npm run demo:seed` prepares two players, a coach, a moderator and three future coaching times. The local sign-ins and player IDs are saved in the ignored `backend/.runtime` directory. [Local setup](../backend/README.md#run-the-connected-demo)
+
+| Feature | Try it |
 | --- | --- |
-| Lounge voice | Two members can speak on the same Wi-Fi. A player who denies microphone access can listen, then enable the mic. **Stay in lounge** keeps the call connected. **Leave lounge** stops voice and removes room membership. Rejoining starts muted. |
-| Content moderation | Report a numbered member from the room roster. The form carries the selected account and room to the moderator. Reporters can reopen decisions in **Profile → My reports** after signing back in. A suspended player sees the same return time during an interrupted call and on the next Join. The other participant sees no suspension details. |
-| Squad finder | The saved favourite game, language, rank and play style influence the order and explain the match. Private profiles work. Turning personalization off restores catalog order. |
-| Session booking | When another player takes a selected time, the app refreshes the coach’s openings and preserves the training focus for a replacement request. |
+| Highlight Reels Feed | Submit a clip from Reels. A different moderator previews and approves it under Reports. Another player can find it, comment, bookmark and send it to Inbox. Turning comments off closes the discussion. An optional LIVE link checks that the creator is still in their public lounge. |
+| Gamer Profile | Save a portrait, bio, rank, language and play style. Open a shared creator card from a reel. Turning sharing off hides the card and portrait from other players. |
+| Direct Messaging | Message a new player before they visit Inbox. Open a shared reel in a conversation. Blocks and incoming-message settings still control delivery. |
+| LFG Matchmaking | Create or find a squad, filter by game and playing preferences, or reset an empty search. Fill the squad, join its waitlist and leave a seat to promote the first waiting player. |
+| Live Voice Lounges | Join a room, choose a member, unmute, mute, leave and rejoin muted. A listen-only player can hear a peer. A protected squad lounge requires a current seat, including when opened by ID. |
+| Content Moderation | Report a participant, message, clip or comment. A different moderator can issue a private warning, remove reported material, suspend lounge access, suspend the whole account for seven days or confirm a permanent ban. The reporter keeps a receipt. Account-wide decisions show as pending until the trusted worker enforces them. |
+| Login & Authentication | Register, sign in, reset a password or sign out. Returning users can recover a saved session. A suspended account sees the server's return date. |
+| System Settings | Save appearance, reduced animations, default clip mute and matching preferences. Sign back in to restore them. |
+| Coaching Marketplace | Find approved coaches by game or name, inspect their offers, rates and earned achievements, then choose an available time. The price is displayed in BD. The app takes no payment. |
+| Session Booking System | Request a session with a training focus, accept the price and see the coach's decision. Reschedule on the same receipt while retaining the agreed rate and drills. Contested times leave the original booking intact. |
+| Coach Dashboard | Apply as a player and get independent moderator approval. Refresh access or sign back in to open Studio. Manage requests, attach drills and read private feedback. |
+| Calendar Schedule Management | Compare the same confirmed session on both calendars. Edit a free opening, move a booking, decline a request or cancel a session. Conflicting slots are protected. |
+| Coach Achievement System | Complete an elapsed session and submit one player rating. The coach's public achievements show earned progress and rating totals. Written feedback stays private. |
 
-## Local verification
+## Verification on Windows
 
-- **21 two-client voice and moderation checks passed.** Independent browser clients decoded distinct microphone tones. The run covered mute, deafen, listen-only, Stay, Leave, rejoin and a real report decision through the Swift app services.
-- **201 distinct Swift tests and 34 backend tests passed**, including the separate verified-coach fixture. The Swift client probes also passed 10 moderation and membership checks and 14 booking checks.
-- **Build preparation passed.** All 82 app and UI-test Swift files parsed, 41 core files typechecked, and project resources passed validation. Eight local workflow cases covered branch selection, the commit marker and the private-repository cost guard. The workflow packages `NEXUS-simulator.zip` on a successful build.
-- All changes are local. Spending was **BD 0**.
+- **220 distinct Swift tests passed.** The general run executed 219. A dedicated verified-coach fixture exercised the remaining practice-plan test and repeated one validation test.
+- **46 backend tests passed.** These covered roles, protected media, roster capacity, waitlist promotion, private messages, booking conflicts and coach fulfillment. A separate cold export/import restored an account, a final moderation decision and lounge membership.
+- **21 two-client voice and moderation checks passed.** Two independent local browser clients decoded different microphone tones in both directions. The test exercised mute, deafen, listen-only, leave, rejoin and moderator interruption. A fresh Join reported the same deadline as the original decision.
+- The Swift app probes passed **30 booking**, **4 coach approval**, **4 messaging**, **4 review queue**, **10 moderation and membership**, and **6 live roster** checks. The authenticated media test sent a real MP4, kept it private while awaiting review, and compared the bytes received after approval. The expiry tests advanced a local fixture deadline and checked the actual server access rules.
+- All **92 app and UI-test Swift files** parsed and **47 core files** typechecked with the app's MainActor default. The resource check decoded the four bundled clip/poster pairs and checked contrast, scheme and privacy resources. SwiftPM warned about its Windows build-system option and debug symlink.
+- Eight offline workflow checks covered the branch, commit marker, cost guard, packaging and artifact name. The marked tip on `sprint3/almeshari-work` is ready for a manual push. A successful hosted build produces `NEXUS-simulator.zip`; the workflow retains its private-repository cost guard.
 
-## Two-iPhone check
+## iPhone and reachable-backend checks
 
-1. Sign in as different players on the same Wi-Fi. Join the same room and select each other. Deny one microphone, listen to a spoken phrase, allow access in Settings, then speak in both directions. Check mute, deafen, headset routing and an incoming-call interruption.
-2. Tap **Leave**, choose **Stay in lounge**, and confirm audio continues. Leave again, confirm, and check the other phone’s roster. Rejoin and verify the microphone starts muted.
-3. Report one member from the roster. Start a call, then suspend that account from a separate moderator session. Check the target’s local return time on the phone and on Join after leaving. Check that the other phone reveals no deadline. Sign back in as the reporter and reopen the receipt.
-4. Check the squad match reasons after a profile edit and the replacement-time message after another player takes a coaching opening.
+1. On two iPhones on the same Wi-Fi, speak a different phrase in each direction. Test microphone denial, mute, deafen, headset or Bluetooth routing, an interruption, leaving and rejoining. Suspend one user during the call and compare the deadline on that device with the next Join.
+2. Choose an iPhone video in Photos, check MP4 conversion and play it in the moderator preview. Try an unreadable file and verify Approve stays disabled. Approve a playable clip, play it on the second phone and open it from a shared message. Pick a portrait and check that a private one stays hidden.
+3. Lock and unlock the phone, relaunch it, and check Keychain recovery, sign-out, warning acknowledgement and the suspension screen. Check that opening Inbox after dismissing a profile conversation returns to the conversation list.
+4. On iPhone and iPad, check light and dark appearance, VoiceOver, large text, filters, keyboard entry, calendar time zones and moderation confirmation. A native Xcode build and these UI checks require Apple's SDK.
+5. The signed-in hosted demonstration needs the approved Firebase configuration, rules, indexes, trusted workers and authenticated Cloudinary gateway. Hosted video transfer, quota and consented Analytics receipt require that environment. The local simulator configuration uses its host Mac's loopback address. The Windows emulator cannot be reached at that address from a separate phone or remote simulator.
 
-This PC has no iOS SDK or paired iPhones. A connected device test needs the approved test project with the current Firebase rules and report index. Build and device services stayed closed. The branch is `sprint3/almeshari-work`; the tip carries `[ios-build]`.
+GitHub and Revyl stayed closed. Spending was **BD 0**.
