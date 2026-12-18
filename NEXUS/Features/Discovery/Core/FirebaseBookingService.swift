@@ -110,6 +110,17 @@ struct FirebaseBookingService {
         let minutes: Int
     }
 
+    struct Draft {
+        var opening: Opening? { didSet { if opening != oldValue { requestID = UUID() } } }
+        var focus = "" { didSet { if focus != oldValue { requestID = UUID() } } }
+        private(set) var requestID = UUID()
+
+        /// A time change starts a new request but keeps what the player wants to practise.
+        mutating func refresh(from openings: [Opening]) {
+            if let opening, !openings.contains(opening) { self.opening = nil }
+        }
+    }
+
     func coaches() async throws -> [Coach] {
         try await documents(collection: "coachDirectory", field: "published", value: ["booleanValue": true]).map { doc in
             guard let name = doc.fields["displayName"]?.stringValue, let game = doc.fields["game"]?.stringValue else {

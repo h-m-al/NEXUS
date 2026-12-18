@@ -12,12 +12,11 @@ struct FirebaseCoachingForm: View {
     @State private var coaches: [FirebaseBookingService.Coach] = []
     @State private var coach: FirebaseBookingService.Coach?
     @State private var openings: [FirebaseBookingService.Opening] = []
-    @State private var opening: FirebaseBookingService.Opening?
+    @State private var draft = FirebaseBookingService.Draft()
+    @State private var availabilityNotice: String?
     @State private var sessions: [ConnectedBooking] = []
     @State private var search = ""
     @State private var preferences = SquadPreferences()
-    @State private var focus = ""
-    @State private var requestID = UUID()
     @State private var confirming = false
     @State private var publishDate = Date.now.addingTimeInterval(86400)
     @State private var minutes = 45
@@ -104,32 +103,42 @@ struct FirebaseCoachingForm: View {
                 }
             }
             Section("Choose an opening") {
+                if let availabilityNotice { Text(availabilityNotice).foregroundStyle(NexusTheme.secondary) }
                 if loaded && openings.isEmpty { Text("No upcoming openings.").foregroundStyle(.secondary) }
                 ForEach(openings) { item in
                     Button {
-                        if opening != item { opening = item; requestID = UUID() }
+                        draft.opening = item; availabilityNotice = nil
                     } label: {
-                        Label(slotLabel(item), systemImage: opening == item ? "checkmark.circle.fill" : "circle")
+                        Label(slotLabel(item), systemImage: draft.opening == item ? "checkmark.circle.fill" : "circle")
                     }
                 }
             }
-            if let opening {
+            if let opening = draft.opening {
                 Section("Training focus") {
-                    TextField("What would you like to practise?", text: $focus, axis: .vertical)
-                        .onChange(of: focus) { _, _ in requestID = UUID() }
+                    TextField("What would you like to practise?", text: $draft.focus, axis: .vertical)
                     Button("Confirm booking") { confirming = true }
-                        .disabled(focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || focus.unicodeScalars.count > 160)
+                        .disabled(draft.focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.focus.unicodeScalars.count > 160)
                 }
                 .confirmationDialog("Confirm booking", isPresented: $confirming, titleVisibility: .visible) {
                     Button("Send booking request") {
                         model.perform {
-                            _ = try await model.bookings.reserve(requestID: requestID, coachUID: coach.id,
-                                slotID: opening.id, start: opening.start, minutes: opening.minutes, focus: focus)
+                            do {
+                                _ = try await model.bookings.reserve(requestID: draft.requestID, coachUID: coach.id,
+                                    slotID: opening.id, start: opening.start, minutes: opening.minutes, focus: draft.focus)
+                            } catch BookingServiceIssue.slotUnavailable {
+                                draft.opening = nil
+                                openings = []
+                                loaded = false
+                                availabilityNotice = "That time is no longer available. Your training focus is saved."
+                                openings = try await model.bookings.openings(coach: coach.id)
+                                loaded = true
+                                return nil
+                            }
                             resetRequest(); self.coach = nil; page = .mine
                             return "Booking requested. Your coach can now confirm it."
                         }
                     }
-                } message: { Text("\(coach.name) · \(slotLabel(opening))\n\(focus)") }
+                } message: { Text("\(coach.name) · \(slotLabel(opening))\n\(draft.focus)") }
             }
         } else {
             Section("Coach marketplace") {
@@ -213,7 +222,7 @@ struct FirebaseCoachingForm: View {
     }
 
     private func resetRequest() {
-        opening = nil; focus = ""; requestID = UUID(); confirming = false
+        draft = FirebaseBookingService.Draft(); confirming = false; availabilityNotice = nil
     }
 
     private func change(_ booking: ConnectedBooking, _ action: FirebaseBookingService.Action) {
@@ -229,7 +238,11 @@ struct FirebaseCoachingForm: View {
         model.perform {
             if page == .browse, let coach {
                 openings = try await model.bookings.openings(coach: coach.id)
-                if let opening, !openings.contains(opening) { resetRequest() }
+                let previous = draft.opening
+                draft.refresh(from: openings)
+                if previous != nil && draft.opening == nil {
+                    availabilityNotice = "That time is no longer available. Your training focus is saved."
+                }
             } else {
                 if page == .browse { preferences = try await FirebasePrivatePreferences(account: model.account).load().squad }
                 coaches = try await model.bookings.coaches()

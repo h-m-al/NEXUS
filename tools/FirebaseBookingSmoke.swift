@@ -64,6 +64,32 @@ struct FirebaseBookingSmoke {
             throw CheckFailed(description: "Unrelated account saw a booking")
         } catch BookingServiceIssue.denied {}
         try check(try await other.sessions(asCoach: false).isEmpty, "Unrelated account cannot see either participant’s session")
+        let alternativeStart = start.addingTimeInterval(3 * 3600)
+        try await coach.publish(start: alternativeStart, minutes: 30)
+        var staleDraft = FirebaseBookingService.Draft()
+        staleDraft.opening = slot
+        staleDraft.focus = "Practise rotation timing"
+        let originalID = staleDraft.requestID
+        do {
+            _ = try await other.reserve(requestID: originalID, coachUID: uid, slotID: slot.id,
+                                        start: slot.start, minutes: slot.minutes, focus: staleDraft.focus)
+            throw CheckFailed(description: "A taken slot accepted another booking")
+        } catch BookingServiceIssue.slotUnavailable {
+            let alternatives = try await other.openings(coach: uid)
+            staleDraft.refresh(from: alternatives)
+            try check(staleDraft.opening == nil && staleDraft.focus == "Practise rotation timing",
+                      "A taken opening clears the choice and preserves the training focus")
+            guard let available = alternatives.first(where: { $0.start == alternativeStart }) else {
+                throw CheckFailed(description: "Missing alternate opening")
+            }
+            staleDraft.opening = available
+            let replacement = try await other.reserve(requestID: staleDraft.requestID, coachUID: uid, slotID: available.id,
+                                                       start: available.start, minutes: available.minutes, focus: staleDraft.focus)
+            try check(replacement.booking.focus == staleDraft.focus && staleDraft.requestID != originalID,
+                      "The other player can book an alternative as a separate request")
+            _ = try await other.change(replacement.booking, to: .cancel)
+            try await coach.withdraw(opening: available)
+        }
         let cancelled = try await player.change(accepted, to: .cancel)
         let reopened = try await other.openings(coach: uid)
         try check(cancelled.status == "cancelled" && reopened.contains(slot), "Player cancellation reopens the full hour")
