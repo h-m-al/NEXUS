@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { mkdir, readFile, writeFile, link, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { uploadClip } from './upload-clip.mjs'
 
 const limit = 8 * 1024 * 1024
@@ -129,11 +129,11 @@ export async function highlightMedia(req, res) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const directory = process.argv[2]
-  if (!directory) throw Error('Usage: node media/highlight-gateway.mjs path/to/local-media-directory')
+  const directory = process.argv[2] ?? new URL('../.runtime/media/', import.meta.url)
+  const mediaDirectory = directory instanceof URL ? fileURLToPath(directory) : directory
   const handler = createGateway({
     documents:'http://127.0.0.1:8080/v1/projects/demo-nexus/databases/(default)/documents',
     lookup:'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:lookup?key=demo-key',
-    storage:localMedia(directory) })
+    storage:localMedia(mediaDirectory) })
   createServer(handler).listen(8787, '127.0.0.1', () => console.log('Demo media listening on 127.0.0.1:8787'))
 }

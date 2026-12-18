@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const scripts = process.argv.slice(2)
-const allowed = new Set(['sync-squad-lounges.mjs', 'process-account-bans.mjs'])
+const allowed = new Set(['sync-squad-lounges.mjs', 'process-account-bans.mjs', 'coach-fulfillment-worker.mjs', '../media/highlight-gateway.mjs'])
 if (!scripts.length || scripts.some(script => !allowed.has(script))) throw Error('Select a supported local NEXUS worker.')
 
 let stopping = false

@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { adminRequest, documentsPath, documentsURL } from './local-authority.mjs'
 import { updateCoachProgress } from './coach-progress.mjs'
@@ -52,4 +53,9 @@ export function startCoachFulfillmentWorker({ intervalMs = 2000, onError = error
     }
   })()
   return { async stop() { stopping.abort(); await task } }
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const handle = startCoachFulfillmentWorker()
+  for (const name of ['SIGINT','SIGTERM']) process.once(name, () => { void handle.stop() })
 }
