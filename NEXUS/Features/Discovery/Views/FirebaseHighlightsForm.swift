@@ -4,6 +4,7 @@ import SwiftUI
 struct FirebaseHighlightsForm: View {
     let model: FirebaseWorkspaceModel
     let openRoom: (String) -> Void
+    let openMessages: (String) -> Void
     let report: (String, String?) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var savedOnly = false
@@ -54,6 +55,9 @@ struct FirebaseHighlightsForm: View {
                                      bundledPlaybackOnly: model.account.configuration.isEmulator)
                 }
                 Text(clip.title).font(.headline)
+                if let original {
+                    NavigationLink("Creator profile") { HighlightCreatorCard(model: model, owner: original.owner, message: openMessages) }
+                }
                 if let original, original.lounge != nil {
                     LiveHighlightLounge(service: service, clip: original, open: openRoom)
                 }
@@ -257,5 +261,33 @@ private struct LiveHighlightLounge: View {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }
+    }
+}
+
+@MainActor
+private struct HighlightCreatorCard: View {
+    let model: FirebaseWorkspaceModel
+    let owner: String
+    let message: (String) -> Void
+    @State private var card: GamerCard?
+    @State private var notice: String?
+    var body: some View {
+        Form {
+            if let card {
+                GamerCardSummary(card: card)
+                if owner != model.account.identity?.userID {
+                    Button("Message player") { message(owner) }
+                }
+            } else if let notice {
+                Text(notice)
+                Button("Reload profile") { Task { await load() } }
+            } else { ProgressView() }
+        }.navigationTitle("Creator profile").task { await load() }
+    }
+    private func load() async {
+        do {
+            card = try await FirebaseGamerCards(account: model.account).read(owner)?.card
+            notice = card == nil ? "This player has no shared profile available." : nil
+        } catch { card = nil; notice = error.localizedDescription }
     }
 }

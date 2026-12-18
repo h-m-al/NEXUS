@@ -331,6 +331,8 @@ private struct FirebaseAccountDesk: View {
         case .highlights:
             FirebaseHighlightsForm(model: model, openRoom: { room in
                 selectedRoom = room; navigation.open(.lounge)
+            }, openMessages: { peer in
+                messagePeer = peer; navigation.open(.messages)
             }) { subject, owner in
                 startReport(subjectID: subject, owner: owner)
             }

@@ -7,6 +7,28 @@ import FoundationNetworking
 
 @Suite @MainActor
 struct ConnectedGamerProfileTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["NEXUS_TEST_EMULATORS"] == "1"))
+    func sharedPortraitFollowsProfilePrivacyAndCanBeRemovedAfterSignIn() async throws {
+        let owner = FirebaseIdentityService(configuration: .emulator), guest = FirebaseIdentityService(configuration: .emulator)
+        let email = "photo-\(UUID().uuidString)@example.test", password = "avatarUser-9214"
+        let uid = try await owner.register(email: email, password: password).userID
+        _ = try await guest.register(email: "guest-\(UUID().uuidString)@example.test", password: password)
+        let cards = FirebaseGamerCards(account: owner), viewer = FirebaseGamerCards(account: guest)
+        let prefs = FirebasePrivatePreferences(account: owner)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let photo = try Data(contentsOf: root.appendingPathComponent("NEXUS/Features/Discovery/Media/val-retake-poster.jpg"))
+        var profile = GamerCard(handle: "ClipAuthor", avatarJPEG: photo)
+        try await cards.save(profile, share: true, previous: nil, preferences: try await prefs.load())
+        #expect(try await viewer.read(uid)?.card.avatarJPEG == photo)
+        owner.signOut(); _ = try await owner.signIn(email: email, password: password)
+        #expect(try await cards.read(uid)?.card.avatarJPEG == photo)
+        try await cards.save(profile, share: false, previous: try await cards.read(uid), preferences: try await prefs.load())
+        await #expect(throws: CaseServiceIssue.self) { _ = try await viewer.read(uid) }
+        profile.avatarJPEG = nil
+        try await cards.save(profile, share: true, previous: try await cards.read(uid), preferences: try await prefs.load())
+        #expect(try await viewer.read(uid)?.card.avatarJPEG == nil)
+    }
+
     @Test func rejectsInvalidPlayerIDsAndHandlesBeforeNetworkAccess() async throws {
         let account = FirebaseIdentityService { request in
             if request.url?.lastPathComponent == "accounts:signInWithPassword" {

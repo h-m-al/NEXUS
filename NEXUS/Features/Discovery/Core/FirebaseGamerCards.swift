@@ -9,6 +9,7 @@ nonisolated struct GamerCard: Equatable {
     var rank = "Bronze"
     var language = "English"
     var style = "Casual"
+    var avatarJPEG: Data?
 }
 
 @MainActor
@@ -28,15 +29,18 @@ struct FirebaseGamerCards {
         if status == 403 { throw CaseServiceIssue.invalidInput("This player has no shared profile available.") }
         guard status == 200 else { throw CaseServiceIssue.unavailable }
         struct Document: Decodable {
-            struct Value: Decodable { let stringValue: String }
+            struct Value: Decodable { let stringValue: String?; let bytesValue: Data? }
             let fields: [String: Value]
             let updateTime: String
         }
         guard let doc = try? JSONDecoder().decode(Document.self, from: data),
-              let handle = doc.fields["handle"], let bio = doc.fields["bio"], let rank = doc.fields["rank"],
-              let language = doc.fields["language"], let style = doc.fields["style"] else { throw CaseServiceIssue.invalidResponse }
-        return Saved(card: GamerCard(handle: handle.stringValue, bio: bio.stringValue, rank: rank.stringValue,
-                                     language: language.stringValue, style: style.stringValue), version: doc.updateTime)
+              let handle = doc.fields["handle"]?.stringValue, let bio = doc.fields["bio"]?.stringValue,
+              let rank = doc.fields["rank"]?.stringValue, let language = doc.fields["language"]?.stringValue,
+              let style = doc.fields["style"]?.stringValue else { throw CaseServiceIssue.invalidResponse }
+        let photo = doc.fields["avatar"]?.bytesValue
+        guard doc.fields["avatar"] == nil || photo != nil else { throw CaseServiceIssue.invalidResponse }
+        return Saved(card: GamerCard(handle: handle, bio: bio, rank: rank, language: language, style: style,
+                                     avatarJPEG: photo), version: doc.updateTime)
     }
 
     func save(_ input: GamerCard, share: Bool, previous: Saved?, preferences: PrivatePreferencesRecord) async throws {
@@ -50,7 +54,13 @@ struct FirebaseGamerCards {
         guard card.bio.unicodeScalars.count <= 180 else { throw CaseServiceIssue.invalidInput("Keep your bio to 180 characters.") }
         let root = account.configuration.databaseName + "/documents/"
         let values = ["handle": card.handle, "bio": card.bio, "rank": card.rank, "language": card.language, "style": card.style]
-        let fields = values.mapValues { ["stringValue": $0] }
+        var fields = values.mapValues { ["stringValue": $0] }
+        if let photo = card.avatarJPEG {
+            guard photo.count <= 96 * 1024, photo.starts(with: [0xff, 0xd8]) else {
+                throw CaseServiceIssue.invalidInput("Choose a smaller profile photo.")
+            }
+            fields["avatar"] = ["bytesValue": photo.base64EncodedString()]
+        }
         let cardVersion: [String: Any] = previous.map { ["updateTime": $0.version] } ?? ["exists": false]
         var writes: [[String: Any]] = [["update": ["name": root + "gamerProfiles/" + uid, "fields": fields],
                                         "currentDocument": cardVersion]]
