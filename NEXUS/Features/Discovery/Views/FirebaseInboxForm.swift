@@ -7,20 +7,13 @@ struct FirebaseInboxForm: View {
     @State private var recipient = ""
     @State private var acceptsMessages = true
     @State private var conversation: Contact?
-    @State private var requestedPeer: String?
+    @Binding var requestedPeer: String?
     @State private var history = ConnectedMessageHistory()
     private var messages: [ConnectedMessage] { history.messages }
     @State private var loaded = false
     @State private var busy = false
     @State private var errorText: String?
     @Environment(\.scenePhase) private var phase
-
-    init(model: FirebaseWorkspaceModel, viewer: String, initialPeer: String = "") {
-        self.model = model
-        self.viewer = viewer
-        _recipient = State(initialValue: initialPeer)
-        _requestedPeer = State(initialValue: FirebaseIdentityService.validUID(initialPeer) && initialPeer != viewer ? initialPeer : nil)
-    }
 
     private struct Contact: Identifiable, Equatable { let id: String }
     private var service: FirebaseDirectMessages { .init(account: model.account, viewer: viewer) }
@@ -92,9 +85,12 @@ struct FirebaseInboxForm: View {
             history = refreshed
             loaded = true
             errorText = nil
-            if let requestedPeer {
-                self.requestedPeer = nil
-                conversation = Contact(id: requestedPeer)
+            if let peer = requestedPeer {
+                requestedPeer = nil
+                if FirebaseIdentityService.validUID(peer), peer != viewer {
+                    recipient = peer
+                    conversation = Contact(id: peer)
+                }
             }
         } catch is CancellationError { }
         catch IdentityIssue.signInAgain { model.endSession() }

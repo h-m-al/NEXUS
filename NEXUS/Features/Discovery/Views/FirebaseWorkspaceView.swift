@@ -172,7 +172,7 @@ private struct FirebaseAccountDesk: View {
     @State private var display = AccountDisplaySettings()
     @State private var navigation: FirebaseWorkspaceNavigation
     @State private var selectedRoom = ""
-    @State private var messagePeer = ""
+    @State private var messagePeer: String?
     @State private var subject = ""
     @State private var reportedUID = ""
     @State private var loungeReport: LoungeReportTarget?
@@ -370,7 +370,7 @@ private struct FirebaseAccountDesk: View {
                 navigation.open(.messages)
             }
         case .messages:
-            FirebaseInboxForm(model: model, viewer: account.userID, initialPeer: messagePeer)
+            FirebaseInboxForm(model: model, viewer: account.userID, requestedPeer: $messagePeer)
         case .lounge:
             FirebaseLoungeForm(model: model, initialRoom: selectedRoom) { member in
                 startReport(subjectID: member.subject, member: member)
