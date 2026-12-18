@@ -1,6 +1,8 @@
 import SwiftUI
 import Combine
 import AVKit
+import PhotosUI
+import CoreTransferable
 import UniformTypeIdentifiers
 
 @MainActor
@@ -19,8 +21,11 @@ struct UploadedClipPlayer: View {
         Group {
             if let errorText {
                 VStack { Text(errorText).font(.caption); Button("Retry playback") { attempt += 1 } }
-            } else if let player {
+            } else if let player, let item = player.currentItem {
                 VideoPlayer(player: player).accessibilityLabel("Highlight video")
+                    .onReceive(item.publisher(for: \.status).receive(on: RunLoop.main)) { status in
+                        if status == .failed { stop(); errorText = "This MP4 could not be played." }
+                    }
             } else if active { ProgressView("Loading clip") }
         }
         .aspectRatio(1.6, contentMode: .fit)
@@ -60,6 +65,47 @@ struct UploadedClipPlayer: View {
     }
 }
 
+// The picker owns the source URL only for this transfer. Export MOV originals while it is available.
+nonisolated private struct LibraryHighlight: Transferable {
+    let bytes: Data
+
+    private enum Issue: LocalizedError {
+        case length, conversion, size
+        var errorDescription: String? {
+            switch self {
+            case .length: "Choose a clip up to three minutes long."
+            case .conversion: "This video could not be converted to MP4. Choose another clip."
+            case .size: "Choose a shorter clip. The MP4 must fit within 8 MiB."
+            }
+        }
+    }
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            let source = received.file
+            let asset = AVURLAsset(url: source)
+            let duration = try await asset.load(.duration).seconds
+            guard duration.isFinite, duration > 0, duration <= 180 else { throw Issue.length }
+            if source.pathExtension.lowercased() == "mp4",
+               let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+               (12...(8 * 1024 * 1024)).contains(size) {
+                return LibraryHighlight(bytes: try Data(contentsOf: source))
+            }
+            let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+            defer { try? FileManager.default.removeItem(at: output) }
+            guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetMediumQuality),
+                  session.supportedFileTypes.contains(.mp4) else { throw Issue.conversion }
+            session.metadata = []
+            session.fileLengthLimit = 8 * 1024 * 1024
+            try await session.export(to: output, as: .mp4)
+            let size = try output.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            let exportedDuration = try await AVURLAsset(url: output).load(.duration).seconds
+            guard (12...(8 * 1024 * 1024)).contains(size), abs(exportedDuration - duration) < 0.25 else { throw Issue.size }
+            return LibraryHighlight(bytes: try Data(contentsOf: output))
+        }
+    }
+}
+
 @MainActor
 struct CommunityClipComposer: View {
     let service: FirebaseCommunityHighlights
@@ -72,6 +118,8 @@ struct CommunityClipComposer: View {
     @State private var showLive: Bool
     @State private var room: String
     @State private var picking = false
+    @State private var libraryItem: PhotosPickerItem?
+    @State private var readingLibrary = false
     @State private var bytes: Data?
     @State private var name = ""
     @State private var busy = false
@@ -92,7 +140,10 @@ struct CommunityClipComposer: View {
     var body: some View {
         Form {
             Section("New highlight") {
-                Button(name.isEmpty ? "Choose an MP4" : name) { picking = true }
+                PhotosPicker("Choose from Photos", selection: $libraryItem, matching: .videos)
+                Button("Choose MP4 from Files") { picking = true }
+                if readingLibrary { ProgressView("Preparing video") }
+                if !name.isEmpty { Text(name).font(.caption) }
                 Text("Up to 8 MiB").font(.caption).foregroundStyle(.secondary)
                 TextField("Caption", text: $title, axis: .vertical).disabled(resuming || submitted)
                 Picker("Game", selection: $game) {
@@ -120,9 +171,23 @@ struct CommunityClipComposer: View {
                     }
                     busy = false
                 }
-            }.disabled(bytes == nil || !(1...80).contains(title.trimmingCharacters(in: .whitespacesAndNewlines).count))
+            }.disabled(readingLibrary || bytes == nil || !(1...80).contains(title.trimmingCharacters(in: .whitespacesAndNewlines).count))
         }
         .disabled(busy).navigationTitle("Upload clip")
+        .task(id: libraryItem) {
+            guard let libraryItem else { readingLibrary = false; return }
+            readingLibrary = true
+            bytes = nil; name = ""; errorText = nil
+            defer { if !Task.isCancelled { readingLibrary = false } }
+            do {
+                guard let video = try await libraryItem.loadTransferable(type: LibraryHighlight.self) else {
+                    throw CaseServiceIssue.invalidInput("Choose a video from Photos.")
+                }
+                try Task.checkCancellation()
+                try FirebaseCommunityHighlights.checkMP4(video.bytes)
+                bytes = video.bytes; name = "Video from Photos"
+            } catch { if !Task.isCancelled { errorText = error.localizedDescription } }
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.mpeg4Movie]) { result in
             do {
                 let url = try result.get()
@@ -132,7 +197,7 @@ struct CommunityClipComposer: View {
                 defer { try? handle.close() }
                 let data = try handle.read(upToCount: FirebaseCommunityHighlights.maxBytes + 1) ?? Data()
                 try FirebaseCommunityHighlights.checkMP4(data)
-                bytes = data; name = url.lastPathComponent; errorText = nil
+                libraryItem = nil; bytes = data; name = url.lastPathComponent; errorText = nil
             } catch {
                 if (error as NSError).code != NSUserCancelledError { errorText = error.localizedDescription }
             }
