@@ -15,6 +15,15 @@ struct FirebaseCoachingForm: View {
     @State private var draft = FirebaseBookingService.Draft()
     @State private var availabilityNotice: String?
     @State private var sessions: [ConnectedBooking] = []
+    @State private var confirmationCount = 0
+    @State private var syncGeneration = UUID()
+    @State private var syncIssue: String?
+    @State private var sessionNotice: String?
+    @State private var receipt: BookingReservationOutcome?
+    @State private var scope = ConnectedBooking.Scope.all
+    @State private var now = Date.now
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var search = ""
     @State private var preferences = SquadPreferences()
     @State private var confirming = false
@@ -55,12 +64,16 @@ struct FirebaseCoachingForm: View {
             }
             Button("Refresh", systemImage: "arrow.clockwise") { refresh() }
         }
-        .sheet(item: $detailBooking) { booking in
+        .sensoryFeedback(.success, trigger: confirmationCount)
+        .sheet(item: $detailBooking, onDismiss: { refresh() }) { booking in
             ConnectedPracticeSessionDetails(model: model, bookingID: booking.id)
         }
         .sheet(item: $moving, onDismiss: { refresh() }) { booking in
             RescheduleSessionForm(service: model.bookings, booking: booking) { saved in
                 if let index = sessions.firstIndex(where: { $0.id == saved.id }) { sessions[index] = saved }
+                period = .all
+                scope = .all
+                sessionNotice = saved.status == "requested" ? "New time requested. Your coach will review it." : "Session moved on both calendars."
                 moving = nil
             }
         }
@@ -74,13 +87,19 @@ struct FirebaseCoachingForm: View {
             } message: { _ in Text("The player will see your decision and the time will be available again.") }
         .onAppear { refresh() }
         .onChange(of: page) { _, _ in
-            loaded = false; sessions = []; openings = []; coach = nil; resetRequest(); refresh()
+            sessions = []; openings = []; coach = nil; editingOpening = nil
+            period = .all; scope = .all; syncIssue = nil; sessionNotice = nil
+            if page == .mine, let receipt {
+                sessions = [receipt.booking]
+                sessionNotice = receipt.replayed ? "Your existing session is shown below." : "Request sent to your coach."
+            }
+            receipt = nil
+            loaded = false; resetRequest(); refresh()
         }
 
         if page == .browse {
             browser
         } else {
-            if page == .desk { availability }
             if page == .desk && loaded {
                 Section("Studio overview") {
                     let pending = sessions.filter { $0.status == "requested" && $0.start > .now }
@@ -108,6 +127,11 @@ struct FirebaseCoachingForm: View {
                 }
             }
             Section("Calendar") {
+                if let syncIssue { Label(syncIssue, systemImage: "arrow.clockwise").foregroundStyle(NexusTheme.danger) }
+                if let sessionNotice { Text(sessionNotice).font(.callout) }
+                Picker("Sessions", selection: $scope) {
+                    ForEach(ConnectedBooking.Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
                 Picker("Show sessions", selection: $period) {
                     ForEach(Period.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented)
@@ -115,15 +139,20 @@ struct FirebaseCoachingForm: View {
                 Text("Times in " + calendar.timeZone.identifier).font(.footnote).foregroundStyle(.secondary)
             }
             Section(page == .desk ? "Booking requests and sessions" : "My sessions") {
-                let visible = sessions.filter { $0.overlaps(interval) }
+                let visible = sessions.filter { $0.overlaps(interval) && scope.includes($0, now: now) }
                 if loaded && visible.isEmpty { Text("No sessions in this period.").foregroundStyle(.secondary) }
                 ForEach(visible) { booking in sessionRow(booking) }
+            }
+            .task(id: pollingPage) {
+                guard let watched = pollingPage else { return }
+                await followChanges(on: watched)
             }
             .confirmationDialog("Cancel this session?", isPresented: Binding(
                 get: { cancelBooking != nil }, set: { if !$0 { cancelBooking = nil } }),
                 presenting: cancelBooking) { booking in
                     Button("Cancel session", role: .destructive) { change(booking, .cancel) }
                 } message: { _ in Text("The opening will be available to book again.") }
+            if page == .desk { availability }
         }
     }
 
@@ -162,7 +191,7 @@ struct FirebaseCoachingForm: View {
                     Button("Send booking request") {
                         model.perform {
                             do {
-                                _ = try await model.bookings.reserve(requestID: draft.requestID, coachUID: coach.id,
+                                receipt = try await model.bookings.reserve(requestID: draft.requestID, coachUID: coach.id,
                                     slotID: opening.id, start: opening.start, minutes: opening.minutes, focus: draft.focus, hourlyFils: coach.hourlyFils)
                             } catch BookingServiceIssue.rateChanged {
                                 self.coach = try await model.bookings.coach(id: coach.id)
@@ -178,7 +207,7 @@ struct FirebaseCoachingForm: View {
                                 return nil
                             }
                             resetRequest(); self.coach = nil; page = .mine
-                            return "Booking requested. Your coach can now confirm it."
+                            return nil
                         }
                     }
                 } message: { Text("\(coach.name) · \(slotLabel(opening))\n\(draft.focus)") }
@@ -259,9 +288,17 @@ struct FirebaseCoachingForm: View {
             Text(CoachingDates.windowLabel(start: date, end: booking.end, calendar: calendar))
             Text(page == .desk ? "Player " + other : "Coach " + (coaches.first { $0.id == other }?.name ?? other))
                 .font(.footnote).foregroundStyle(.secondary)
-            let status = booking.status == "requested" ? (date <= .now ? "Request expired" : "Pending coach confirmation") : booking.status.capitalized
-            Text(status).font(.subheadline.weight(.semibold)).accessibilityLabel("Status: " + status)
-            Button("Session details") { detailBooking = booking }.buttonStyle(.bordered)
+            let status = booking.statusLabel(at: now)
+            let confirmed = booking.status == "confirmed"
+            Label(status, systemImage: confirmed ? "checkmark.circle.fill" : booking.status == "requested" ? "clock" : "calendar")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(confirmed ? NexusTheme.accent : NexusTheme.text)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background((confirmed ? NexusTheme.accent : NexusTheme.secondary).opacity(0.12), in: Capsule())
+                .accessibilityLabel("Status: " + status)
+                .id(status)
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
+            Button(confirmed ? "Details and practice plan" : "Session details") { detailBooking = booking }.buttonStyle(.bordered)
             if booking.previousStart != nil {
                 Button("Finish releasing previous time") {
                     model.perform {
@@ -284,7 +321,8 @@ struct FirebaseCoachingForm: View {
                     Button("Cancel session", role: .destructive) { cancelBooking = booking }.buttonStyle(.bordered)
                 }
             }
-        }.padding(.vertical, 4)
+        }.padding(.vertical, 6)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: booking.status)
     }
 
     private func slotLabel(_ item: FirebaseBookingService.Opening) -> String {
@@ -298,15 +336,63 @@ struct FirebaseCoachingForm: View {
 
     private func change(_ booking: ConnectedBooking, _ action: FirebaseBookingService.Action) {
         model.perform {
+            syncGeneration = UUID()
             let saved = try await model.bookings.change(booking, to: action)
-            if let index = sessions.firstIndex(where: { $0.id == saved.id }) { sessions[index] = saved }
+            apply(sessions.map { $0.id == saved.id ? saved : $0 })
+            if action == .cancel || action == .decline { scope = .all }
             if (action == .cancel || action == .decline) && page == .desk { openings = try await model.bookings.openings(coach: account.userID) }
             return "Session \(saved.status)."
         }
     }
 
+    private var pollingPage: Page? {
+        guard page != .browse, phase == .active, detailBooking == nil, moving == nil, editingOffer == nil,
+              declineBooking == nil, cancelBooking == nil else { return nil }
+        return page
+    }
+
+    private func apply(_ fresh: [ConnectedBooking]) {
+        let previous = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for booking in fresh {
+            guard let old = previous[booking.id] else { continue }
+            if booking.newlyConfirmed(since: old) { confirmationCount += 1 }
+            if booking.status != old.status || booking.start != old.start {
+                sessionNotice = booking.focus + " · " + booking.statusLabel(at: .now) + " · " +
+                    booking.start.formatted(date: .abbreviated, time: .shortened)
+            }
+        }
+        sessions = fresh
+        syncIssue = nil
+        now = .now
+    }
+
+    private func followChanges(on watched: Page) async {
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            guard !model.busy, loaded else { continue }
+            let generation = syncGeneration
+            do {
+                let current = try await model.bookings.sessions(asCoach: watched == .desk)
+                guard !Task.isCancelled, pollingPage == watched, generation == syncGeneration, !model.busy else { continue }
+                if watched == .desk && (current != sessions || syncIssue != nil) {
+                    let available = try await model.bookings.openings(coach: account.userID)
+                    guard !Task.isCancelled, pollingPage == watched, generation == syncGeneration, !model.busy else { continue }
+                    openings = available
+                }
+                if current != sessions || syncIssue != nil { apply(current) }
+                else { now = .now }
+            } catch is CancellationError { return }
+            catch {
+                guard !Task.isCancelled, generation == syncGeneration, pollingPage == watched else { continue }
+                if model.account.identity == nil { model.endSession(); return }
+                syncIssue = "Calendar update failed. Check your connection and tap Refresh."
+            }
+        }
+    }
+
     private func refresh() {
         model.perform {
+            syncGeneration = UUID()
             if page == .browse, let coach {
                 openings = try await model.bookings.openings(coach: coach.id)
                 let previous = draft.opening
@@ -317,7 +403,7 @@ struct FirebaseCoachingForm: View {
             } else {
                 if page == .browse { preferences = try await FirebasePrivatePreferences(account: model.account).load().squad }
                 coaches = try await model.bookings.coaches()
-                if page != .browse { sessions = try await model.bookings.sessions(asCoach: page == .desk) }
+                if page != .browse { apply(try await model.bookings.sessions(asCoach: page == .desk)) }
                 if page == .desk { openings = try await model.bookings.openings(coach: account.userID) }
             }
             loaded = true

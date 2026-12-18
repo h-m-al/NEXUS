@@ -18,7 +18,7 @@ struct ConnectedPracticeSessionDetails: View {
                 if let booking {
                     Section {
                         Text(booking.focus).font(.headline)
-                        LabeledContent("Status", value: booking.status.capitalized)
+                        LabeledContent("Status", value: booking.statusLabel(at: .now))
                     }
                     ConnectedPracticePlanSection(account: model.account, booking: booking, changing: $changingPlan)
                     if booking.status == "completed" {
@@ -35,6 +35,7 @@ struct ConnectedPracticeSessionDetails: View {
                     revision = UUID()
                 }.disabled(changingPlan || (booking == nil && issue == nil))
             }
+            .scrollDismissesKeyboard(.interactively)
             .coachingList()
             .navigationTitle("Session details")
             .toolbar {

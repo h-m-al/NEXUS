@@ -24,6 +24,28 @@ nonisolated struct ConnectedBooking: Identifiable, Equatable, Sendable {
     var start: Date { Date(timeIntervalSince1970: Double(startEpoch)) }
     var end: Date { start.addingTimeInterval(Double(minutes) * 60) }
 
+    enum Scope: String, CaseIterable {
+        case all = "All", upcoming = "Upcoming", past = "Past"
+
+        func includes(_ booking: ConnectedBooking, now: Date) -> Bool {
+            switch self {
+            case .all: true
+            case .upcoming: booking.status == "requested" ? booking.start > now : booking.status == "confirmed" && booking.end > now
+            case .past: booking.end <= now || booking.status == "completed"
+            }
+        }
+    }
+
+    func statusLabel(at now: Date) -> String {
+        if status == "requested" { return start <= now ? "Request expired" : "Pending coach confirmation" }
+        return status.capitalized
+    }
+
+    func newlyConfirmed(since old: Self) -> Bool {
+        id == old.id && coachUID == old.coachUID && playerUID == old.playerUID &&
+            old.status == "requested" && status == "confirmed"
+    }
+
     func overlaps(_ interval: DateInterval?) -> Bool {
         guard let interval else { return true }
         return start < interval.end && interval.start < end

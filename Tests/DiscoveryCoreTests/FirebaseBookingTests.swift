@@ -4,6 +4,28 @@ import Testing
 
 @Suite @MainActor
 struct FirebaseBookingTests {
+    @Test func calendarFeedbackRequiresASavedConfirmationForTheSamePeopleAndSession() {
+        func receipt(_ status: String, id: String = "booking", coach: String = "coach") -> ConnectedBooking {
+            ConnectedBooking(id: id, coachUID: coach, playerUID: "player", slotID: "time", startEpoch: 1_900_000_800,
+                             minutes: 45, focus: "Aim", status: status, createdAt: "")
+        }
+        let request = receipt("requested")
+        let accepted = receipt("confirmed")
+        let earlier = request.start.addingTimeInterval(-1)
+        #expect(accepted.newlyConfirmed(since: request))
+        #expect(!accepted.newlyConfirmed(since: accepted))
+        #expect(!accepted.newlyConfirmed(since: receipt("requested", id: "another")))
+        #expect(!accepted.newlyConfirmed(since: receipt("requested", coach: "another")))
+        #expect(!receipt("cancelled").newlyConfirmed(since: request))
+        #expect(request.statusLabel(at: earlier) == "Pending coach confirmation")
+        #expect(request.statusLabel(at: request.start) == "Request expired")
+        #expect(ConnectedBooking.Scope.upcoming.includes(accepted, now: accepted.start))
+        #expect(!ConnectedBooking.Scope.upcoming.includes(request, now: request.start))
+        #expect(!ConnectedBooking.Scope.upcoming.includes(receipt("cancelled"), now: earlier))
+        #expect(ConnectedBooking.Scope.all.includes(receipt("cancelled"), now: earlier))
+        #expect(ConnectedBooking.Scope.past.includes(accepted, now: accepted.end))
+    }
+
     @Test func ratesUseWholeFilsAndProrateWithoutFloatingPointRounding() {
         #expect(FirebaseBookingService.rateFils("8.250") == 8250)
         #expect(FirebaseBookingService.rateFils("٨٫٢٥") == 8250)
