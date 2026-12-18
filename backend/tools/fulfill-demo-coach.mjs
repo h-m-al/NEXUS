@@ -15,9 +15,9 @@ export async function fulfillDemoCoach(uid) {
   try {
     const source = 'coachApplications/' + uid
     const records = await adminRequest(documentsURL + ':batchGet', 'POST', {
-      documents: [documentsPath + '/' + source], transaction
+      documents: [documentsPath + '/' + source, documentsPath + '/coachDirectory/' + uid], transaction
     })
-    const doc = records[0]?.found
+    const doc = records.find(row => row.found?.name === documentsPath + '/' + source)?.found
     if (!doc) throw Error('The local coach application is missing.')
     const values = doc.fields ?? {}
     const reviewer = values.reviewedBy?.stringValue
@@ -31,15 +31,18 @@ export async function fulfillDemoCoach(uid) {
     const update = { name: documentsPath + '/coachDirectory/' + uid,
       fields: { displayName: { stringValue: displayName.trim() }, game: { stringValue: game.trim() },
         published: { booleanValue: true } } }
-    await adminRequest(documentsURL + ':commit', 'POST', { transaction, writes: [{ update, updateMask: { fieldPaths: ['displayName', 'game', 'published'] } }] })
+    const listing = records.find(row => row.found?.name === update.name)?.found?.fields
+    const matches = listing?.displayName?.stringValue === displayName.trim() && listing?.game?.stringValue === game.trim()
+      && listing?.published?.booleanValue === true
+    const writes = matches ? [] : [{ update, updateMask: { fieldPaths: ['displayName', 'game', 'published'] } }]
+    await adminRequest(documentsURL + ':commit', 'POST', { transaction, writes })
   } catch (error) {
     // A rejected or failed transaction cannot publish the listing. Preserve the original reason for the operator.
     await adminRequest(documentsURL + ':rollback', 'POST', { transaction }).catch(() => {})
     throw error
   }
   // An Auth outage may leave a reviewed listing without a claim. A retry completes the grant.
-  // Resolve the current claims just before changing them. The provisioning operator serializes role changes.
-  await addClaim(await lookupAccount({ localId: [uid] }), 'coach')
+  await addClaim(user, 'coach')
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   fulfillDemoCoach(process.argv[2]).then(() => console.log('Local coach claim and directory listing ready. Sign in again.'))

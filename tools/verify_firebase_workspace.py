@@ -36,16 +36,21 @@ def main():
     parser.add_argument("--review-queue", action="store_true", help="run the individual moderation and verification probe")
     parser.add_argument("--booking", action="store_true", help="run the two-account Swift booking journey")
     parser.add_argument("--messages", action="store_true", help="run the private two-account message and receipt probe")
+    parser.add_argument("--coach-approval", action="store_true", help="run application through automatic coach fulfillment and Studio sign-in")
     args = parser.parse_args()
     source = "IndividualReviewQueueSmoke.swift" if args.review_queue else "FirebaseWorkspaceSmoke.swift"
     if args.booking:
         source = "FirebaseBookingSmoke.swift"
+    if args.coach_approval:
+        source = "FirebaseCoachApprovalSmoke.swift"
     scratch = ROOT / ".build"
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch) as directory:
         exe = Path(directory) / ("firebase-smoke.exe" if sys.platform == "win32" else "firebase-smoke")
         core = ROOT / "NEXUS/Features/Discovery/Core"
         sources = [str(core / "FirebaseDirectMessages.swift")] if args.messages else []
+        if args.coach_approval:
+            sources.append(str(core / "FirebaseWorkspaceNavigation.swift"))
         if args.booking:
             sources.append(str(core / "FirebasePracticePlanService.swift"))
         if args.messages:
@@ -53,6 +58,9 @@ def main():
         subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "5", str(core / "FirebaseIdentityService.swift"),
                         str(core / "FirebaseCaseService.swift"), str(core / "FirebaseLoungeService.swift"), str(core / "FirebaseSquadMembership.swift"), str(core / "FirebaseSquadDirectory.swift"),
                         str(core / "FirebaseBookingService.swift"), *sources, str(ROOT / "tools" / source), "-o", str(exe)], check=True, timeout=180)
+        if args.coach_approval:
+            subprocess.run(["node", str(ROOT / "backend/tools/run-coach-approval-probe.mjs"), str(exe)], check=True, timeout=90)
+            return
         if args.booking:
             subprocess.run(["node", str(ROOT / "backend/tools/run-booking-probe.mjs"), str(exe)], check=True, timeout=130)
             return

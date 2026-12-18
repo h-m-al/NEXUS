@@ -66,13 +66,7 @@ Stop any manual emulator session, then run `npm run test:restart`. The first pro
    ```
 
 3. Sign out of the reviewer account and sign back in to obtain its new ID token. The applicant submits a report with a reason and evidence, or a coach application with a display name, game and statement. The reviewer opens the queue and accepts a final decision. Sign in again as the applicant and check the result by document ID. A reviewer must use another authorized reviewer for their own submission.
-4. After the reviewer approves a coach application, use the applicant’s exact Firebase UID (the coach application’s document ID). In the trusted local terminal, run:
-
-   ```sh
-   node tools/fulfill-demo-coach.mjs <exact-applicant-UID>
-   ```
-
-   This helper rechecks the Firestore approval in a transaction, publishes only the display name, game and published flag, then grants the applicant the Boolean coach claim. Sign out and back in as the applicant to refresh the token. The coach remains unable to review other users’ reports unless an administrator separately and intentionally granted that account the moderator claim. If the Auth operation fails after publication, rerun the same command to complete it. Use one provisioning operator at a time to preserve unrelated custom claims. The tool refuses pending, rejected, missing, mismatched or self-reviewed applications.
+4. The local trusted-services runner automatically checks approved coach applications. It rechecks the applicant and independent decision, publishes the approved name and game, preserves existing rates and claims, and records completion after the coach role is issued. The applicant can sign out and back in to enter Studio. Pending or rejected applications stay outside the coach workspace. Run `python tools/verify_firebase_workspace.py --coach-approval` from the repository root to exercise the app’s full apply, approve and fresh sign-in path against a started local emulator suite.
 5. Keep the simulator product, device, OS, commit, date and outcome with actual screenshots. The Windows verification exercises services and data contracts. A native build is a separate check.
 
 ## Connect the team's real project later

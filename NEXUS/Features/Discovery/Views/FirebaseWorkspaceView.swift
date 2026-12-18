@@ -317,7 +317,15 @@ private struct FirebaseAccountDesk: View {
                         return "Application submitted. Check its status below."
                     }
                 }.disabled([name, game, statement].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
-                Button("Check my application") { lookup(.applications, id: account.userID) }
+                Button("Check my application") {
+                    model.perform {
+                        let saved = try await model.cases.record(.applications, id: account.userID)
+                        result = saved
+                        guard saved.status == "approved", !account.isCoach else { return nil }
+                        let fresh = try await model.account.refreshRoles()
+                        return fresh.isCoach ? "Your coach studio is ready." : "Approved. Coach access is being prepared. Check again shortly."
+                    }
+                }
             }
             if let result { ConnectedCaseSummary(record: result) }
         case .receipt:

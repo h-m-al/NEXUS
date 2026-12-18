@@ -4,6 +4,8 @@ import { before, test } from 'node:test'
 import { application, checkEnvironment, decision, list, read, signIn, submit, user, write } from './client.mjs'
 import { adminRequest, documentsURL } from '../tools/local-authority.mjs'
 import { fulfillDemoCoach } from '../tools/fulfill-demo-coach.mjs'
+import { fulfillApprovedCoaches } from '../tools/coach-fulfillment-worker.mjs'
+import { grantDemoReviewer } from '../tools/grant-demo-reviewer.mjs'
 
 let reviewer
 before(async () => { checkEnvironment(); reviewer = await user({ reviewer: true }) })
@@ -66,4 +68,23 @@ test('trusted approval fulfillment publishes only public fields and issues coach
   assert.notEqual(claims((await fresh(actor)).token).coach, true)
   await fulfillDemoCoach(actor.uid)
   assert.equal(claims((await fresh(actor)).token).coach, true)
+})
+
+test('automatic worker keeps concurrent reviewer grants, ignores pending applications and records successful delivery once', async () => {
+  const approved = await user(), pending = await user()
+  const source = 'coachApplications/' + approved.uid
+  assert.equal((await submit(source, approved, application(approved.uid))).status, 200)
+  assert.equal((await submit('coachApplications/' + pending.uid, pending, application(pending.uid))).status, 200)
+  assert.equal((await decision(source, reviewer, 'approved')).status, 200)
+  await Promise.all([fulfillApprovedCoaches(), grantDemoReviewer(approved.email)])
+  const issued = claims((await fresh(approved)).token)
+  assert.equal(issued.coach, true)
+  assert.equal(issued.moderator, true)
+  assert.notEqual(claims((await fresh(pending)).token).coach, true)
+  const after = await read(source, approved)
+  assert.ok(after.body.fields.coachGrantedAt.timestampValue)
+  const listing = await read('coachDirectory/' + approved.uid, approved)
+  await fulfillApprovedCoaches()
+  assert.equal((await read('coachDirectory/' + approved.uid, approved)).body.updateTime, listing.body.updateTime)
+  assert.equal((await read(source, approved)).body.updateTime, after.body.updateTime)
 })

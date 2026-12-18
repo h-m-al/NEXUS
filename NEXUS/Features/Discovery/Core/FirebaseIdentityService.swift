@@ -373,6 +373,13 @@ final class FirebaseIdentityService: AccountIdentityService {
         return account
     }
 
+    func refreshRoles() async throws -> ExternalIdentity {
+        guard identity != nil else { throw IdentityIssue.signInAgain }
+        try await renew(expected: epoch)
+        guard let identity else { throw IdentityIssue.signInAgain }
+        return identity
+    }
+
     /// A reconnect may overlap a foreground write. Both share the same credential exchange.
     private func renew(expected: UUID) async throws {
         try check(expected)
