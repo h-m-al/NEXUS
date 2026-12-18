@@ -5,6 +5,7 @@ import { checkEnvironment, erase, list, read, user, write } from './client.mjs'
 
 import { verifiedCoach } from './booking-fixture.mjs'
 import { planBookingMigration } from '../tools/migrate-demo-bookings.mjs'
+import { fulfillDemoCoach } from '../tools/fulfill-demo-coach.mjs'
 
 const project = 'demo-nexus'
 const database = 'projects/' + project + '/databases/(default)'
@@ -374,4 +375,30 @@ test('a participant cannot change session times, free locks or assign a move wit
   const lock = 'participantLocks/' + coach.uid + '__' + startEpoch
   assert.equal((await erase(lock, playerA)).status, 403)
   assert.equal((await read('bookings/' + id, playerA)).body.fields.startEpoch.integerValue, String(startEpoch))
+})
+
+test('verified coaches control only their own offer and booking prices match the published rate', async () => {
+  const provider = await verifiedCoach()
+  const directory = 'coachDirectory/' + provider.uid
+  const fields = { headline: 'Positioning review', hourlyFils: 8250 }
+  const save = (actor, values) => write(directory, actor, values, { mask: Object.keys(values) })
+  for (const actor of [outsider, coach]) assert.equal((await save(actor, fields)).status, 403)
+  assert.equal((await save(provider, { ...fields, published: false })).status, 403)
+  assert.equal((await save(provider, { ...fields, hourlyFils: -1 })).status, 403)
+  assert.equal((await save(provider, fields)).status, 200)
+  await fulfillDemoCoach(provider.uid)
+  assert.equal((await read(directory, playerA)).body.fields.hourlyFils.integerValue, '8250')
+  const startEpoch = futureQuarterHour(400), slotID = String(startEpoch)
+  assert.equal((await write(directory + '/openings/' + slotID, provider, { startEpoch, minutes: 45, available: true })).status, 200)
+  const params = { requestID: randomUUID(), coachUID: provider.uid, playerUID: playerA.uid, slotID,
+    startEpoch, minutes: 45, focus: 'Rotations' }
+  const batch = reservationWrites(params)
+  assert.equal((await commitBatch(playerA, batch)).status, 403)
+  const snapshot = batch[0].update.fields
+  snapshot.hourlyFils = { integerValue: '8250' }
+  snapshot.priceFils = { integerValue: '0' }
+  assert.equal((await commitBatch(playerA, batch)).status, 403)
+  snapshot.priceFils = { integerValue: '6187' }
+  assert.equal((await commitBatch(playerA, batch)).status, 200)
+  assert.equal((await write('bookings/' + params.requestID, provider, { priceFils: 5000 }, { mask: ['priceFils'] })).status, 403)
 })

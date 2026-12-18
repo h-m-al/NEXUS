@@ -61,6 +61,17 @@ service cloud.firestore {
     function verifiedCoach(uid) {
       return isOwner(uid) && request.auth.token.get('coach', false) == true && publishedCoach(uid);
     }
+    function validQuote(b) {
+      let rate = b.get('hourlyFils', -1);
+      let price = b.get('priceFils', -1);
+      return (!('hourlyFils' in b) && !('priceFils' in b))
+          || (rate is int && rate >= 0 && rate <= 1000000000 && price is int && price >= 0
+              && price * 60 <= rate * b.minutes && (price + 1) * 60 > rate * b.minutes);
+    }
+    function matchesOffer(b) {
+      let coach = get(/databases/$(database)/documents/coachDirectory/$(b.coachUID)).data;
+      return coach.published == true && b.get('hourlyFils', -1) == coach.get('hourlyFils', -1) && validQuote(b);
+    }
     function openingPath(b) {
       return /databases/$(database)/documents/coachDirectory/$(b.coachUID)/openings/$(b.slotID);
     }
@@ -90,10 +101,10 @@ service cloud.firestore {
       let next = request.resource.data;
       return participant(old) && !('previousStart' in old) && old.status in ['requested','confirmed']
           && old.startEpoch * 1000 > request.time.toMillis() && next.movedAt == request.time
-          && next.diff(old).affectedKeys().hasOnly(['slotID','startEpoch','minutes','previousStart','previousMinutes','movedAt','status'])
+          && next.diff(old).affectedKeys().hasOnly(['slotID','startEpoch','minutes','previousStart','previousMinutes','movedAt','status','priceFils'])
           && next.previousStart == old.startEpoch && next.previousMinutes == old.minutes && old.slotID == string(old.startEpoch)
           && next.startEpoch != old.startEpoch && validSlotStart(next.startEpoch) && next.slotID == string(next.startEpoch)
-          && next.minutes in [30,45,60] && openingReserved(next)
+          && next.minutes in [30,45,60] && validQuote(next) && openingReserved(next)
           && ((isOwner(old.playerUID) && next.status == 'requested' && publishedCoach(old.coachUID))
               || (verifiedCoach(old.coachUID) && next.status == 'confirmed'))
           && allLocksHeld(next, id);
@@ -354,6 +365,11 @@ service cloud.firestore {
     // Directory publication and role changes remain trusted-service responsibilities.
     match /coachDirectory/{id} {
       allow read: if signedIn() && resource.data.published == true;
+      allow update: if verifiedCoach(id)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['headline','hourlyFils'])
+          && textWithin(request.resource.data.headline, 160) && request.resource.data.headline.matches('[^\\r\\n]+')
+          && request.resource.data.hourlyFils is int && request.resource.data.hourlyFils >= 0
+          && request.resource.data.hourlyFils <= 1000000000;
       match /occupied/{quarter} {
         function covers(start, target) {
           let path = /databases/$(database)/documents/coachDirectory/$(id)/openings/$(string(start));
@@ -410,13 +426,14 @@ service cloud.firestore {
       allow get, list: if participant(resource.data);
       allow update: if bookingChange(id) || moveStart(id) || moveRelease();
       allow create: if signedIn() && isUUID(id)
-          && exactly(request.resource.data, ['requestID', 'coachUID', 'playerUID', 'slotID', 'startEpoch', 'minutes', 'focus', 'status', 'createdAt'])
+          && request.resource.data.keys().hasAll(['requestID','coachUID','playerUID','slotID','startEpoch','minutes','focus','status','createdAt'])
+          && request.resource.data.keys().hasOnly(['requestID','coachUID','playerUID','slotID','startEpoch','minutes','focus','status','createdAt','hourlyFils','priceFils'])
           && request.resource.data.requestID == id
           && isOwner(request.resource.data.playerUID)
           && validCoachID(request.resource.data.coachUID)
           && request.resource.data.coachUID != request.auth.uid
           && request.resource.data.slotID.matches('[A-Za-z0-9_-]{1,128}')
-          && publishedCoach(request.resource.data.coachUID) && openingReserved(request.resource.data)
+          && matchesOffer(request.resource.data) && openingReserved(request.resource.data)
           && validSlotStart(request.resource.data.startEpoch)
           && request.resource.data.minutes is int
           && request.resource.data.minutes in [30, 45, 60]

@@ -31,7 +31,7 @@ export async function fulfillDemoCoach(uid) {
     const update = { name: documentsPath + '/coachDirectory/' + uid,
       fields: { displayName: { stringValue: displayName.trim() }, game: { stringValue: game.trim() },
         published: { booleanValue: true } } }
-    await adminRequest(documentsURL + ':commit', 'POST', { transaction, writes: [{ update }] })
+    await adminRequest(documentsURL + ':commit', 'POST', { transaction, writes: [{ update, updateMask: { fieldPaths: ['displayName', 'game', 'published'] } }] })
   } catch (error) {
     // A rejected or failed transaction cannot publish the listing. Preserve the original reason for the operator.
     await adminRequest(documentsURL + ':rollback', 'POST', { transaction }).catch(() => {})

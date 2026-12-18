@@ -150,5 +150,33 @@ struct FirebaseBookingSmoke {
             _ = try await player.reschedule(moved, to: slot)
             throw CheckFailed(description: "Unrelated account moved the session")
         } catch BookingServiceIssue.denied {}
+
+        let baseOffer = try await coach.coach(id: uid)
+        let oldOffer = try await coach.saveOffer(baseOffer, headline: "Replay timing", hourlyFils: 8250)
+        let quoteStart = start.addingTimeInterval(6 * 3600)
+        try await coach.publish(start: quoteStart, minutes: 45)
+        let quoteSlot = FirebaseBookingService.Opening(id: String(Int(quoteStart.timeIntervalSince1970)), start: quoteStart, minutes: 45)
+        let displayed = try await player.coaches().first { $0.id == uid }
+        try check(displayed?.headline == "Replay timing" && displayed?.hourlyFils == 8250,
+                  "A verified coach’s offer and BD rate appear in the player's marketplace")
+        let latestOffer = try await coach.saveOffer(oldOffer, headline: "Replay and decision review", hourlyFils: 9000)
+        do {
+            _ = try await player.reserve(requestID: UUID(), coachUID: uid, slotID: quoteSlot.id, start: quoteStart,
+                                         minutes: 45, focus: "Pricing", hourlyFils: displayed?.hourlyFils)
+            throw CheckFailed(description: "A stale price was accepted")
+        } catch BookingServiceIssue.rateChanged {}
+        let current = try await player.coach(id: uid)
+        let priced = try await player.reserve(requestID: UUID(), coachUID: uid, slotID: quoteSlot.id, start: quoteStart,
+                                             minutes: 45, focus: "Pricing", hourlyFils: current.hourlyFils).booking
+        try check(priced.priceFils == 6750 && priced.hourlyFils == 9000, "Both parties have an agreed 45-minute BD 6.750 quote")
+        _ = try await coach.saveOffer(latestOffer, headline: "Replay and decision review", hourlyFils: 12000)
+        let retainedPrice = try await coach.booking(id: priced.id)
+        try check(retainedPrice.priceFils == 6750 && retainedPrice.hourlyFils == 9000, "Later offer changes preserve an existing booking price")
+        let shortStart = quoteStart.addingTimeInterval(7200)
+        try await coach.publish(start: shortStart, minutes: 30)
+        let shorter = FirebaseBookingService.Opening(id: String(Int(shortStart.timeIntervalSince1970)), start: shortStart, minutes: 30)
+        let adjusted = try await player.reschedule(priced, to: shorter)
+        try check(adjusted.priceFils == 4500 && adjusted.hourlyFils == 9000,
+                  "Rescheduling to 30 minutes uses the agreed hourly rate on the same receipt")
     }
 }

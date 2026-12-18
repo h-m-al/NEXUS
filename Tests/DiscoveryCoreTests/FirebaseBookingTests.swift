@@ -4,6 +4,16 @@ import Testing
 
 @Suite @MainActor
 struct FirebaseBookingTests {
+    @Test func ratesUseWholeFilsAndProrateWithoutFloatingPointRounding() {
+        #expect(FirebaseBookingService.rateFils("8.250") == 8250)
+        #expect(FirebaseBookingService.rateFils("٨٫٢٥") == 8250)
+        #expect(FirebaseBookingService.rateFils("0") == 0)
+        for bad in ["", "-1", "2.0001", "1,2.3", "too much"] {
+            #expect(FirebaseBookingService.rateFils(bad) == nil)
+        }
+        #expect(FirebaseBookingService.quote(hourlyFils: 8250, minutes: 45) == 6187)
+    }
+
     @Test func dayBoundaryAndMilestonesUseRealSessionIDsAndCompletedCoachMinutes() throws {
         func booking(_ id: String, coach: String = "coach-a", status: String = "completed") -> ConnectedBooking {
             ConnectedBooking(id: id, coachUID: coach, playerUID: "player", slotID: "slot", startEpoch: 1_900_000_800,

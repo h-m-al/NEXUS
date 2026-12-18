@@ -16,6 +16,8 @@ nonisolated struct ConnectedBooking: Identifiable, Equatable, Sendable {
     var version: String? = nil
     var previousStart: Int? = nil
     var previousMinutes: Int? = nil
+    var hourlyFils: Int? = nil
+    var priceFils: Int? = nil
 
     var start: Date { Date(timeIntervalSince1970: Double(startEpoch)) }
     var end: Date { start.addingTimeInterval(Double(minutes) * 60) }
@@ -40,11 +42,12 @@ nonisolated struct BookingReservationOutcome: Equatable, Sendable {
 }
 
 nonisolated enum BookingServiceIssue: LocalizedError, Equatable {
-    case invalidInput(String), denied, slotUnavailable, requestConflict, missing, unavailable, invalidResponse
+    case invalidInput(String), denied, rateChanged, slotUnavailable, requestConflict, missing, unavailable, invalidResponse
     var errorDescription: String? {
         switch self {
         case .invalidInput(let message): message
         case .denied: "This account cannot perform that booking action."
+        case .rateChanged: "The coaching offer changed. Review the current price and confirm again."
         case .slotUnavailable: "That coaching slot was just taken. Choose another open time."
         case .requestConflict: "This request identifier was already used with different booking details."
         case .missing: "No booking record was found."
@@ -60,7 +63,7 @@ struct FirebaseBookingService {
     private var configuration: FirebaseConfiguration { account.configuration }
     private var documentPrefix: String { configuration.databaseName + "/documents/" }
 
-    func reserve(requestID: UUID, coachUID: String, slotID: String, start: Date, minutes: Int, focus: String) async throws -> BookingReservationOutcome {
+    func reserve(requestID: UUID, coachUID: String, slotID: String, start: Date, minutes: Int, focus: String, hourlyFils: Int? = nil) async throws -> BookingReservationOutcome {
         guard let playerUID = account.identity?.userID else { throw IdentityIssue.signInAgain }
         let trimmedFocus = focus.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedSlot = slotID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -79,11 +82,14 @@ struct FirebaseBookingService {
               seconds.truncatingRemainder(dividingBy: 900) == 0 else {
             throw BookingServiceIssue.invalidInput("Choose a 15-minute start time and a 30, 45 or 60 minute duration.")
         }
+        if let hourlyFils, Self.quote(hourlyFils: hourlyFils, minutes: minutes) == nil {
+            throw BookingServiceIssue.invalidInput("Choose a valid coaching offer.")
+        }
         let startEpoch = Int(seconds)
         let id = requestID.uuidString
         let writes = reservationWrites(
             requestID: id, coachUID: coachUID, playerUID: playerUID,
-            slotID: trimmedSlot, startEpoch: startEpoch, minutes: minutes, focus: trimmedFocus
+            slotID: trimmedSlot, startEpoch: startEpoch, minutes: minutes, focus: trimmedFocus, hourlyFils: hourlyFils
         )
         do {
             try await commit(writes)
@@ -92,9 +98,12 @@ struct FirebaseBookingService {
         } catch let issue as BookingServiceIssue where issue == .slotUnavailable || issue == .denied {
             if let existing = try? await booking(id: id), existing.playerUID == playerUID {
                 let matches = existing.coachUID == coachUID && existing.slotID == trimmedSlot
-                    && existing.startEpoch == startEpoch && existing.minutes == minutes && existing.focus == trimmedFocus
+                    && existing.startEpoch == startEpoch && existing.minutes == minutes && existing.focus == trimmedFocus && existing.hourlyFils == hourlyFils
                 if matches { return BookingReservationOutcome(booking: existing, replayed: true) }
                 throw BookingServiceIssue.requestConflict
+            }
+            if issue == .denied, let listing = try? await coach(id: coachUID), listing.hourlyFils != hourlyFils {
+                throw BookingServiceIssue.rateChanged
             }
             if issue == .denied, let available = try? await openings(coach: coachUID),
                !available.contains(where: { $0.id == trimmedSlot }) { throw BookingServiceIssue.slotUnavailable }
@@ -106,6 +115,9 @@ struct FirebaseBookingService {
         let id: String
         let name: String
         let game: String
+        var headline: String? = nil
+        var hourlyFils: Int? = nil
+        var version: String? = nil
     }
     struct Opening: Identifiable, Equatable {
         let id: String
@@ -125,12 +137,60 @@ struct FirebaseBookingService {
     }
 
     func coaches() async throws -> [Coach] {
-        try await documents(collection: "coachDirectory", field: "published", value: ["booleanValue": true]).map { doc in
-            guard let name = doc.fields["displayName"]?.stringValue, let game = doc.fields["game"]?.stringValue else {
-                throw BookingServiceIssue.invalidResponse
-            }
-            return Coach(id: doc.id, name: name, game: game)
-        }.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
+        try await documents(collection: "coachDirectory", field: "published", value: ["booleanValue": true])
+            .map(parseCoach).sorted { ($0.name, $0.id) < ($1.name, $1.id) }
+    }
+
+    private func parseCoach(_ doc: WireDocument) throws -> Coach {
+        guard let name = doc.fields["displayName"]?.stringValue, let game = doc.fields["game"]?.stringValue else {
+            throw BookingServiceIssue.invalidResponse
+        }
+        return Coach(id: doc.id, name: name, game: game, headline: doc.fields["headline"]?.stringValue,
+                     hourlyFils: doc.fields["hourlyFils"]?.integerValue.flatMap(Int.init), version: doc.updateTime)
+    }
+
+    func coach(id: String) async throws -> Coach {
+        guard FirebaseIdentityService.validUID(id) else { throw BookingServiceIssue.invalidResponse }
+        let data = try await send(URLRequest(url: configuration.firestoreURL.appendingPathComponent("coachDirectory/" + id)))
+        return try parseCoach(decode(WireDocument.self, data: data))
+    }
+
+    static func quote(hourlyFils: Int, minutes: Int) -> Int? {
+        guard (0...1_000_000_000).contains(hourlyFils), [30, 45, 60].contains(minutes) else { return nil }
+        return hourlyFils * minutes / 60
+    }
+
+    static func rateFils(_ input: String) -> Int? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = text.components(separatedBy: CharacterSet(charactersIn: ".,٫"))
+        func digits(_ text: String) -> String? {
+            let values = text.compactMap(\.wholeNumberValue)
+            guard values.count == text.count, values.allSatisfy({ (0...9).contains($0) }) else { return nil }
+            return values.map(String.init).joined()
+        }
+        guard (1...2).contains(parts.count), (1...7).contains(parts[0].count), let whole = digits(parts[0]).flatMap(Int.init),
+              parts.count == 1 || (1...3).contains(parts[1].count) else { return nil }
+        let fraction = parts.count == 2 ? parts[1] : ""
+        guard let decimals = digits(fraction), let fils = Int(decimals + String(repeating: "0", count: 3 - decimals.count)) else { return nil }
+        let total = whole * 1000 + fils
+        return total <= 1_000_000_000 ? total : nil
+    }
+
+    func saveOffer(_ original: Coach, headline: String, hourlyFils: Int) async throws -> Coach {
+        guard let actor = account.identity, actor.isCoach, actor.userID == original.id else { throw BookingServiceIssue.denied }
+        let text = headline.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let version = original.version, (1...160).contains(text.unicodeScalars.count), !text.contains(where: \.isNewline),
+              Self.quote(hourlyFils: hourlyFils, minutes: 60) != nil else {
+            throw BookingServiceIssue.invalidInput("Enter one line describing your offer and a valid BD hourly rate.")
+        }
+        do {
+            try await commit([["update": ["name": documentPrefix + "coachDirectory/" + actor.userID,
+                                          "fields": ["headline": ["stringValue": text], "hourlyFils": ["integerValue": String(hourlyFils)]]],
+                               "updateMask": ["fieldPaths": ["headline", "hourlyFils"]], "currentDocument": ["updateTime": version]]])
+        } catch BookingServiceIssue.slotUnavailable {
+            throw BookingServiceIssue.invalidInput("This offer changed. Close it and refresh before editing again.")
+        }
+        return try await coach(id: actor.userID)
     }
 
     func openings(coach: String, replacing booking: ConnectedBooking? = nil) async throws -> [Opening] {
@@ -261,10 +321,13 @@ struct FirebaseBookingService {
             throw BookingServiceIssue.invalidInput("Choose a different future opening for this session.")
         }
         let status = actor.userID == expected.coachUID ? "confirmed" : "requested"
-        let fields = ["slotID": ["stringValue": opening.id], "startEpoch": ["integerValue": String(start)],
+        var fields = ["slotID": ["stringValue": opening.id], "startEpoch": ["integerValue": String(start)],
                       "minutes": ["integerValue": String(opening.minutes)], "status": ["stringValue": status],
                       "previousStart": ["integerValue": String(expected.startEpoch)],
                       "previousMinutes": ["integerValue": String(expected.minutes)]]
+        if let rate = expected.hourlyFils, let price = Self.quote(hourlyFils: rate, minutes: opening.minutes) {
+            fields["priceFils"] = ["integerValue": String(price)]
+        }
         var writes: [[String: Any]] = [["update": ["name": documentPrefix + "bookings/" + expected.id, "fields": fields],
                                         "updateMask": ["fieldPaths": Array(fields.keys)],
                                         "currentDocument": ["updateTime": version],
@@ -355,8 +418,8 @@ struct FirebaseBookingService {
     }
 
     private func reservationWrites(requestID: String, coachUID: String, playerUID: String,
-                                   slotID: String, startEpoch: Int, minutes: Int, focus: String) -> [[String: Any]] {
-        let bookingFields: [String: Any] = [
+                                   slotID: String, startEpoch: Int, minutes: Int, focus: String, hourlyFils: Int?) -> [[String: Any]] {
+        var bookingFields: [String: Any] = [
             "requestID": ["stringValue": requestID],
             "coachUID": ["stringValue": coachUID],
             "playerUID": ["stringValue": playerUID],
@@ -366,6 +429,10 @@ struct FirebaseBookingService {
             "focus": ["stringValue": focus],
             "status": ["stringValue": "requested"]
         ]
+        if let hourlyFils, let price = Self.quote(hourlyFils: hourlyFils, minutes: minutes) {
+            bookingFields["hourlyFils"] = ["integerValue": String(hourlyFils)]
+            bookingFields["priceFils"] = ["integerValue": String(price)]
+        }
         var ops: [[String: Any]] = [createOp(path: "bookings/\(requestID)", fields: bookingFields)]
         ops.append(markOpening(coach: coachUID, slot: slotID, available: false))
         ops += holdQuarters(id: requestID, coachUID: coachUID, playerUID: playerUID, startEpoch: startEpoch,
@@ -460,6 +527,8 @@ struct FirebaseBookingService {
         return ConnectedBooking(id: expectedID, coachUID: coachUID, playerUID: playerUID, slotID: slotID,
                                 startEpoch: startEpoch, minutes: minutes, focus: focus, status: status, createdAt: createdAt, version: doc.updateTime,
                                 previousStart: doc.fields["previousStart"]?.integerValue.flatMap(Int.init),
-                                previousMinutes: doc.fields["previousMinutes"]?.integerValue.flatMap(Int.init))
+                                previousMinutes: doc.fields["previousMinutes"]?.integerValue.flatMap(Int.init),
+                                hourlyFils: doc.fields["hourlyFils"]?.integerValue.flatMap(Int.init),
+                                priceFils: doc.fields["priceFils"]?.integerValue.flatMap(Int.init))
     }
 }

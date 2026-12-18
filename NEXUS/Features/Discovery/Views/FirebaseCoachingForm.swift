@@ -23,6 +23,7 @@ struct FirebaseCoachingForm: View {
     @State private var cancelBooking: ConnectedBooking?
     @State private var detailBooking: ConnectedBooking?
     @State private var moving: ConnectedBooking?
+    @State private var editingOffer: FirebaseBookingService.Coach?
     @State private var loaded = false
     @Environment(\.calendar) private var calendar
     @State private var period = Period.all
@@ -61,6 +62,9 @@ struct FirebaseCoachingForm: View {
                 moving = nil
             }
         }
+        .sheet(item: $editingOffer, onDismiss: { refresh() }) { listing in
+            CoachingOfferEditor(service: model.bookings, original: listing)
+        }
         .onAppear { refresh() }
         .onChange(of: page) { _, _ in
             loaded = false; sessions = []; openings = []; coach = nil; resetRequest(); refresh()
@@ -71,6 +75,20 @@ struct FirebaseCoachingForm: View {
         } else {
             if page == .desk { availability }
             if page == .desk && loaded {
+                Section("Studio overview") {
+                    let pending = sessions.filter { $0.status == "requested" && $0.start > .now }
+                    let coming = sessions.filter { $0.status == "confirmed" && $0.end > .now }
+                    LabeledContent("Requests awaiting confirmation", value: String(pending.count))
+                    LabeledContent("Upcoming confirmed sessions", value: String(coming.count))
+                    let earned = sessions.filter { $0.status == "completed" }.compactMap(\.priceFils)
+                    if !earned.isEmpty {
+                        LabeledContent("Completed session value", value: CoachingListing.amount(earned.reduce(0, +)))
+                            .accessibilityHint("Total agreed price of completed sessions.")
+                    }
+                    if let listing = coaches.first(where: { $0.id == account.userID }) {
+                        Button(listing.headline == nil ? "Publish coaching offer" : "Edit coaching offer") { editingOffer = listing }
+                    }
+                }
                 Section("Achievements") {
                     let durations = ConnectedBooking.completedMinutes(for: account.userID, sessions: sessions)
                     ForEach(CoachingMilestone.progress(completedMinutes: durations)) { badge in
@@ -105,6 +123,8 @@ struct FirebaseCoachingForm: View {
         if let coach {
             Section(coach.name) {
                 Label(coach.game, systemImage: "gamecontroller")
+                if let headline = coach.headline { Text(headline) }
+                Text(coach.hourlyFils.map { CoachingListing.amount($0) + " / hour" } ?? "Hourly rate not listed").foregroundStyle(NexusTheme.secondary)
                 Button("Back to coaches") {
                     self.coach = nil; openings = []; resetRequest(); refresh()
                 }
@@ -123,6 +143,9 @@ struct FirebaseCoachingForm: View {
             if let opening = draft.opening {
                 Section("Training focus") {
                     TextField("What would you like to practise?", text: $draft.focus, axis: .vertical)
+                    if let rate = coach.hourlyFils, let price = FirebaseBookingService.quote(hourlyFils: rate, minutes: opening.minutes) {
+                        LabeledContent("Session price", value: CoachingListing.amount(price))
+                    }
                     Button("Confirm booking") { confirming = true }
                         .disabled(draft.focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.focus.unicodeScalars.count > 160)
                 }
@@ -131,7 +154,11 @@ struct FirebaseCoachingForm: View {
                         model.perform {
                             do {
                                 _ = try await model.bookings.reserve(requestID: draft.requestID, coachUID: coach.id,
-                                    slotID: opening.id, start: opening.start, minutes: opening.minutes, focus: draft.focus)
+                                    slotID: opening.id, start: opening.start, minutes: opening.minutes, focus: draft.focus, hourlyFils: coach.hourlyFils)
+                            } catch BookingServiceIssue.rateChanged {
+                                self.coach = try await model.bookings.coach(id: coach.id)
+                                availabilityNotice = BookingServiceIssue.rateChanged.localizedDescription
+                                return nil
                             } catch BookingServiceIssue.slotUnavailable {
                                 draft.opening = nil
                                 openings = []
@@ -159,6 +186,8 @@ struct FirebaseCoachingForm: View {
                         VStack(alignment: .leading) {
                             Label(item.name, systemImage: "checkmark.seal")
                             Text(item.game).font(.subheadline).foregroundStyle(.secondary)
+                            if let headline = item.headline { Text(headline).font(.subheadline) }
+                            if let rate = item.hourlyFils { Text(CoachingListing.amount(rate) + " / hour").font(.caption.monospacedDigit()) }
                             ForEach(preferences.matching.match(game: item.game).reasons, id: \.self) { reason in
                                 Text(reason).font(.caption).foregroundStyle(NexusTheme.accent)
                             }
@@ -205,6 +234,7 @@ struct FirebaseCoachingForm: View {
         let other = page == .desk ? booking.playerUID : booking.coachUID
         return VStack(alignment: .leading, spacing: 6) {
             Text(booking.focus).font(.headline)
+            if let price = booking.priceFils { LabeledContent("Session price", value: CoachingListing.amount(price)) }
             Text(date, format: .dateTime.weekday(.abbreviated).month().day())
             Text(CoachingDates.windowLabel(start: date, end: booking.end, calendar: calendar))
             Text(page == .desk ? "Player " + other : "Coach " + (coaches.first { $0.id == other }?.name ?? other))
@@ -311,6 +341,9 @@ private struct RescheduleSessionForm: View {
                 if let notice { Text(notice).foregroundStyle(NexusTheme.danger) }
                 if let selection {
                     Section {
+                        if let rate = booking.hourlyFils, let price = FirebaseBookingService.quote(hourlyFils: rate, minutes: selection.minutes) {
+                            LabeledContent("New session price", value: CoachingListing.amount(price))
+                        }
                         Button("Move session") { Task { await save(selection) } }.buttonStyle(.borderedProminent)
                     } footer: {
                         Text(service.account.identity?.userID == booking.playerUID
@@ -351,5 +384,51 @@ private struct RescheduleSessionForm: View {
             await load()
         }
         busy = false
+    }
+}
+
+@MainActor
+private struct CoachingOfferEditor: View {
+    let service: FirebaseBookingService
+    let original: FirebaseBookingService.Coach
+    @Environment(\.dismiss) private var dismiss
+    @State private var headline: String
+    @State private var amount: String
+    @State private var busy = false
+    @State private var notice: String?
+
+    init(service: FirebaseBookingService, original: FirebaseBookingService.Coach) {
+        self.service = service
+        self.original = original
+        _headline = State(initialValue: original.headline ?? "")
+        _amount = State(initialValue: original.hourlyFils.map { String(CoachingListing.amount($0).dropFirst(3)) } ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Public coaching offer") {
+                    TextField("What players can practise", text: $headline)
+                    TextField("Hourly rate in BD", text: $amount).keyboardType(.decimalPad)
+                    if let rate = FirebaseBookingService.rateFils(amount), let price = FirebaseBookingService.quote(hourlyFils: rate, minutes: 45) {
+                        LabeledContent("45-minute session", value: CoachingListing.amount(price))
+                    }
+                }
+                if let notice { Text(notice).foregroundStyle(NexusTheme.danger) }
+                Button("Save offer") {
+                    guard let rate = FirebaseBookingService.rateFils(amount) else { return }
+                    busy = true
+                    Task {
+                        do { _ = try await service.saveOffer(original, headline: headline, hourlyFils: rate); dismiss() }
+                        catch { notice = error.localizedDescription }
+                        busy = false
+                    }
+                }.disabled(headline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || headline.unicodeScalars.count > 160
+                           || FirebaseBookingService.rateFils(amount) == nil)
+            }
+            .disabled(busy).interactiveDismissDisabled(busy)
+            .navigationTitle("Coaching offer").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(busy) } }
+        }
     }
 }
