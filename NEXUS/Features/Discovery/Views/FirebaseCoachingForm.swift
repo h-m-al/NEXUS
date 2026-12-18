@@ -98,7 +98,8 @@ struct FirebaseCoachingForm: View {
                 }
                 Section("Achievements") {
                     let durations = ConnectedBooking.completedMinutes(for: account.userID, sessions: sessions)
-                    ForEach(CoachingMilestone.progress(completedMinutes: durations)) { badge in
+                    let positiveReviews = sessions.filter { $0.status == "completed" && ($0.rating ?? 0) >= 4 }.count
+                    ForEach(CoachingMilestone.progress(completedMinutes: durations) + [CoachingMilestone.recommendation(positiveReviews: positiveReviews)]) { badge in
                         LabeledContent {
                             Text(badge.earned ? "Earned" : "\(badge.current) / \(badge.goal)")
                         } label: { Label(badge.title, systemImage: badge.symbol) }
@@ -130,6 +131,7 @@ struct FirebaseCoachingForm: View {
         if let coach {
             Section(coach.name) {
                 Label(coach.game, systemImage: "gamecontroller")
+                PublicCoachAchievements(account: model.account, uid: coach.id)
                 if let headline = coach.headline { Text(headline) }
                 Text(coach.hourlyFils.map { CoachingListing.amount($0) + " / hour" } ?? "Hourly rate not listed").foregroundStyle(NexusTheme.secondary)
                 Button("Back to coaches") {

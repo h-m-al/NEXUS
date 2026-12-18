@@ -21,6 +21,9 @@ struct ConnectedPracticeSessionDetails: View {
                         LabeledContent("Status", value: booking.status.capitalized)
                     }
                     ConnectedPracticePlanSection(account: model.account, booking: booking, changing: $changingPlan)
+                    if booking.status == "completed" {
+                        SessionFeedbackSection(service: model.bookings, booking: booking) { self.booking = $0 }
+                    }
                 } else if let issue {
                     Text(issue).foregroundStyle(NexusTheme.danger)
                 } else {
@@ -49,6 +52,46 @@ struct ConnectedPracticeSessionDetails: View {
                 }
             }
         }
+    }
+}
+
+@MainActor
+private struct SessionFeedbackSection: View {
+    let service: FirebaseBookingService
+    let booking: ConnectedBooking
+    let saved: (ConnectedBooking) -> Void
+    @State private var stars = 0
+    @State private var note = ""
+    @State private var busy = false
+    @State private var issue: String?
+
+    var body: some View {
+        Section {
+            if let rating = booking.rating {
+                Label("\(rating) / 5 stars", systemImage: "star.fill")
+                if let feedback = booking.feedback, !feedback.isEmpty { Text(feedback) }
+            } else if service.account.identity?.userID == booking.playerUID {
+                Picker("Rating", selection: $stars) {
+                    Text("Choose").tag(0)
+                    ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
+                }
+                TextField("Private feedback for your coach (optional)", text: $note, axis: .vertical)
+                Button("Submit rating") {
+                    busy = true
+                    Task {
+                        do { saved(try await service.rate(booking, stars: stars, feedback: note)) }
+                        catch { issue = error.localizedDescription }
+                        busy = false
+                    }
+                }.disabled(stars == 0 || note.unicodeScalars.count > 300)
+                if let issue { Text(issue).foregroundStyle(NexusTheme.danger) }
+            } else { Text("The player has not rated this session.").foregroundStyle(.secondary) }
+        } header: { Text("Player feedback") } footer: {
+            if booking.rating == nil && service.account.identity?.userID == booking.playerUID {
+                Text("Your stars contribute to your coach’s public rating. Your written feedback is visible only to you and the coach.")
+            }
+        }
+        .disabled(busy)
     }
 }
 

@@ -1,0 +1,38 @@
+import SwiftUI
+
+@MainActor
+struct PublicCoachAchievements: View {
+    let account: FirebaseIdentityService
+    let uid: String
+    @State private var progress: FirebaseBookingService.PublicProgress?
+    @State private var issue: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let progress {
+                if progress.reviews > 0 {
+                    LabeledContent("Player rating") {
+                        Text("\(Double(progress.stars) / Double(progress.reviews), specifier: "%.1f") / 5 · \(progress.reviews) reviews")
+                    }
+                }
+                let badges = CoachingMilestone.progress(count: progress.completed, minutes: progress.minutes)
+                    + [CoachingMilestone.recommendation(positiveReviews: progress.recommended)]
+                ForEach(badges.filter(\.earned)) { badge in
+                    Label(badge.title, systemImage: badge.symbol).accessibilityHint(badge.detail)
+                }
+                if badges.allSatisfy({ !$0.earned }) { Text("No earned coaching badges yet.").foregroundStyle(.secondary) }
+            } else if let issue { Text(issue).foregroundStyle(.secondary) }
+        }
+        .task(id: uid) {
+            progress = nil; issue = nil
+            do {
+                let saved = try await FirebaseBookingService(account: account).publicProgress(coach: uid)
+                try Task.checkCancellation()
+                progress = saved
+            } catch BookingServiceIssue.denied {
+                // Ordinary player profiles have no public coach listing.
+            } catch is CancellationError { }
+            catch { if !Task.isCancelled { issue = error.localizedDescription } }
+        }
+    }
+}

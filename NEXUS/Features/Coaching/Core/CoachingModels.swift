@@ -126,12 +126,21 @@ nonisolated struct CoachingMilestone: Identifiable {
     }
 
     static func progress(completedMinutes: [Int]) -> [Self] {
-        let minutes = completedMinutes.reduce(0, +)
+        progress(count: completedMinutes.count, minutes: completedMinutes.reduce(0, +))
+    }
+
+    static func recommendation(positiveReviews: Int) -> Self {
+        Self(id: "recommended", title: "Player recommended", category: "Player feedback",
+             detail: "Receive four or five stars from three completed coaching sessions.", symbol: "star.circle",
+             current: positiveReviews, goal: 3)
+    }
+
+    static func progress(count: Int, minutes: Int) -> [Self] {
         return [
             Self(id: "first", title: "First whistle", category: "Practice", detail: "Complete your first coaching session.", symbol: "whistle",
-                 current: completedMinutes.count, goal: 1),
+                 current: count, goal: 1),
             Self(id: "lessons", title: "Repeatable results", category: "Consistency", detail: "Complete five sessions.", symbol: "repeat",
-                 current: completedMinutes.count, goal: 5),
+                 current: count, goal: 5),
             Self(id: "hours", title: "Time on task", category: "Experience", detail: "Coach for 180 minutes across completed sessions.", symbol: "clock",
                  current: minutes, goal: 180)
         ]

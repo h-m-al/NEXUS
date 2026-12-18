@@ -18,6 +18,8 @@ nonisolated struct ConnectedBooking: Identifiable, Equatable, Sendable {
     var previousMinutes: Int? = nil
     var hourlyFils: Int? = nil
     var priceFils: Int? = nil
+    var rating: Int? = nil
+    var feedback: String? = nil
 
     var start: Date { Date(timeIntervalSince1970: Double(startEpoch)) }
     var end: Date { start.addingTimeInterval(Double(minutes) * 60) }
@@ -290,6 +292,48 @@ struct FirebaseBookingService {
             .sorted { ($0.startEpoch, $0.id) < ($1.startEpoch, $1.id) }
     }
 
+    struct PublicProgress: Equatable {
+        var completed = 0
+        var minutes = 0
+        var reviews = 0
+        var stars = 0
+        var recommended = 0
+    }
+
+    func publicProgress(coach: String) async throws -> PublicProgress {
+        guard FirebaseIdentityService.validUID(coach) else { throw BookingServiceIssue.invalidResponse }
+        let url = configuration.firestoreURL.appendingPathComponent("coachDirectory/\(coach)/achievements/summary")
+        do {
+            let doc = try decode(WireDocument.self, data: await send(URLRequest(url: url)))
+            func count(_ key: String) throws -> Int {
+                guard let raw = doc.fields[key]?.integerValue, let value = Int(raw), value >= 0 else { throw BookingServiceIssue.invalidResponse }
+                return value
+            }
+            return try PublicProgress(completed: count("completed"), minutes: count("minutes"), reviews: count("reviews"),
+                                      stars: count("stars"), recommended: count("recommended"))
+        } catch BookingServiceIssue.missing { return PublicProgress() }
+    }
+
+    func rate(_ receipt: ConnectedBooking, stars: Int, feedback: String) async throws -> ConnectedBooking {
+        guard let uid = account.identity?.userID, uid == receipt.playerUID, receipt.status == "completed" else {
+            throw BookingServiceIssue.denied
+        }
+        let note = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...5).contains(stars), note.unicodeScalars.count <= 300 else {
+            throw BookingServiceIssue.invalidInput("Choose 1–5 stars and keep feedback within 300 characters.")
+        }
+        let fields = ["rating": ["integerValue": String(stars)], "feedback": ["stringValue": note]]
+        do {
+            try await commit([["update": ["name": documentPrefix + "bookings/" + receipt.id, "fields": fields],
+                               "updateMask": ["fieldPaths": Array(fields.keys)], "currentDocument": ["exists": true],
+                               "updateTransforms": [["fieldPath": "ratedAt", "setToServerValue": "REQUEST_TIME"]]]])
+        } catch {
+            if let saved = try? await booking(id: receipt.id), saved.rating == stars, saved.feedback == note { return saved }
+            throw error
+        }
+        return try await booking(id: receipt.id)
+    }
+
     enum Action: String { case confirm = "confirmed", decline = "declined", cancel = "cancelled", complete = "completed" }
 
     func change(_ booking: ConnectedBooking, to action: Action) async throws -> ConnectedBooking {
@@ -551,6 +595,7 @@ struct FirebaseBookingService {
                                 previousStart: doc.fields["previousStart"]?.integerValue.flatMap(Int.init),
                                 previousMinutes: doc.fields["previousMinutes"]?.integerValue.flatMap(Int.init),
                                 hourlyFils: doc.fields["hourlyFils"]?.integerValue.flatMap(Int.init),
-                                priceFils: doc.fields["priceFils"]?.integerValue.flatMap(Int.init))
+                                priceFils: doc.fields["priceFils"]?.integerValue.flatMap(Int.init),
+                                rating: doc.fields["rating"]?.integerValue.flatMap(Int.init), feedback: doc.fields["feedback"]?.stringValue)
     }
 }

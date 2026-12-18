@@ -47,6 +47,7 @@ struct FirebaseGamerProfileForm: View {
             } else if let preferences {
                 if let saved {
                     GamerCardSummary(card: saved.card)
+                    if model.account.identity?.isCoach == true { PublicCoachAchievements(account: model.account, uid: uid) }
                     Label(preferences.discoverable ? "Shared with players who have your ID" : "Only you can see this profile",
                           systemImage: preferences.discoverable ? "person.2" : "lock")
                 }
@@ -83,6 +84,7 @@ struct FirebaseGamerProfileForm: View {
             }.disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if let found, let id = foundUID {
                 GamerCardSummary(card: found.card)
+                PublicCoachAchievements(account: model.account, uid: id)
                 if id != uid { Button("Message player", systemImage: "bubble.left") { openMessages(id) } }
             }
         }

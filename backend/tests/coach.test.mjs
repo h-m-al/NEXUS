@@ -5,6 +5,8 @@ import { application, checkEnvironment, decision, list, read, signIn, submit, us
 import { adminRequest, documentsURL } from '../tools/local-authority.mjs'
 import { fulfillDemoCoach } from '../tools/fulfill-demo-coach.mjs'
 import { fulfillApprovedCoaches } from '../tools/coach-fulfillment-worker.mjs'
+import { verifiedCoach } from './booking-fixture.mjs'
+import { updateCoachProgress } from '../tools/coach-progress.mjs'
 import { grantDemoReviewer } from '../tools/grant-demo-reviewer.mjs'
 
 let reviewer
@@ -87,4 +89,37 @@ test('automatic worker keeps concurrent reviewer grants, ignores pending applica
   await fulfillApprovedCoaches()
   assert.equal((await read('coachDirectory/' + approved.uid, approved)).body.updateTime, listing.body.updateTime)
   assert.equal((await read(source, approved)).body.updateTime, after.body.updateTime)
+})
+
+test('completed-session feedback is private while verified coach achievements expose only aggregate evidence', async () => {
+  const coach = await verifiedCoach(), player = await user(), observer = await user()
+  const summary = 'coachDirectory/' + coach.uid + '/achievements/summary'
+  const approve = (actor, id, status) => write('bookings/' + id, actor, { status }, { mask: ['status'], timestamp: 'updatedAt' })
+  const rate = (actor, id, rating) => write('bookings/' + id, actor, { rating, feedback: 'Private tactical note.' },
+    { mask: ['rating', 'feedback'], timestamp: 'ratedAt' })
+  const startEpoch = Math.floor(Date.now() / 900000) * 900 - 40000
+  for (const [i, rating] of [5, 4, 5].entries()) {
+    const id = randomUUID(), path = 'bookings/' + id
+    assert.equal((await write(path, { token: 'owner' }, { requestID: id, playerUID: player.uid, coachUID: coach.uid,
+      startEpoch: startEpoch - i * 7200, slotID: String(startEpoch - i * 7200), minutes: 60,
+      status: 'confirmed', focus: 'Private replay' }, { timestamp: 'createdAt', exists: false })).status, 200)
+    assert.equal((await rate(player, id, rating)).status, 403)
+    assert.equal((await approve(coach, id, 'completed')).status, 200)
+    assert.equal((await rate(observer, id, rating)).status, 403)
+    assert.equal((await rate(coach, id, rating)).status, 403)
+    assert.equal((await rate(player, id, 6)).status, 403)
+    assert.equal((await rate(player, id, rating)).status, 200)
+    assert.equal((await rate(player, id, 1)).status, 403)
+    assert.equal((await read(path, observer)).status, 403)
+    assert.equal((await read(path, coach)).body.fields.feedback.stringValue, 'Private tactical note.')
+  }
+  assert.equal((await write(summary, coach, { completed: 100 })).status, 403)
+  await updateCoachProgress()
+  const result = await read(summary, observer)
+  assert.equal(result.status, 200)
+  assert.deepEqual(Object.fromEntries(Object.entries(result.body.fields).map(([key, value]) => [key, Number(value.integerValue)])),
+    { completed: 3, minutes: 180, reviews: 3, stars: 14, recommended: 3 })
+  await updateCoachProgress()
+  assert.equal((await read(summary, observer)).body.updateTime, result.body.updateTime)
+  assert.equal((await read(summary)).status, 403)
 })

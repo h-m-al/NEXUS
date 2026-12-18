@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { adminRequest, documentsPath, documentsURL } from './local-authority.mjs'
+import { updateCoachProgress } from './coach-progress.mjs'
 import { fulfillDemoCoach } from './fulfill-demo-coach.mjs'
 
 const prefix = documentsPath + '/coachApplications/'
@@ -39,9 +40,14 @@ export async function fulfillApprovedCoaches({ signal, onError = () => {} } = {}
 export function startCoachFulfillmentWorker({ intervalMs = 2000, onError = error => console.error(error.message) } = {}) {
   const stopping = new AbortController()
   const { signal } = stopping
+  let nextProgressCheck = 0
   const task = (async () => {
     while (!signal.aborted) {
       try { await fulfillApprovedCoaches({ signal, onError }) } catch (error) { onError(error) }
+      if (!signal.aborted && Date.now() >= nextProgressCheck) {
+        try { await updateCoachProgress({ signal }) } catch (error) { onError(error) }
+        nextProgressCheck = Date.now() + 15000
+      }
       try { await delay(intervalMs, undefined, { signal }) } catch (error) { if (!signal.aborted) throw error }
     }
   })()

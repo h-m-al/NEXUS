@@ -32,6 +32,11 @@ struct FirebaseBookingSmoke {
                   "The player sees the coach complete an elapsed session")
         try check(ConnectedBooking.completedMinutes(for: uid, sessions: freshSessions) == [45],
                   "Replaying completion counts once toward coaching achievements")
+        let review = try await player.rate(completed, stars: 5, feedback: "The recovery drill helped.")
+        let repeatedReview = try await player.rate(completed, stars: 5, feedback: "The recovery drill helped.")
+        let coachFeedback = try await coach.booking(id: completed.id)
+        try check(review == repeatedReview && coachFeedback.rating == 5 && coachFeedback.feedback == review.feedback,
+                  "A player rates a completed session once and the coach receives the private feedback")
         let start = Date(timeIntervalSince1970: ceil(Date.now.addingTimeInterval(86400).timeIntervalSince1970 / 900) * 900)
         try await coach.publish(start: start, minutes: 60)
         try check(try await player.coaches().contains { $0.id == uid }, "Player finds the approved coach in the marketplace")

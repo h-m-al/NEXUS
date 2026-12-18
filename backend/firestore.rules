@@ -423,6 +423,9 @@ service cloud.firestore {
           && textWithin(request.resource.data.headline, 160) && request.resource.data.headline.matches('[^\\r\\n]+')
           && request.resource.data.hourlyFils is int && request.resource.data.hourlyFils >= 0
           && request.resource.data.hourlyFils <= 1000000000;
+      match /achievements/summary {
+        allow get: if signedIn() && publishedCoach(id);
+      }
       match /occupied/{quarter} {
         function covers(start, target) {
           let path = /databases/$(database)/documents/coachDirectory/$(id)/openings/$(string(start));
@@ -480,7 +483,15 @@ service cloud.firestore {
     // Coaching bookings are created only atomically alongside canonical 15-minute participant locks.
     match /bookings/{id} {
       allow get, list: if participant(resource.data);
-      allow update: if bookingChange(id) || moveStart(id) || moveRelease();
+      function playerReview() {
+        let old = resource.data;
+        let next = request.resource.data;
+        return isOwner(old.playerUID) && old.status == 'completed' && !('rating' in old)
+            && next.diff(old).affectedKeys().hasOnly(['rating','feedback','ratedAt'])
+            && next.rating is int && next.rating >= 1 && next.rating <= 5
+            && next.feedback is string && next.feedback.size() <= 300 && next.ratedAt == request.time;
+      }
+      allow update: if bookingChange(id) || moveStart(id) || moveRelease() || playerReview();
       allow create: if signedIn() && isUUID(id)
           && request.resource.data.keys().hasAll(['requestID','coachUID','playerUID','slotID','startEpoch','minutes','focus','status','createdAt'])
           && request.resource.data.keys().hasOnly(['requestID','coachUID','playerUID','slotID','startEpoch','minutes','focus','status','createdAt','hourlyFils','priceFils'])
