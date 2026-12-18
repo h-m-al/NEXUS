@@ -6,10 +6,13 @@ struct FirebaseWorkspaceView: View {
     let demoSession: DemoSessionViewModel
     @State private var model: FirebaseWorkspaceModel
     @State private var action = FirebaseAccessForm.Action.login
+    @State private var checkedSavedSession = false
+    @State private var retrySavedSession = false
 
     init(configuration: FirebaseConfiguration, demoSession: DemoSessionViewModel) {
         self.demoSession = demoSession
-        _model = State(initialValue: FirebaseWorkspaceModel(account: FirebaseIdentityService(configuration: configuration)))
+        let account = FirebaseIdentityService(configuration: configuration, sessionStore: KeychainFirebaseSessionStore(configuration: configuration))
+        _model = State(initialValue: FirebaseWorkspaceModel(account: account))
     }
 
     private struct AccountScope: Hashable {
@@ -31,6 +34,7 @@ struct FirebaseWorkspaceView: View {
                             Text("Find your people. Make the next game count.").foregroundStyle(NexusTheme.secondary)
                             NexusBrandHeader().padding(.vertical, 4)
                         }
+                        if retrySavedSession { Button("Retry saved sign-in", action: restore) }
                         FirebaseAccessForm(model: model, action: $action)
                         Section {
                             NavigationLink("Explore the local demo") { DemoAccessView(model: demoSession) }
@@ -46,7 +50,29 @@ struct FirebaseWorkspaceView: View {
             }
         }
         .tint(NexusTheme.accent)
-        .onChange(of: model.identity?.userID) { _, uid in if uid == nil { action = .login } }
+        .task {
+            if !checkedSavedSession {
+                checkedSavedSession = true
+                restore()
+            }
+        }
+        .onChange(of: model.identity?.userID) { _, uid in
+            retrySavedSession = false
+            if uid == nil { action = .login }
+        }
+    }
+
+    private func restore() {
+        model.perform {
+            do {
+                _ = try await model.account.restoreSession()
+                retrySavedSession = false
+                return nil
+            } catch {
+                retrySavedSession = (error as? IdentityIssue) != .signInAgain
+                throw error
+            }
+        }
     }
 }
 

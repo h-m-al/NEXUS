@@ -63,6 +63,18 @@ nonisolated struct ExternalIdentity: Equatable, Sendable {
     }
 }
 
+nonisolated struct SavedFirebaseSession: Codable, Equatable {
+    let uid: String
+    let refreshToken: String
+}
+
+@MainActor
+protocol FirebaseSessionStore {
+    func load() throws -> SavedFirebaseSession?
+    func save(_ session: SavedFirebaseSession) throws
+    func clear()
+}
+
 @MainActor
 protocol AccountIdentityService {
     func signIn(email: String, password: String) async throws -> ExternalIdentity
@@ -97,6 +109,7 @@ nonisolated private final class NoRedirectDelegate: NSObject, URLSessionTaskDele
 final class FirebaseIdentityService: AccountIdentityService {
     typealias Transport = (URLRequest) async throws -> (Data, Int)
     let configuration: FirebaseConfiguration
+    private let sessionStore: (any FirebaseSessionStore)?
     private let transport: Transport
     private let now: () -> Date
     private var epoch = UUID()
@@ -107,11 +120,14 @@ final class FirebaseIdentityService: AccountIdentityService {
     private var expiresAt = Date.distantPast
     private(set) var identity: ExternalIdentity?
 
-    convenience init(configuration: FirebaseConfiguration = .emulator, transport: Transport? = nil) {
-        self.init(configuration: configuration, now: { Date() }, transport: transport)
+    convenience init(configuration: FirebaseConfiguration = .emulator, sessionStore: (any FirebaseSessionStore)? = nil,
+                     transport: Transport? = nil) {
+        self.init(configuration: configuration, now: { Date() }, sessionStore: sessionStore, transport: transport)
     }
 
-    init(configuration: FirebaseConfiguration, now: @escaping () -> Date, transport: Transport?) {
+    init(configuration: FirebaseConfiguration, now: @escaping () -> Date,
+         sessionStore: (any FirebaseSessionStore)? = nil, transport: Transport?) {
+        self.sessionStore = sessionStore
         self.configuration = configuration
         self.now = now
         if let transport {
@@ -143,7 +159,22 @@ final class FirebaseIdentityService: AccountIdentityService {
         _ = try await send("sendOobCode", body: ["requestType": "PASSWORD_RESET", "email": email], reset: true)
     }
 
+    @discardableResult
+    func restoreSession() async throws -> ExternalIdentity? {
+        if let identity { return identity }
+        guard let saved = try sessionStore?.load() else { return nil }
+        guard Self.validUID(saved.uid), !saved.refreshToken.isEmpty else {
+            signOut()
+            throw IdentityIssue.signInAgain
+        }
+        try await exchange(saved, expected: epoch)
+        return identity
+    }
+
     func signOut() {
+        // Signing out an older window must not erase a different account remembered by another window.
+        let remembered = try? sessionStore?.load()
+        if identity == nil || remembered == nil || remembered?.uid == identity?.userID { sessionStore?.clear() }
         epoch = UUID()
         renewal?.task.cancel()
         renewal = nil
@@ -299,6 +330,10 @@ final class FirebaseIdentityService: AccountIdentityService {
         guard let reply = try? JSONDecoder().decode(Reply.self, from: data),
               Self.validUID(reply.localId), !reply.idToken.isEmpty else { throw IdentityIssue.badResponse }
         let account = Self.identity(from: reply.idToken, userID: reply.localId)
+        if let sessionStore {
+            guard let refresh = reply.refreshToken, !refresh.isEmpty else { throw IdentityIssue.badResponse }
+            try sessionStore.save(SavedFirebaseSession(uid: reply.localId, refreshToken: refresh))
+        }
         identity = account
         token = reply.idToken
         refreshToken = reply.refreshToken
@@ -322,22 +357,30 @@ final class FirebaseIdentityService: AccountIdentityService {
 
     private func refresh(expected: UUID) async throws {
         guard let refreshToken, let identity else { signOut(); throw IdentityIssue.signInAgain }
+        try await exchange(SavedFirebaseSession(uid: identity.userID, refreshToken: refreshToken), expected: expected)
+    }
+
+    private func exchange(_ saved: SavedFirebaseSession, expected: UUID) async throws {
         var request = URLRequest(url: configuration.identityURL(method: "", refresh: true))
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        let encoded = refreshToken.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        let encoded = saved.refreshToken.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
         request.httpBody = Data("grant_type=refresh_token&refresh_token=\(encoded)".utf8)
         let (data,status) = try await execute(request)
         try check(expected)
+        // A separate scene may have signed out or selected another account during the exchange.
+        if let sessionStore, try sessionStore.load() != saved { throw CancellationError() }
         if status == 400 || status == 401 || status == 403 { signOut(); throw IdentityIssue.signInAgain }
         struct Reply: Decodable { let id_token: String; let refresh_token: String; let expires_in: String; let user_id: String }
         guard status == 200 else { throw IdentityIssue.unavailable }
         guard let response = try? JSONDecoder().decode(Reply.self, from: data),
-              response.user_id == identity.userID, !response.id_token.isEmpty, !response.refresh_token.isEmpty,
+              !response.id_token.isEmpty, !response.refresh_token.isEmpty,
               let ttl = TimeInterval(response.expires_in), ttl > 0 else { throw IdentityIssue.badResponse }
+        guard response.user_id == saved.uid else { signOut(); throw IdentityIssue.signInAgain }
+        try sessionStore?.save(SavedFirebaseSession(uid: saved.uid, refreshToken: response.refresh_token))
         self.token = response.id_token
         self.refreshToken = response.refresh_token
-        self.identity = Self.identity(from: response.id_token, userID: identity.userID)
+        self.identity = Self.identity(from: response.id_token, userID: saved.uid)
         expiresAt = now().addingTimeInterval(ttl)
     }
 
