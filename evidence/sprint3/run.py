@@ -9,7 +9,6 @@ import re
 import shutil
 import subprocess
 import sys
-import uuid
 import zlib
 
 
@@ -109,7 +108,8 @@ def diagnostics(log):
     locations = re.findall(r"[\w.-]+\.swift:\d+(?::\d+)?: error:", text)
     stages = re.findall(r"NEXUS_STAGE_[A-Z_]+", text)
     print("Xcode failure locations:", locations[-6:], "Last stage:", stages[-1:] or ["before UI or unknown"])
-    for phrase in ("Unable to find a destination", "CodeSign failed", "Failed to boot",
+    for phrase in ("Unable to find a destination", "Unable to find a device matching the provided destination",
+                   "Data Migration Failed", "CodeSign failed", "Failed to boot",
                    "Failed to launch", "Failed to install", "Failed to get matching snapshot",
                    "Multiple matching elements", "Expected visible content", "Expected screen did not load",
                    "Keyboard obscures screenshot", "Missing multiline field", "Missing login submit button",
@@ -172,23 +172,14 @@ def main():
     subprocess.run(["npm", "run", "demo:seed"], check=True, timeout=120)
     subprocess.run([*fixture, "prepare"], check=True, timeout=60)
 
-    # Reuse the published runtime selector, without invoking the offline regression.
+    # The workflow copies only the current simulator helper into the pinned source tree.
     sys.path.insert(0, str(root / "scripts"))
-    from test_demo_interactions import simulator_pair
-    runtimes = json.loads(output("xcrun", "simctl", "list", "runtimes", "--json"))["runtimes"]
-    devices = json.loads(output("xcrun", "simctl", "list", "devices", "available", "--json"))["devices"]
-    runtime, model = simulator_pair(runtimes, devices)
-    print("Creating a fresh simulator", runtime, model, flush=True)
-    device = str(uuid.UUID(output("xcrun", "simctl", "create", "NEXUS-S3-" + uuid.uuid4().hex[:8], model, runtime)))
-    try:
-        subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, timeout=180)
+    from ios_simulator import ready_simulator
+    with ready_simulator(root, root / "DerivedData") as (device, runtime, model):
         result = root / "Evidence.xcresult"
         counts = native_test(root, device, result)
         subprocess.run([*fixture, "verify"], check=True, timeout=60)
         extract(root, result, counts, runtime, model)
-    finally:
-        subprocess.run(["xcrun", "simctl", "shutdown", device], check=False)
-        subprocess.run(["xcrun", "simctl", "delete", device], check=False)
 
 
 if __name__ == "__main__":

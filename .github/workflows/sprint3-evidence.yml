@@ -44,10 +44,11 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor "$SOURCE_SHA" HEAD
           source_dir="$(mktemp -d "$RUNNER_TEMP/nexus-s3.XXXXXX")"
-          git archive "$SOURCE_SHA" Configuration NEXUS NEXUS.xcodeproj backend scripts/test_demo_interactions.py |
+          git archive "$SOURCE_SHA" Configuration NEXUS NEXUS.xcodeproj backend |
             tar -x -C "$source_dir"
           test ! -e "$source_dir/Configuration/Local.xcconfig"
-          mkdir "$source_dir/NEXUSUITests"
+          mkdir "$source_dir/NEXUSUITests" "$source_dir/scripts"
+          cp scripts/ios_simulator.py "$source_dir/scripts/"
           cp evidence/sprint3/Sprint3EvidenceTests.swift "$source_dir/NEXUSUITests/"
           echo "SOURCE_DIR=$source_dir" >> "$GITHUB_ENV"
           echo "HARNESS=$GITHUB_WORKSPACE/evidence/sprint3" >> "$GITHUB_ENV"
