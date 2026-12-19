@@ -8,6 +8,7 @@ struct CoachDashboard: View {
         let rows = studio.sessions
         let completed = rows.filter { $0.status == .completed }
         let requests = rows.filter { $0.status == .requested && $0.start > studio.now }
+        let earliestRequest = requests.min(by: { $0.start < $1.start })
         let ending = rows.filter { $0.status == .confirmed && $0.end <= studio.now }
         let next = rows.first { $0.status == .confirmed && $0.end > studio.now }
         List {
@@ -17,6 +18,22 @@ struct CoachDashboard: View {
                     Text("\(completed.count) completed").font(.title.weight(.semibold)).foregroundStyle(NexusTheme.gold)
                     Text("\(completed.reduce(0) { $0 + $1.minutes }) minutes coached on this device")
                         .foregroundStyle(.secondary)
+
+                    Divider()
+                        .padding(.vertical, 2)
+
+                    if let earliest = earliestRequest {
+                        Text(requests.count == 1 ? "1 pending request" : "\(requests.count) pending requests")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NexusTheme.text)
+                        Text("Nearest start: \(earliest.start.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("No pending requests")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(.vertical, 6)
             }
