@@ -119,6 +119,18 @@ private struct MailConversationView: View {
                 }
                 Divider()
                 if thread.sendingAvailable {
+                    let draftLength = draft.trimmingCharacters(in: .whitespacesAndNewlines).count
+                    if draftLength > 2000 {
+                        Label("Over limit by \(draftLength - 2000) (max 2,000)", systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote).foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal).padding(.top, 8)
+                    } else if draftLength >= 1800 {
+                        Text("\(2000 - draftLength) characters remaining")
+                            .font(.footnote).foregroundStyle(NexusTheme.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal).padding(.top, 8)
+                    }
                     HStack(alignment: .bottom) {
                         TextField("Message \(thread.peer.title)", text: $draft, axis: .vertical)
                             .lineLimit(1...5).padding(9).background(NexusTheme.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -128,6 +140,7 @@ private struct MailConversationView: View {
                         }
                         .labelStyle(.iconOnly).font(.title).frame(minWidth: 44, minHeight: 44)
                         .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(draftLength > 2000)
                     }
                     .padding()
                 } else {
