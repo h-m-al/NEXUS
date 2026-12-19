@@ -1,0 +1,74 @@
+name: NEXUS Sprint 3 native evidence
+
+on:
+  push:
+    branches: [sprint3/almeshari-work]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexus-s3-evidence-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  evidence:
+    if: >-
+      (github.event.repository.private == false || vars.NEXUS_FREE_IOS_BUILD == 'true') &&
+      contains(github.event.head_commit.message, '[s3-evidence]') &&
+      !contains(github.event.head_commit.message, '[ios-build]')
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      SOURCE_SHA: 2f7a8cfe2104cc9a0924bfcbf491f1ef4f154e56
+      FIREBASE_CLI_DISABLE_USAGE: 'true'
+      NO_UPDATE_NOTIFIER: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Isolate the published app and backend from the test harness
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$SOURCE_SHA" HEAD
+          source_dir="$(mktemp -d "$RUNNER_TEMP/nexus-s3.XXXXXX")"
+          git archive "$SOURCE_SHA" Configuration NEXUS NEXUS.xcodeproj backend scripts/test_demo_interactions.py |
+            tar -x -C "$source_dir"
+          test ! -e "$source_dir/Configuration/Local.xcconfig"
+          mkdir "$source_dir/NEXUSUITests"
+          cp evidence/sprint3/Sprint3EvidenceTests.swift "$source_dir/NEXUSUITests/"
+          echo "SOURCE_DIR=$source_dir" >> "$GITHUB_ENV"
+          echo "HARNESS=$GITHUB_WORKSPACE/evidence/sprint3" >> "$GITHUB_ENV"
+          xcodebuild -version
+          echo "Testing NEXUS $SOURCE_SHA with evidence harness $GITHUB_SHA"
+      - name: Run one native test inside the local Firebase session
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$SOURCE_DIR/backend"
+          npm ci --ignore-scripts --no-audit --no-fund
+          test "$(node -p "require('./node_modules/firebase-tools/package.json').version")" = 15.39.0
+          ./node_modules/.bin/firebase emulators:exec --only auth,firestore,database --project demo-nexus 'python3 -u "$HARNESS/run.py"'
+      - name: Downloadable native PNGs and verification manifest
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: NEXUS-Sprint3-Evidence-2f7a8cf-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.SOURCE_DIR }}/verified/*.png
+            ${{ env.SOURCE_DIR }}/verified/manifest.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
