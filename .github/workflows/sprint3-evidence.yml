@@ -27,6 +27,14 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Reserve time for cleanup and artifact upload
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$RUNNER_TEMP/nexus-s3-diagnostics.log"
+          printf '%s runner setup\n' "$(date -u +%FT%TZ)" > "$log"
+          echo "NEXUS_S3_DIAGNOSTICS=$log" >> "$GITHUB_ENV"
+          echo "NEXUS_S3_END=$(( $(date +%s) + 1320 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -42,6 +50,7 @@ jobs:
       - name: Isolate the published app and backend from the test harness
         run: |
           set -euo pipefail
+          printf '%s isolate published source 2f7a8cf\n' "$(date -u +%FT%TZ)" >> "$NEXUS_S3_DIAGNOSTICS"
           git merge-base --is-ancestor "$SOURCE_SHA" HEAD
           source_dir="$(mktemp -d "$RUNNER_TEMP/nexus-s3.XXXXXX")"
           git archive "$SOURCE_SHA" Configuration NEXUS NEXUS.xcodeproj backend |
@@ -54,14 +63,24 @@ jobs:
           echo "HARNESS=$GITHUB_WORKSPACE/evidence/sprint3" >> "$GITHUB_ENV"
           xcodebuild -version
           echo "Testing NEXUS $SOURCE_SHA with evidence harness $GITHUB_SHA"
-      - name: Run one native test inside the local Firebase session
+      - name: Restore locked emulator dependencies
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s npm ci and Firebase CLI version check\n' "$(date -u +%FT%TZ)" >> "$NEXUS_S3_DIAGNOSTICS"
+          cd "$SOURCE_DIR/backend"
+          npm ci --ignore-scripts --no-audit --no-fund
+          test "$(node -p "require('./node_modules/firebase-tools/package.json').version")" = 15.39.0
+      - name: Preflight iPhone then run one native test inside the local Firebase session
+        env:
+          NEXUS_S3_RUNNER: ${{ runner.environment }}
         run: |
           set -euo pipefail
           umask 077
           cd "$SOURCE_DIR/backend"
-          npm ci --ignore-scripts --no-audit --no-fund
-          test "$(node -p "require('./node_modules/firebase-tools/package.json').version")" = 15.39.0
-          ./node_modules/.bin/firebase emulators:exec --only auth,firestore,database --project demo-nexus 'python3 -u "$HARNESS/run.py"'
+          printf '%s start simulator preflight\n' "$(date -u +%FT%TZ)" >> "$NEXUS_S3_DIAGNOSTICS"
+          python3 -u "$HARNESS/run.py"
       - name: Downloadable native PNGs and verification manifest
         if: success()
         uses: actions/upload-artifact@v7
@@ -73,3 +92,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+      - name: Downloadable sanitized diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: NEXUS-Sprint3-Diagnostics-${{ github.run_number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nexus-s3-diagnostics.log
+          if-no-files-found: warn
+          retention-days: 7
