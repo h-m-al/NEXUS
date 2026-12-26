@@ -124,9 +124,15 @@ struct CoachingSessionDetail: View {
     @State private var action: CoachingDecision?
     @State private var issue: String?
     @State private var celebration: String?
-    @State private var practiceLibrary: CoachPracticeLibrary?
+    @State private var practiceLibrary: CoachPracticeLibrary
     @State private var choosingPlan = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(studio: CoachingStudio, id: String) {
+        self.studio = studio
+        self.id = id
+        _practiceLibrary = State(initialValue: CoachPracticeLibrary(personaID: studio.personaID))
+    }
 
     var body: some View {
         Group {
@@ -164,6 +170,7 @@ struct CoachingSessionDetail: View {
                         }
                         if studio.isCoach && session.status == .confirmed && session.coachID == CoachingListing.studioID {
                             Button(session.practicePlan == nil ? "Attach practice plan" : "Replace practice plan") {
+                                practiceLibrary.refresh()
                                 choosingPlan = true
                             }
                             if session.practicePlan != nil {
@@ -207,41 +214,14 @@ struct CoachingSessionDetail: View {
         .onAppear {
             studio.reload()
             if studio.isCoach {
-                let library = practiceLibrary ?? CoachPracticeLibrary(personaID: studio.personaID)
-                practiceLibrary = library
-                library.refresh()
+                practiceLibrary.refresh()
             }
         }
         .sheet(isPresented: $choosingPlan) {
-            if let session = studio.session(id), let library = practiceLibrary {
-                NavigationStack {
-                    List {
-                        if library.plans.isEmpty {
-                            Text("No saved practice plans yet. Create one in the Practice library first.")
-                                .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(library.plans) { plan in
-                                Button {
-                                    assignPlan(plan, to: session)
-                                    choosingPlan = false
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(plan.title).font(.headline)
-                                        Text("\(plan.game) · \(plan.steps.count) drills")
-                                            .font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .navigationTitle("Choose practice plan")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel") { choosingPlan = false }
-                        }
-                    }
-                    .onAppear { library.refresh() }
+            PracticePlanPickerSheet(library: practiceLibrary, hasSession: studio.session(id) != nil) { selected in
+                choosingPlan = false
+                if let session = studio.session(id) {
+                    assignPlan(selected, to: session)
                 }
             }
         }
@@ -279,4 +259,93 @@ struct CoachingSessionDetail: View {
         }
     }
 
+}
+
+private struct PracticePlanPickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let library: CoachPracticeLibrary
+    let hasSession: Bool
+    let onSelect: (PracticePlan) -> Void
+    @State private var creatingPlan: PracticePlan?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if !hasSession {
+                    ContentUnavailableView("Session unavailable", systemImage: "calendar.badge.exclamationmark")
+                } else {
+                    List {
+                        Section("My plans") {
+                            if let loadError = library.loadError {
+                                Text(loadError).foregroundStyle(NexusTheme.danger)
+                                Button("Try loading again", action: library.refresh)
+                            } else if !library.loaded {
+                                ProgressView("Opening practice plans")
+                            } else if library.plans.isEmpty {
+                                Text("No saved practice plans yet. Choose a sample drill below or create a new plan.")
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                ForEach(library.plans) { plan in
+                                    Button {
+                                        onSelect(plan)
+                                    } label: {
+                                        planRow(plan, subtitle: "\(plan.game) · \(drillCount(plan.steps.count))")
+                                    }
+                                }
+                            }
+                        }
+                        Section("Sample drills") {
+                            ForEach(PracticePlan.samples) { sample in
+                                Button {
+                                    onSelect(sample.sessionSnapshot())
+                                } label: {
+                                    planRow(sample, subtitle: "\(sample.game) · \(drillCount(sample.steps.count)) · Sample drill")
+                                }
+                            }
+                        }
+                        Section("Manage library") {
+                            Button("New practice plan", systemImage: "plus") {
+                                creatingPlan = .new()
+                            }
+                            .disabled(!library.loaded || library.loadError != nil)
+                            NavigationLink {
+                                CoachPracticeView(library: library)
+                            } label: {
+                                Label("Open practice library", systemImage: "book")
+                            }
+                        }
+                    }
+                    .coachingList()
+                }
+            }
+            .navigationTitle("Choose practice plan")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                if hasSession {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("New plan", systemImage: "plus") { creatingPlan = .new() }
+                            .disabled(!library.loaded || library.loadError != nil)
+                    }
+                }
+            }
+            .onAppear(perform: library.refresh)
+            .sheet(item: $creatingPlan) { draft in
+                PracticePlanEditor(library: library, initial: draft, original: nil)
+            }
+        }
+    }
+
+    private func planRow(_ plan: PracticePlan, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(plan.title).font(.headline)
+            Text(subtitle).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func drillCount(_ count: Int) -> String {
+        count == 1 ? "1 drill" : "\(count) drills"
+    }
 }

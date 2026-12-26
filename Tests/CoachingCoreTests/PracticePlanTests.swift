@@ -247,4 +247,52 @@ struct PracticePlanTests {
         let legacy = try #require(studio.session("practice-review"))
         #expect(legacy.practicePlan == nil)
     }
+
+    @Test func sampleDrillSnapshotAttachesToConfirmedSessionWithoutModifyingTemplate() throws {
+        let f = PracticeFixture(); defer { f.finish() }
+        let scheduleURL = f.folder.appendingPathComponent("coaching.json")
+        let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let sample = try #require(PracticePlan.samples.first)
+        let snapshot = sample.sessionSnapshot()
+        #expect(UUID(uuidString: snapshot.id)?.uuidString == snapshot.id)
+        #expect(snapshot.id != sample.id)
+        #expect(snapshot.title == sample.title)
+        #expect(snapshot.game == sample.game)
+        #expect(snapshot.objective == sample.objective)
+        #expect(snapshot.steps == sample.steps)
+        #expect(snapshot.debrief == sample.debrief)
+        #expect(PracticePlan.samples[0] == sample)
+
+        let playerStudio = CoachingStudio(personaID: "player", fileURL: scheduleURL, clock: { anchor })
+        let start = try #require(playerStudio.starts(for: CoachingListing.studioID, minutes: 45).first)
+        let bookingID = try playerStudio.request(coachID: CoachingListing.studioID, start: start, minutes: 45, focus: "Sample drill test")
+
+        let coachStudio = CoachingStudio(personaID: "coach", fileURL: scheduleURL, clock: { anchor.addingTimeInterval(60) })
+        let requested = try #require(coachStudio.session(bookingID))
+        try coachStudio.changeStatus(requested, to: .confirmed)
+        let confirmed = try #require(coachStudio.session(bookingID))
+
+        #expect(throws: PracticeIssue.changed) { try coachStudio.assignPracticePlan(sample, to: confirmed) }
+
+        try coachStudio.assignPracticePlan(snapshot, to: confirmed)
+        let saved = try JSONDecoder().decode(CoachingSchedule.self, from: Data(contentsOf: scheduleURL))
+        try CoachingSchedule.validate(saved)
+
+        let reloadedCoach = CoachingStudio(personaID: "coach", fileURL: scheduleURL, clock: { anchor.addingTimeInterval(120) })
+        let reloadedPlayer = CoachingStudio(personaID: "player", fileURL: scheduleURL, clock: { anchor.addingTimeInterval(120) })
+        #expect(reloadedCoach.session(bookingID)?.practicePlan == snapshot)
+        #expect(reloadedPlayer.session(bookingID)?.practicePlan == snapshot)
+        #expect(PracticePlan.samples[0] == sample)
+    }
+
+    @Test func savedPlanSessionSnapshotPreservesExistingIdentity() throws {
+        let f = PracticeFixture(); defer { f.finish() }
+        let library = f.library("coach")
+        let plan = PracticePlan.new(from: PracticePlan.samples[0])
+        try library.save(plan, replacing: nil)
+        let stored = try #require(library.plans.first)
+        #expect(stored.sessionSnapshot() == stored)
+        #expect(stored.sessionSnapshot().id == stored.id)
+    }
 }

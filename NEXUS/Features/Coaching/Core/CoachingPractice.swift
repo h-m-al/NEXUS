@@ -19,6 +19,10 @@ nonisolated struct PracticePlan: Identifiable, Codable, Equatable {
              objective: template?.objective ?? "", steps: template?.steps ?? [""], debrief: template?.debrief ?? "")
     }
 
+    func sessionSnapshot() -> Self {
+        UUID(uuidString: id)?.uuidString == id ? self : Self.new(from: self)
+    }
+
     func normalized() throws -> Self {
         let trim: (String) -> String = { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         var plan = self
