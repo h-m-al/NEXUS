@@ -25,6 +25,8 @@ nonisolated struct DeviceSettings: Codable, Equatable {
     static let standard = Self(version: 1, appearance: .system, personalized: true, discoverable: true,
                                acceptsMessages: true, unreadBadge: true, muteVideo: true, joinMuted: true,
                                reduceEffects: false)
+
+    var isDefault: Bool { self == .standard }
 }
 
 @MainActor
@@ -69,6 +71,7 @@ final class DeviceSettingsModel {
     let repository: DeviceSettingsRepository
     private(set) var values: DeviceSettings = .standard
     private(set) var unavailable = false
+    private(set) var statusMessage: String?
     var error: String?
 
     init(persona: NexusPersona, repository: DeviceSettingsRepository? = nil, loadImmediately: Bool = true) {
@@ -85,6 +88,7 @@ final class DeviceSettingsModel {
             error = nil
         } catch {
             unavailable = true
+            statusMessage = nil
             self.error = "Preferences could not be read. Retry or restore this role’s preferences."
         }
     }
@@ -95,8 +99,10 @@ final class DeviceSettingsModel {
             NotificationCenter.default.post(name: .nexusDeviceSettingsChanged, object: persona.rawValue)
             unavailable = false
             error = nil
+            statusMessage = "Preference saved."
         } catch {
             refresh()
+            statusMessage = nil
             if !unavailable { self.error = "The preference could not be saved. Your previous settings are preserved." }
         }
     }
@@ -105,9 +111,13 @@ final class DeviceSettingsModel {
         do {
             try repository.reset(persona)
             refresh()
+            statusMessage = "Default preferences restored."
             NotificationCenter.default.post(name: .nexusDeviceSettingsChanged, object: persona.rawValue)
         }
-        catch { self.error = "Preferences could not be restored." }
+        catch {
+            statusMessage = nil
+            self.error = "Preferences could not be restored."
+        }
     }
 
     func canReceive(_ id: String) throws -> Bool {
