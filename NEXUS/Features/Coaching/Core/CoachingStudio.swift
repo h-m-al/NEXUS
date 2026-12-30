@@ -155,7 +155,7 @@ final class CoachingStudio {
         return coach
     }
 
-    func changeStatus(_ expected: CoachingBooking, to status: CoachingStatus) throws {
+    func changeStatus(_ expected: CoachingBooking, to status: CoachingStatus, reason: String = "") throws {
         try update { schedule, instant in
             guard let index = schedule.bookings.firstIndex(where: { $0.id == expected.id }) else { throw CoachingIssue.unavailable }
             let entry = schedule.bookings[index]
@@ -166,16 +166,23 @@ final class CoachingStudio {
             guard instant >= entry.updated else { throw CoachingIssue.invalidTime }
             switch status {
             case .requested, .expired: throw CoachingIssue.invalidState
+            case .declined:
+                guard managing else { throw CoachingIssue.permission }
+                guard entry.status == .requested, entry.start > instant, entry.proposal == nil else { throw CoachingIssue.invalidState }
+                let text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard CoachingProposal.valid(text) else { throw CoachingIssue.invalidReason }
+                schedule.bookings[index].declineReason = text
             case .confirmed:
                 guard managing else { throw CoachingIssue.permission }
-                guard entry.status == .requested && entry.start > instant else { throw CoachingIssue.invalidState }
+                guard entry.status == .requested && entry.start > instant && entry.proposal == nil else { throw CoachingIssue.invalidState }
             case .completed:
                 guard managing else { throw CoachingIssue.permission }
                 guard entry.status == .confirmed && entry.end <= instant else { throw CoachingIssue.invalidState }
             case .cancelled:
-                guard managing || owner else { throw CoachingIssue.permission }
+                guard owner || (managing && entry.status == .confirmed) else { throw CoachingIssue.permission }
                 guard entry.status == .requested || entry.status == .confirmed, entry.start > instant else { throw CoachingIssue.invalidState }
             }
+            schedule.bookings[index].proposal = nil
             schedule.bookings[index].status = status
             schedule.bookings[index].updated = instant
         }
@@ -209,15 +216,48 @@ final class CoachingStudio {
             schedule.bookings[index].updated = instant
         }
     }
-    
+
+    func propose(_ expected: CoachingBooking, to start: CoachingStart, minutes: Int, reason: String) throws {
+        let text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isCoach, expected.coachID == CoachingListing.studioID else { throw CoachingIssue.permission }
+        guard CoachingProposal.valid(text) else { throw CoachingIssue.invalidReason }
+        try update { schedule, instant in
+            guard let i = schedule.bookings.firstIndex(where: { $0.id == expected.id }), schedule.bookings[i] == expected
+            else { throw CoachingIssue.staleRequest }
+            guard [.requested, .confirmed].contains(expected.status), expected.proposal == nil,
+                  expected.start > instant, instant >= expected.updated,
+                  start.date != expected.start || minutes != expected.minutes else { throw CoachingIssue.invalidState }
+            _ = try Self.checkOpening(start, coachID: expected.coachID, playerID: expected.playerID, minutes: minutes,
+                                      schedule: schedule, now: instant, replacing: expected.id)
+            schedule.bookings[i].proposal = CoachingProposal(slotID: start.slotID, start: start.date, minutes: minutes, reason: text)
+            schedule.bookings[i].updated = instant
+        }
+    }
+
+    func closeProposal(_ expected: CoachingBooking) throws {
+        try update { schedule, instant in
+            guard let i = schedule.bookings.firstIndex(where: { $0.id == expected.id }), schedule.bookings[i] == expected
+            else { throw CoachingIssue.staleRequest }
+            guard (isPlayer && expected.playerID == personaID) || (isCoach && expected.coachID == CoachingListing.studioID)
+            else { throw CoachingIssue.permission }
+            guard expected.proposal != nil, instant >= expected.updated else { throw CoachingIssue.invalidState }
+            schedule.bookings[i].proposal = nil
+            schedule.bookings[i].updated = instant
+        }
+    }
+
     func reschedule(_ expected: CoachingBooking, to start: CoachingStart, minutes: Int) throws {
         try update { schedule, instant in
             guard let i = schedule.bookings.firstIndex(where: { $0.id == expected.id }) else { throw CoachingIssue.unavailable }
             let old = schedule.bookings[i]
-            guard (isPlayer && old.playerID == personaID) || (isCoach && old.coachID == CoachingListing.studioID) else {
+            guard isPlayer, old.playerID == personaID else {
                 throw CoachingIssue.permission
             }
             guard old == expected else { throw CoachingIssue.staleRequest }
+            if let proposal = old.proposal {
+                guard proposal.slotID == start.slotID && proposal.start == start.date && proposal.minutes == minutes
+                else { throw CoachingIssue.invalidState }
+            }
             guard (old.status == .requested || old.status == .confirmed), old.start > instant, instant >= old.updated,
                   old.start != start.date || old.minutes != minutes else { throw CoachingIssue.invalidState }
             let coach = try Self.checkOpening(start, coachID: old.coachID, playerID: old.playerID, minutes: minutes,
@@ -228,7 +268,8 @@ final class CoachingStudio {
             schedule.bookings[i].minutes = minutes
             schedule.bookings[i].priceFils = price
             schedule.bookings[i].updated = instant
-            schedule.bookings[i].status = isCoach || coach.automaticConfirmation ? .confirmed : .requested
+            schedule.bookings[i].status = old.proposal != nil || coach.automaticConfirmation ? .confirmed : .requested
+            schedule.bookings[i].proposal = nil
         }
     }
 

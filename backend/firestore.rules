@@ -1,7 +1,14 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
+    function signedIn() {
+      return request.auth != null && accountAccess(request.auth.uid);
+    }
+    function accountAccess(uid) {
+      let path = /databases/$(database)/documents/accountBans/$(uid);
+      return !exists(path) || (get(path).data.get('banned', false) == false
+          && get(path).data.suspendedUntil is timestamp && get(path).data.suspendedUntil <= request.time);
+    }
     function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
     function isReviewer() { return signedIn() && request.auth.token.get('moderator', false) == true; }
     function isUUID(id) {
@@ -16,34 +23,54 @@ service cloud.firestore {
     function textWithin(value, maximum) {
       return value is string && value.size() <= maximum && value.matches('(?s).*\\S.*');
     }
+    // Enforce a reason for every new decision, including direct clients.
+    // The app additionally rejects a single repeated letter and counts graphemes.
+    function decisionReason(value, maximum) {
+      return textWithin(value, maximum) && value.matches('(?s).*\\S.{6,}\\S.*')
+          && value.matches('(?s).*[\\p{L}\\p{N}].*[\\p{L}\\p{N}].*[\\p{L}\\p{N}].*[\\p{L}\\p{N}].*');
+    }
+    // New visible content, independent of client checks. Evidence may contain
+    // quoted material and is restricted to its separate reporting channel.
+    function shareable(value) {
+      return value is string
+          && !value.matches('(?s).*[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\x{200b}\\x{202a}-\\x{202e}\\x{2066}-\\x{2069}\\x{feff}].*')
+          && !value.matches('(?is).*(https?://|www\\.|discord\\.gg/|t\\.me/|javascript:|data:text/html).*')
+          && !value.matches('(?is).*\\b((send|share|give)\\s+((me|us)\\s+)?(your|the)\\s+(password|passcode|login code|verification code)|kill yourself|i will dox you)\\b.*');
+    }
     function exactly(data, keys) {
       return data.keys().hasAll(keys) && data.keys().hasOnly(keys);
     }
     function newPending(data) {
       return data.status == 'pending' && data.createdAt == request.time;
     }
+    // This is the only text copied to a restricted player's access notice.
+    // The underlying report, evidence and identities stay private.
+    function allowedReason(d) {
+      return d.playerReason in ['Harassment','Disruptive conduct','Hate speech','Spam or scams','Sharing private information','Inappropriate content'];
+    }
     function finalReview(ownerUID, outcomes) {
       let old = resource.data;
       let next = request.resource.data;
       return isReviewer() && request.auth.uid != ownerUID && old.status == 'pending'
-          && next.diff(old).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewNote', 'reviewedAt'])
+          && next.diff(old).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewNote', 'reviewedAt','playerReason'])
+          && (!('playerReason' in next) || ('reporterUID' in old
+              && next.status in ['removed','accountSuspensionRequested'] && allowedReason(next)))
           && next.status in outcomes && next.reviewedBy == request.auth.uid
-          && next.reviewedAt == request.time && textWithin(next.reviewNote, 500);
+          && next.reviewedAt == request.time && decisionReason(next.reviewNote, 500);
     }
-    function lockMatches(coachUID, bucketEpoch, bookingID, playerUID, startEpoch) {
-      let lock = getAfter(/databases/$(database)/documents/slotLocks/$(coachUID + '__' + string(bucketEpoch))).data;
-      return lock.bookingID == bookingID
+    function lockMatches(coachUID, bucketEpoch, bookingID, playerUID) {
+      let lock = getAfter(/databases/$(database)/documents/participantLocks/$(coachUID + '__' + string(bucketEpoch))).data;
+      return getAfter(/databases/$(database)/documents/participantLocks/$(playerUID + '__' + string(bucketEpoch))).data.bookingID == bookingID
+          && lock.bookingID == bookingID
           && lock.coachUID == coachUID
           && lock.playerUID == playerUID
-          && lock.startEpoch == startEpoch
-          && lock.bucketEpoch == bucketEpoch
-          && lock.createdAt == request.time;
+          && lock.bucketEpoch == bucketEpoch;
     }
     function allLocksHeld(data, bookingID) {
-      return lockMatches(data.coachUID, data.startEpoch, bookingID, data.playerUID, data.startEpoch)
-          && lockMatches(data.coachUID, data.startEpoch + 900, bookingID, data.playerUID, data.startEpoch)
-          && (data.minutes < 45 || lockMatches(data.coachUID, data.startEpoch + 1800, bookingID, data.playerUID, data.startEpoch))
-          && (data.minutes < 60 || lockMatches(data.coachUID, data.startEpoch + 2700, bookingID, data.playerUID, data.startEpoch));
+      return lockMatches(data.coachUID, data.startEpoch, bookingID, data.playerUID)
+          && lockMatches(data.coachUID, data.startEpoch + 900, bookingID, data.playerUID)
+          && (data.minutes < 45 || lockMatches(data.coachUID, data.startEpoch + 1800, bookingID, data.playerUID))
+          && (data.minutes < 60 || lockMatches(data.coachUID, data.startEpoch + 2700, bookingID, data.playerUID));
     }
     function lockBelongsToBooking(lock) {
       let booking = getAfter(/databases/$(database)/documents/bookings/$(lock.bookingID)).data;
@@ -54,89 +81,734 @@ service cloud.firestore {
           && booking.minutes in [30, 45, 60]
           && lock.bucketEpoch >= booking.startEpoch
           && lock.bucketEpoch < booking.startEpoch + booking.minutes * 60
-          && booking.createdAt == request.time;
+          && (booking.createdAt == request.time || booking.get('movedAt', null) == request.time);
+    }
+    function publishedCoach(uid) {
+      return accountAccess(uid) && get(/databases/$(database)/documents/coachDirectory/$(uid)).data.published == true;
+    }
+    function verifiedCoach(uid) {
+      return isOwner(uid) && request.auth.token.get('coach', false) == true && publishedCoach(uid);
+    }
+    function validQuote(b) {
+      let rate = b.get('hourlyFils', -1);
+      let price = b.get('priceFils', -1);
+      return (!('hourlyFils' in b) && !('priceFils' in b))
+          || (rate is int && rate >= 0 && rate <= 1000000000 && price is int && price >= 0
+              && price * 60 <= rate * b.minutes && (price + 1) * 60 > rate * b.minutes);
+    }
+    function matchesOffer(b) {
+      let coach = get(/databases/$(database)/documents/coachDirectory/$(b.coachUID)).data;
+      return coach.published == true && 'hourlyFils' in coach && 'hourlyFils' in b && 'priceFils' in b
+          && b.hourlyFils == coach.hourlyFils && validQuote(b);
+    }
+    function openingPath(b) {
+      return /databases/$(database)/documents/coachDirectory/$(b.coachUID)/openings/$(b.slotID);
+    }
+    function openingReserved(b) {
+      let opening = getAfter(openingPath(b)).data;
+      return opening.startEpoch == b.startEpoch && opening.minutes == b.minutes && opening.available == false;
+    }
+    function participant(b) {
+      return signedIn() && (isOwner(b.playerUID) || isOwner(b.coachUID));
+    }
+    function cancelled(id) {
+      let b = getAfter(/databases/$(database)/documents/bookings/$(id)).data;
+      return b.status in ['cancelled','declined'] && b.updatedAt == request.time && participant(b);
+    }
+    function freed(b, epoch) {
+      return !existsAfter(/databases/$(database)/documents/participantLocks/$(b.coachUID + '__' + string(epoch)))
+          && !existsAfter(/databases/$(database)/documents/participantLocks/$(b.playerUID + '__' + string(epoch)));
+    }
+    function outside(start, minutes, t) {
+      return t < start || t >= start + minutes * 60;
+    }
+    function releasedPreviousBucket(b, t) {
+      return !outside(b.startEpoch, b.minutes, t) || freed(b, t);
+    }
+    function pendingTime(b) { return b.get('proposalState', '') == 'pending'; }
+    // A proposal does not touch the two calendars, prices, openings or locks.
+    // Only the assigned coach may offer a real, published opening.
+    function offerNewTime() {
+      let old = resource.data;
+      let next = request.resource.data;
+      let changed = next.diff(old).affectedKeys();
+      let open = /databases/$(database)/documents/coachDirectory/$(old.coachUID)/openings/$(string(next.proposedStart));
+      return !pendingTime(old) && next.proposalState == 'pending' && next.proposedAt == request.time
+          && changed.hasOnly(['proposedStart','proposedMinutes','proposedAt','proposalState','proposalReason'])
+          && decisionReason(next.proposalReason, 300) && shareable(next.proposalReason)
+          && validSlotStart(next.proposedStart) && next.proposedStart != old.startEpoch
+          && next.proposedMinutes in [30,45,60] && verifiedCoach(old.coachUID)
+          && get(open).data.available == true && get(open).data.startEpoch == next.proposedStart
+          && get(open).data.minutes == next.proposedMinutes;
+    }
+    function proposalChange() {
+      let old = resource.data;
+      let next = request.resource.data;
+      return old.status in ['requested','confirmed'] && !('previousStart' in old)
+          && old.startEpoch * 1000 > request.time.toMillis() && 'proposalState' in next
+          && ((next.proposalState == 'pending' && offerNewTime())
+              || (pendingTime(old) && next.diff(old).affectedKeys().hasOnly(['proposalState'])
+                  && ((next.proposalState == 'declined' && isOwner(old.playerUID))
+                      || (next.proposalState == 'withdrawn' && verifiedCoach(old.coachUID)))));
+    }
+    function moveStart(id) {
+      let old = resource.data;
+      let next = request.resource.data;
+      return isOwner(old.playerUID) && !('previousStart' in old) && old.status in ['requested','confirmed']
+          && old.startEpoch * 1000 > request.time.toMillis() && next.movedAt == request.time
+          && next.diff(old).affectedKeys().hasOnly(['slotID','startEpoch','minutes','previousStart','previousMinutes','movedAt','status','priceFils','proposalState'])
+          && next.previousStart == old.startEpoch && next.previousMinutes == old.minutes && old.slotID == string(old.startEpoch)
+          && next.startEpoch != old.startEpoch && validSlotStart(next.startEpoch) && next.slotID == string(next.startEpoch)
+          && next.minutes in [30,45,60] && validQuote(next) && openingReserved(next)
+          && publishedCoach(old.coachUID)
+          && ((!pendingTime(old) && next.status == 'requested'
+               && !next.diff(old).affectedKeys().hasAny(['proposalState']))
+              || (pendingTime(old) && next.status == 'confirmed' && next.proposalState == 'accepted'
+                  && next.startEpoch == old.proposedStart && next.minutes == old.proposedMinutes))
+          && allLocksHeld(next, id);
+    }
+    function moveRelease() {
+      let old = resource.data;
+      let next = request.resource.data;
+      let path = /databases/$(database)/documents/coachDirectory/$(old.coachUID)/openings/$(string(old.previousStart));
+      return participant(old) && !('previousStart' in next) && !('previousMinutes' in next)
+          && next.diff(old).affectedKeys().hasOnly(['previousStart','previousMinutes'])
+          && getAfter(path).data.available == true
+          && releasedPreviousBucket(old, old.previousStart) && releasedPreviousBucket(old, old.previousStart + 900)
+          && (old.previousMinutes < 45 || releasedPreviousBucket(old, old.previousStart + 1800))
+          && (old.previousMinutes < 60 || releasedPreviousBucket(old, old.previousStart + 2700));
+    }
+    function releasingOld(lock) {
+      let path = /databases/$(database)/documents/bookings/$(lock.bookingID);
+      let old = get(path).data;
+      let next = getAfter(path).data;
+      return participant(old) && 'previousStart' in old && !('previousStart' in next)
+          && !outside(old.previousStart, old.previousMinutes, lock.bucketEpoch)
+          && outside(next.startEpoch, next.minutes, lock.bucketEpoch);
+    }
+    function bookingChange(id) {
+      let old = resource.data;
+      let next = request.resource.data;
+      return !('previousStart' in old) && participant(old)
+          && (next.status != 'declined'
+              ? next.diff(old).affectedKeys().hasOnly(['status','updatedAt'])
+              : next.diff(old).affectedKeys().hasOnly(['status','updatedAt','declineReason'])
+                  && decisionReason(next.declineReason, 300) && shareable(next.declineReason))
+          && (!pendingTime(old) || next.status in ['cancelled','completed'])
+          && next.updatedAt == request.time
+          && ((old.status == 'requested' && next.status == 'confirmed'
+               && old.startEpoch * 1000 > request.time.toMillis() && verifiedCoach(old.coachUID))
+              || (old.status == 'confirmed' && next.status == 'completed' && verifiedCoach(old.coachUID)
+                  && (old.startEpoch + old.minutes * 60) * 1000 <= request.time.toMillis())
+              || (((old.status in ['requested','confirmed'] && next.status == 'cancelled')
+                   || (old.status == 'requested' && next.status == 'declined' && verifiedCoach(old.coachUID)))
+                  && old.startEpoch * 1000 > request.time.toMillis()
+                  && getAfter(openingPath(old)).data.available == true
+                  && freed(old, old.startEpoch) && freed(old, old.startEpoch + 900)
+                  && (old.minutes < 45 || freed(old, old.startEpoch + 1800))
+                  && (old.minutes < 60 || freed(old, old.startEpoch + 2700))));
+    }
+    match /accountBans/{uid} {
+      // A temporarily restricted player can read only their own notice; a permanent ban still denies all app data.
+      allow get: if request.auth != null && request.auth.uid == uid
+          && (!exists(/databases/$(database)/documents/accountBans/$(uid)) || resource.data.get('banned', false) == false);
     }
     match /moderationReports/{id} {
-      allow create: if signedIn() && isUUID(id)
-          && exactly(request.resource.data, ['reporterUID', 'subjectID', 'reason', 'evidence', 'status', 'createdAt'])
+      function validTarget(d) {
+        return !('reportedUID' in d) || (textWithin(d.reportedUID, 128) && d.reportedUID != d.reporterUID
+            && !d.reportedUID.matches('(?s).*[./#$\\[\\]\\p{Cc}].*'));
+      }
+      // A structured report must refer to the actual author. Looking up a
+      // message by ID must never let a third party submit it as their own.
+      function matchesMessage(d) {
+        let messageID = d.subjectID.replace('^dm-', '');
+        let message = get(/databases/$(database)/documents/directMessages/$(messageID)).data;
+        return isUUID(messageID) && message.recipientUID == request.auth.uid
+            && message.senderUID == d.reportedUID && message.body == d.evidence;
+      }
+      function matchesComment(d) {
+        let parts = d.subjectID.split('/');
+        let original = /databases/$(database)/documents/highlightDiscussions/$(parts[1])/comments/$(parts[2]);
+        return releasedClip(parts[1]) && get(original).data.authorUID == d.reportedUID;
+      }
+      function matchesSource(d) {
+        return d.subjectID.matches('dm-.*')
+            ? d.subjectID.matches('dm-[a-fA-F0-9-]{36}') && matchesMessage(d)
+            : d.subjectID.matches('comment/.*')
+            ? d.subjectID.matches('comment/[a-z0-9-]{1,64}/[a-f0-9-]{36}') && matchesComment(d)
+            : !isUUID(d.subjectID) || (releasedClip(d.subjectID)
+                && get(/databases/$(database)/documents/communityHighlights/$(d.subjectID)).data.ownerUID == d.reportedUID);
+      }
+      function removedClip(old) {
+        let path = /databases/$(database)/documents/communityHighlights/$(old.subjectID);
+        return old.subjectID.matches('[a-f0-9-]{36}') && get(path).data.ownerUID == old.reportedUID
+            && get(path).data.status == 'approved' && getAfter(path).data.status == 'removed'
+            && getAfter(path).data.removalReport == id;
+      }
+      function removedComment(old) {
+        let parts = old.subjectID.split('/');
+        let path = /databases/$(database)/documents/highlightDiscussions/$(parts[1])/comments/$(parts[2]);
+        let marker = /databases/$(database)/documents/highlightDiscussions/$(parts[1])/removals/$(parts[2]);
+        return get(path).data.authorUID == old.reportedUID && get(path).data.postedAt <= old.createdAt
+            && !existsAfter(path) && getAfter(marker).data.reportID == id
+            && getAfter(marker).data.removedAt == request.time;
+      }
+      function removal() {
+        let old = resource.data;
+        return 'reportedUID' in old && (removedClip(old)
+            || (old.subjectID.matches('comment/[a-z0-9-]{1,64}/[a-f0-9-]{36}') && removedComment(old)));
+      }
+      function banRequested() {
+        let target = resource.data.get('reportedUID', '');
+        return request.resource.data.status in ['banRequested', 'accountSuspensionRequested'] && target != '' && target != request.auth.uid
+            && validTarget(resource.data) && !('suspensionRequestedAt' in resource.data)
+            && finalReview(resource.data.reporterUID, ['banRequested', 'accountSuspensionRequested']);
+      }
+      function warningDelivered() {
+        let target = resource.data.get('reportedUID', '');
+        return request.resource.data.status == 'warned' && target != '' && target != request.auth.uid
+            && !('suspensionRequestedAt' in resource.data) && finalReview(resource.data.reporterUID, ['warned'])
+            && request.resource.data.reviewNote == 'Warning issued to the reported player.'
+            && getAfter(/databases/$(database)/documents/accountWarnings/$(target)/notices/$(id)).data.issuedAt == request.time;
+      }
+      function reviewSuspension() {
+        let old = resource.data;
+        let next = request.resource.data;
+        let changes = next.diff(old).affectedKeys();
+        return isReviewer() && old.status == 'pending' && old.reporterUID != request.auth.uid
+            && 'reportedUID' in old && old.reportedUID != request.auth.uid && validTarget(old)
+            && ((!('suspensionRequestedAt' in old)
+                 && changes.hasOnly(['suspensionRequestedAt', 'reviewedBy', 'reviewNote','playerReason'])
+                 && (!('playerReason' in next) || allowedReason(next))
+                 && next.suspensionRequestedAt == request.time && next.reviewedBy == request.auth.uid
+                 && decisionReason(next.reviewNote, 500))
+                || ('suspensionRequestedAt' in old && changes.hasOnly(['status', 'reviewedAt'])
+                    && next.reviewedAt == request.time
+                    && (next.status == 'suspended' || (next.status == 'elapsed'
+                        && request.time >= old.suspensionRequestedAt + duration.value(7, 'd')))));
+      }
+      allow create: if signedIn() && id.matches('[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}')
+          && request.resource.data.keys().hasOnly(['reporterUID', 'subjectID', 'reason', 'evidence', 'status', 'createdAt', 'reportedUID'])
+          && validTarget(request.resource.data)
           && isOwner(request.resource.data.reporterUID) && newPending(request.resource.data)
           && textWithin(request.resource.data.subjectID, 180) && textWithin(request.resource.data.reason, 300)
-          && textWithin(request.resource.data.evidence, 4096);
+          && textWithin(request.resource.data.evidence, 4096) && matchesSource(request.resource.data);
       allow get: if isReviewer() || isOwner(resource.data.reporterUID);
-      allow list: if isReviewer();
-      allow update: if finalReview(resource.data.reporterUID, ['actioned', 'dismissed']);
+      allow list: if isReviewer() || (isOwner(resource.data.reporterUID)
+        && request.query.limit != null && request.query.limit <= 26);
+      allow update: if (resource.data.get('reportedUID', '') != request.auth.uid
+          && !('suspensionRequestedAt' in resource.data) && (finalReview(resource.data.reporterUID, ['actioned', 'dismissed'])
+              || (finalReview(resource.data.reporterUID, ['removed']) && removal())))
+          || reviewSuspension() || warningDelivered() || banRequested();
+    }
+    // The submitter can read the original record in full. Never put internal
+    // context in that record. Write this once, with the first signed decision.
+    match /{queue}/{ticket}/reviewContext/staff {
+      function allowed() {
+        let path = /databases/$(database)/documents/$(queue)/$(ticket);
+        return isReviewer() && queue in ['moderationReports', 'coachApplications']
+            && get(path).data.get('applicantUID', '') != request.auth.uid
+            && get(path).data.get('reporterUID', '') != request.auth.uid
+            && get(path).data.get('reportedUID', '') != request.auth.uid;
+      }
+      function paired() {
+        let path = /databases/$(database)/documents/$(queue)/$(ticket);
+        let before = get(path).data;
+        let after = getAfter(path).data;
+        return before.status == 'pending' && !('suspensionRequestedAt' in before)
+            && after.reviewedBy == request.auth.uid
+            && (after.get('reviewedAt', null) == request.time || after.get('suspensionRequestedAt', null) == request.time);
+      }
+      allow get: if allowed();
+      allow create: if allowed() && paired() && exactly(request.resource.data, ['context','author','createdAt'])
+          && request.resource.data.author == request.auth.uid && request.resource.data.createdAt == request.time
+          && textWithin(request.resource.data.context, 500);
+    }
+    match /accountWarnings/{uid}/notices/{id} {
+      function confirmed() {
+        let report = getAfter(/databases/$(database)/documents/moderationReports/$(id)).data;
+        return isUUID(id) && report.reportedUID == uid && report.reporterUID != uid
+            && report.reviewedAt == request.time
+            && ((report.status == 'warned' && report.reviewedBy == request.auth.uid)
+                || (report.status in ['suspended','removed'] && allowedReason(report)
+                    && request.resource.data.message == (report.status == 'suspended'
+                      ? 'Lounge suspension (7 days) · ' + report.playerReason
+                      : 'Content removed · ' + report.playerReason)));
+      }
+      allow get, list: if isOwner(uid);
+      allow create: if isReviewer() && request.auth.uid != uid && confirmed()
+          && (exactly(request.resource.data, ['message', 'issuedAt', 'acknowledgedAt'])
+              || (exactly(request.resource.data, ['message', 'issuedAt', 'acknowledgedAt', 'appealable'])
+                  && request.resource.data.appealable == true
+                  && getAfter(/databases/$(database)/documents/moderationReports/$(id)).data.status == 'warned'))
+          && textWithin(request.resource.data.message, 500)
+          && request.resource.data.issuedAt == request.time && request.resource.data.acknowledgedAt == null;
+      allow update: if isOwner(uid) && resource.data.acknowledgedAt == null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['acknowledgedAt'])
+          && request.resource.data.acknowledgedAt == request.time;
+      function appeal() {
+        return getAfter(/databases/$(database)/documents/warningAppeals/$(id)).data;
+      }
+      // A timestamp on the warning and its appeal must commit together.
+      // A read receipt only means the player saw the original warning.
+      allow update: if isOwner(uid) && resource.data.get('appealable', false) == true
+          && resource.data.acknowledgedAt is timestamp && !('appealedAt' in resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['appealedAt'])
+          && request.resource.data.appealedAt == request.time
+          && appeal().playerUID == uid && appeal().createdAt == request.time;
+      allow update: if isReviewer() && resource.data.get('appealable', false) == true
+          && resource.data.appealedAt is timestamp && !('withdrawnAt' in resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['withdrawnAt'])
+          && request.resource.data.withdrawnAt == request.time
+          && appeal().playerUID == uid && appeal().status == 'withdrawn' && appeal().decidedAt == request.time;
+    }
+
+    // Independent, private second review of a warning. No appeal can modify
+    // the original report, media visibility, roles, bans or suspension clocks.
+    match /warningAppeals/{id} {
+      function warning(uid) {
+        return /databases/$(database)/documents/accountWarnings/$(uid)/notices/$(id);
+      }
+      function ownedNotice() {
+        return signedIn() && isUUID(id) && exists(warning(request.auth.uid))
+            && get(warning(request.auth.uid)).data.get('appealable', false) == true;
+      }
+      function opening(data) {
+        let notice = get(warning(request.auth.uid)).data;
+        return exactly(data, ['playerUID','message','statement','status','createdAt'])
+            && data.playerUID == request.auth.uid && data.message == notice.message
+            && notice.acknowledgedAt is timestamp && !('appealedAt' in notice)
+            && data.status == 'pending' && data.createdAt == request.time
+            && decisionReason(data.statement, 500) && shareable(data.statement)
+            && getAfter(warning(request.auth.uid)).data.appealedAt == request.time;
+      }
+      function independent(uid) {
+        let original = get(/databases/$(database)/documents/moderationReports/$(id)).data;
+        return original.status == 'warned' && original.reportedUID == uid
+            && !(request.auth.uid in [uid, original.reviewedBy, original.reporterUID]);
+      }
+      function closing(old, next) {
+        let decision = getAfter(/databases/$(database)/documents/warningAppeals/$(id)/audit/decision).data;
+        return old.status == 'pending' && independent(old.playerUID)
+            && next.diff(old).affectedKeys().hasOnly(['status', 'reply', 'decidedAt'])
+            && next.status in ['upheld','withdrawn'] && next.decidedAt == request.time
+            && decisionReason(next.reply, 500) && shareable(next.reply)
+            && decision.by == request.auth.uid && decision.at == request.time
+            && get(warning(old.playerUID)).data.appealedAt == old.createdAt
+            && (next.status == 'upheld' || getAfter(warning(old.playerUID)).data.withdrawnAt == request.time);
+      }
+      allow get: if isReviewer() || ownedNotice();
+      allow list: if isReviewer() && request.query.limit <= 21;
+      allow create: if ownedNotice() && opening(request.resource.data);
+      allow update: if isReviewer() && closing(resource.data, request.resource.data);
+      match /audit/decision {
+        function updated() {
+          return getAfter(/databases/$(database)/documents/warningAppeals/$(id)).data;
+        }
+        allow get: if isReviewer();
+        allow create: if isReviewer() && exactly(request.resource.data,['by','at'])
+            && request.resource.data.by == request.auth.uid && request.resource.data.at == request.time
+            && updated().decidedAt == request.time && updated().status in ['upheld','withdrawn'];
+      }
     }
     match /coachApplications/{uid} {
       allow create: if isOwner(uid) && request.resource.data.applicantUID == uid
           && exactly(request.resource.data, ['applicantUID', 'displayName', 'game', 'statement', 'status', 'createdAt'])
-          && newPending(request.resource.data) && textWithin(request.resource.data.displayName, 100)
-          && textWithin(request.resource.data.game, 100) && textWithin(request.resource.data.statement, 1000);
+          && newPending(request.resource.data) && textWithin(request.resource.data.displayName, 100) && shareable(request.resource.data.displayName)
+          && textWithin(request.resource.data.game, 100) && shareable(request.resource.data.game) && textWithin(request.resource.data.statement, 1000);
       allow get: if isReviewer() || isOwner(uid);
       allow list: if isReviewer();
-      allow update: if finalReview(uid, ['approved', 'rejected']);
+      allow update: if finalReview(uid, ['approved', 'rejected'])
+          && (request.resource.data.status == 'rejected' || textWithin(resource.data.statement, 1000));
+    }
+    // The app activates a private mailbox on account entry. Contact still checks preferences and blocks.
+    match /mailboxes/{uid} {
+      allow get: if isOwner(uid);
+      allow create, update: if isOwner(uid) && exactly(request.resource.data, ['active'])
+          && request.resource.data.active == true;
+      match /blocked/{peer} {
+        allow get, delete: if isOwner(uid) && peer != uid;
+        allow list: if isOwner(uid) && request.query.limit <= 100;
+        allow create, update: if isOwner(uid) && peer != uid && exactly(request.resource.data, ['blocked'])
+            && request.resource.data.blocked == true;
+      }
+      match /cleared/{peer} {
+        allow get: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit <= 100;
+        allow create, update: if isOwner(uid) && peer != uid && validCoachID(peer)
+            && exactly(request.resource.data, ['clearedAt']) && request.resource.data.clearedAt == request.time;
+      }
+      match /privacy/friends {
+        allow get: if isOwner(uid);
+        allow create, update: if isOwner(uid) && exactly(request.resource.data, ['messages','profile'])
+            && request.resource.data.messages is bool && request.resource.data.profile is bool;
+      }
+    }
+
+    function friendPath(sender, recipient) {
+      let id = sender + '~' + recipient;
+      return /databases/$(database)/documents/playerInvites/$(id);
+    }
+    function accepted(sender, recipient) {
+      let invitation = get(friendPath(sender, recipient));
+      return invitation != null && invitation.data.accepted == true;
+    }
+    function audienceAllows(viewer, target, permission) {
+      // Keep both invitation directions within the per-write document access limit.
+      let gate = get(/databases/$(database)/documents/mailboxes/$(target)/privacy/friends);
+      return gate == null || gate.data[permission] == false
+          || accepted(viewer, target) || accepted(target, viewer);
+    }
+    match /playerInvites/{id} {
+      function participant() {
+        return signedIn() && (resource.data.senderUID == request.auth.uid || resource.data.recipientUID == request.auth.uid);
+      }
+      function permitted(invite) {
+        return validCoachID(invite.senderUID) && validCoachID(invite.recipientUID)
+            && invite.senderUID != invite.recipientUID
+            && exists(/databases/$(database)/documents/mailboxes/$(invite.senderUID))
+            && exists(/databases/$(database)/documents/mailboxes/$(invite.recipientUID))
+            && accountAccess(invite.recipientUID) && accountAccess(invite.senderUID)
+            && contactAllowed(invite.senderUID, invite.recipientUID);
+      }
+      allow create: if signedIn() && exactly(request.resource.data, ['senderUID','recipientUID','accepted'])
+          && request.resource.data.senderUID == request.auth.uid && request.resource.data.accepted == false
+          && id == request.auth.uid + '~' + request.resource.data.recipientUID
+          && permitted(request.resource.data)
+          && !existsAfter(friendPath(request.resource.data.recipientUID, request.auth.uid));
+      allow get: if participant();
+      allow list: if participant() && request.query.limit <= 100;
+      allow update: if isOwner(resource.data.recipientUID) && resource.data.accepted == false
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['accepted'])
+          && request.resource.data.accepted == true && permitted(resource.data);
+      allow delete: if participant();
+    }
+
+    function contactAllowed(sender, recipient) {
+      return !exists(/databases/$(database)/documents/mailboxes/$(sender)/blocked/$(recipient))
+          && !exists(/databases/$(database)/documents/mailboxes/$(recipient)/blocked/$(sender));
+    }
+    function acceptsMail(uid) {
+      let prefs = get(/databases/$(database)/documents/privatePreferences/$(uid));
+      return exists(/databases/$(database)/documents/mailboxes/$(uid))
+          && (prefs == null || prefs.data.acceptsMessages == true);
+    }
+    match /directMessages/{id} {
+      allow create: if isOwner(request.resource.data.senderUID) && isUUID(id)
+          && exactly(request.resource.data, ['senderUID', 'recipientUID', 'body', 'sentAt'])
+          && request.resource.data.recipientUID != request.auth.uid
+          && request.resource.data.recipientUID.matches('[^/]{1,128}')
+          && textWithin(request.resource.data.body, 2000) && shareable(request.resource.data.body) && request.resource.data.sentAt == request.time
+          && exists(/databases/$(database)/documents/mailboxes/$(request.auth.uid))
+          && acceptsMail(request.resource.data.recipientUID)
+          && audienceAllows(request.auth.uid, request.resource.data.recipientUID, 'messages')
+          && contactAllowed(request.auth.uid, request.resource.data.recipientUID);
+      allow read: if signedIn() && (isOwner(resource.data.senderUID) || isOwner(resource.data.recipientUID));
+      allow update: if isOwner(resource.data.recipientUID) && !('readAt' in resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt'])
+          && request.resource.data.readAt == request.time && contactAllowed(resource.data.senderUID, request.auth.uid);
+    }
+
+    function customSquad(id) { return id.matches('squad-[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}'); }
+    match /squadListings/{id} {
+      allow get, list: if signedIn();
+      allow create: if signedIn() && customSquad(id) && isOwner(request.resource.data.ownerUID)
+          && request.resource.data.keys().hasAll(['ownerUID','title','goal','game','rank','language','style','capacity'])
+          && request.resource.data.keys().hasOnly(['ownerUID','title','goal','game','rank','language','style','capacity','region'])
+          && (!('region' in request.resource.data)
+              || request.resource.data.region in ['Bahrain','Middle East','Europe','Asia Pacific','Africa','Americas'])
+          && textWithin(request.resource.data.title, 50) && shareable(request.resource.data.title) && request.resource.data.title.size() >= 3
+          && textWithin(request.resource.data.goal, 200) && shareable(request.resource.data.goal) && request.resource.data.goal.size() >= 5
+          && request.resource.data.game in ['Rocket League','VALORANT','Overwatch 2','Apex Legends','MW4']
+          && request.resource.data.rank in ['Bronze','Silver','Gold','Platinum','Diamond']
+          && request.resource.data.language in ['Arabic','English','French']
+          && request.resource.data.style in ['Casual','Competitive']
+          && request.resource.data.capacity is int && request.resource.data.capacity >= 2 && request.resource.data.capacity <= 16
+          && !exists(/databases/$(database)/documents/squadRosters/$(id))
+          && getAfter(/databases/$(database)/documents/squadRosters/$(id)).data.members == [request.auth.uid];
+    }
+    match /squadRosters/{id} {
+      function catalogCapacity() {
+        return {'rl-rotations': 3, 'val-retakes': 5, 'ow-dive': 5, 'apex-route': 3, 'rl-doubles': 2, 'val-scrim': 5}.get(id, 0);
+      }
+      function capacity() {
+        return customSquad(id) ? getAfter(/databases/$(database)/documents/squadListings/$(id)).data.capacity : catalogCapacity();
+      }
+      function validRoster() {
+        let d = request.resource.data;
+        let members = d.members;
+        let waiting = d.get('waiting', []);
+        return d.keys().hasOnly(['members', 'waiting']) && members is list && waiting is list
+            && members.size() <= capacity() && members.toSet().size() == members.size()
+            && waiting.toSet().size() == waiting.size() && !members.hasAny(waiting)
+            && (waiting.size() == 0 || members.size() == capacity());
+      }
+      function ownChange() {
+        let old = resource.data.members;
+        let next = request.resource.data.members;
+        let line = resource.data.get('waiting', []);
+        let after = request.resource.data.get('waiting', []);
+        let me = [request.auth.uid];
+        return (line == after && (next == old || (line.size() == 0
+                && (next == old.concat(me) || next == old.removeAll(me)))))
+            || (next == old && (after == line.concat(me) || after == line.removeAll(me)))
+            || (old.hasAny(me) && line.size() > 0
+                && next == old.removeAll(me).concat([line[0]]) && after == line.removeAll([line[0]]));
+      }
+      allow get: if signedIn() && (catalogCapacity() > 0 || (customSquad(id) && exists(/databases/$(database)/documents/squadListings/$(id))));
+      allow list: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if signedIn() && capacity() > 0 && validRoster()
+          && (!customSquad(id) || getAfter(/databases/$(database)/documents/squadListings/$(id)).data.ownerUID == request.auth.uid)
+          && request.resource.data.members == [request.auth.uid] && request.resource.data.get('waiting', []).size() == 0;
+      allow update: if signedIn() && capacity() > 0 && validRoster() && ownChange();
+    }
+    function catalogClip(id) {
+      return id in ['rl-backboard', 'val-retake', 'ow-peel', 'apex-ring'];
+    }
+    function releasedClip(id) {
+      return catalogClip(id) || get(/databases/$(database)/documents/communityHighlights/$(id)).data.status == 'approved';
+    }
+    match /communityHighlights/{id} {
+      allow get, list: if signedIn() && (resource.data.status == 'approved' || isOwner(resource.data.ownerUID) || isReviewer());
+      allow create: if signedIn() && id.matches('[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}')
+          && request.resource.data.keys().hasAll(['ownerUID','title','game','allowComments','status','createdAt'])
+          && request.resource.data.keys().hasOnly(['ownerUID','title','game','allowComments','status','createdAt','lounge'])
+          && (!('lounge' in request.resource.data) || (request.resource.data.lounge.matches('[A-Za-z0-9_-]{1,80}')
+              && !request.resource.data.lounge.matches('voice-(rl-rotations|val-retakes|ow-dive|apex-route|rl-doubles|val-scrim|squad-[a-fA-F0-9-]{36})')))
+          && isOwner(request.resource.data.ownerUID) && request.resource.data.status == 'draft'
+          && request.resource.data.createdAt == request.time && textWithin(request.resource.data.title, 80) && shareable(request.resource.data.title)
+          && request.resource.data.game in ['VALORANT','Rocket League','Overwatch 2','Apex Legends','MW4']
+          && request.resource.data.allowComments is bool;
+      allow update: if (isOwner(resource.data.ownerUID) && resource.data.status == 'draft'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status == 'pending')
+          || (isReviewer() && !isOwner(resource.data.ownerUID)
+          && resource.data.status == 'pending' && request.resource.data.status in ['approved','rejected']
+          && (request.resource.data.status == 'approved'
+              ? request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedBy','reviewedAt'])
+              : request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedBy','reviewedAt','reviewFeedback'])
+                  && decisionReason(request.resource.data.reviewFeedback, 300))
+          && request.resource.data.reviewedBy == request.auth.uid && request.resource.data.reviewedAt == request.time);
+      allow update: if isOwner(resource.data.ownerUID) && resource.data.status in ['draft','pending','approved']
+          && request.resource.data.status == 'withdrawn' && request.resource.data.withdrawnAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','withdrawnAt']);
+      allow update: if isReviewer() && !isOwner(resource.data.ownerUID) && resource.data.status == 'approved'
+          && request.resource.data.status == 'removed' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','removalReport'])
+          && getAfter(/databases/$(database)/documents/moderationReports/$(request.resource.data.removalReport)).data.status == 'removed'
+          && getAfter(/databases/$(database)/documents/moderationReports/$(request.resource.data.removalReport)).data.subjectID == id;
+    }
+    match /highlightDiscussions/{clip}/comments/{id} {
+      function discussionOpen() {
+        return catalogClip(clip) || (releasedClip(clip)
+            && get(/databases/$(database)/documents/communityHighlights/$(clip)).data.allowComments == true);
+      }
+      allow read: if signedIn() && discussionOpen();
+      allow create: if signedIn() && discussionOpen() && id.matches('[a-f0-9-]{36}')
+          && !existsAfter(/databases/$(database)/documents/highlightDiscussions/$(clip)/removals/$(id))
+          && exactly(request.resource.data, ['authorUID','body','postedAt'])
+          && isOwner(request.resource.data.authorUID) && textWithin(request.resource.data.body, 500) && shareable(request.resource.data.body)
+          && request.resource.data.postedAt == request.time;
+      allow delete: if isOwner(resource.data.authorUID) || (isReviewer()
+          && getAfter(/databases/$(database)/documents/highlightDiscussions/$(clip)/removals/$(id)).data.removedAt == request.time);
+    }
+    // No client reads or modifies removal markers. Every reviewer delete must
+    // include the matching receipt, in the same commit as the deleted comment.
+    match /highlightDiscussions/{clip}/removals/{id} {
+      function pairedRemoval(d) {
+        let comment = /databases/$(database)/documents/highlightDiscussions/$(clip)/comments/$(id);
+        let report = /databases/$(database)/documents/moderationReports/$(d.reportID);
+        return d.removedAt == request.time && isUUID(d.reportID)
+            && get(report).data.status == 'pending'
+            && getAfter(report).data.subjectID == 'comment/' + clip + '/' + id
+            && getAfter(report).data.status == 'removed'
+            && getAfter(report).data.reviewedBy == request.auth.uid
+            && getAfter(report).data.reviewedAt == request.time
+            && get(comment).data.authorUID == get(report).data.reportedUID && !existsAfter(comment);
+      }
+      allow create: if isReviewer() && exactly(request.resource.data, ['reportID','removedAt'])
+          && pairedRemoval(request.resource.data);
+    }
+    match /privateHighlightReactions/{uid}/clips/{clipID} {
+      allow get, list: if isOwner(uid);
+      allow create, update: if isOwner(uid) && releasedClip(clipID)
+          && request.resource.data.keys().hasOnly(['liked', 'saved'])
+          && request.resource.data.keys().hasAny(['liked', 'saved'])
+          && request.resource.data.get('liked', false) is bool && request.resource.data.get('saved', false) is bool;
+    }
+    match /displaySettings/{uid} {
+      allow get: if isOwner(uid);
+      allow create, update: if isOwner(uid) && exactly(request.resource.data, ['appearance','reduceMotion','muteClips'])
+          && request.resource.data.appearance in ['system','light','dark']
+          && request.resource.data.reduceMotion is bool && request.resource.data.muteClips is bool;
+    }
+    match /gamerProfiles/{uid} {
+      function sharing() {
+        return get(/databases/$(database)/documents/privatePreferences/$(uid)).data.discoverable == true;
+      }
+      allow get: if isOwner(uid) || (signedIn() && sharing()
+          && contactAllowed(request.auth.uid, uid) && audienceAllows(request.auth.uid, uid, 'profile'));
+      allow create, update: if isOwner(uid)
+          && request.resource.data.keys().hasOnly(['handle','bio','rank','language','style','avatar','featuredGame'])
+          && (!('featuredGame' in request.resource.data)
+              || request.resource.data.featuredGame in ['Rocket League','VALORANT','Overwatch 2','Apex Legends','MW4'])
+            && (!('avatar' in request.resource.data) || (request.resource.data.avatar is bytes
+                && request.resource.data.avatar.size() > 0 && request.resource.data.avatar.size() <= 98304))
+          && request.resource.data.handle.matches('[A-Za-z0-9_]{3,20}')
+          && request.resource.data.bio is string && request.resource.data.bio.size() <= 180 && shareable(request.resource.data.bio)
+          && request.resource.data.rank in ['Bronze','Silver','Gold','Platinum','Diamond']
+          && request.resource.data.language in ['Arabic','English','French']
+          && request.resource.data.style in ['Casual','Competitive'];
+    }
+    match /bookings/{bookingID}/practicePlans/assigned {
+      function booking() {
+        return get(/databases/$(database)/documents/bookings/$(bookingID)).data;
+      }
+      function editable() {
+        let b = getAfter(/databases/$(database)/documents/bookings/$(bookingID)).data;
+        return b.status == 'confirmed' && verifiedCoach(b.coachUID);
+      }
+      function validStep(steps, index) {
+        return index >= steps.size() || (textWithin(steps[index], 240) && steps[index].matches('[^\\r\\n]+'));
+      }
+      function validPlan(plan) {
+        let steps = plan.steps;
+        return exactly(plan, ['title', 'game', 'objective', 'steps', 'debrief'])
+            && textWithin(plan.title, 80) && plan.title.matches('[^\\r\\n]+')
+            && textWithin(plan.game, 60) && plan.game.matches('[^\\r\\n]+')
+            && textWithin(plan.objective, 300) && textWithin(plan.debrief, 300)
+            && steps is list && steps.size() >= 1 && steps.size() <= 12
+            && validStep(steps, 0) && validStep(steps, 1) && validStep(steps, 2) && validStep(steps, 3)
+            && validStep(steps, 4) && validStep(steps, 5) && validStep(steps, 6) && validStep(steps, 7)
+            && validStep(steps, 8) && validStep(steps, 9) && validStep(steps, 10) && validStep(steps, 11);
+      }
+      allow get: if participant(booking());
+      allow create, update: if editable() && validPlan(request.resource.data);
+      allow delete: if editable();
     }
     match /privatePreferences/{uid} {
       allow get: if isOwner(uid);
       allow create, update: if isOwner(uid)
-          && exactly(request.resource.data, ['personalized', 'discoverable', 'acceptsMessages'])
+          && request.resource.data.keys().hasAll(['personalized', 'discoverable', 'acceptsMessages'])
+          && request.resource.data.keys().hasOnly(['personalized', 'discoverable', 'acceptsMessages', 'favouriteGame'])
+          && (!('favouriteGame' in request.resource.data) || request.resource.data.favouriteGame in ['Rocket League', 'VALORANT', 'Overwatch 2', 'Apex Legends', 'MW4'])
           && request.resource.data.personalized is bool && request.resource.data.discoverable is bool
           && request.resource.data.acceptsMessages is bool;
     }
     // Directory publication and role changes remain trusted-service responsibilities.
     match /coachDirectory/{id} {
       allow read: if signedIn() && resource.data.published == true;
+      allow update: if verifiedCoach(id)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['headline','hourlyFils'])
+          && textWithin(request.resource.data.headline, 160) && shareable(request.resource.data.headline) && request.resource.data.headline.matches('[^\\r\\n]+')
+          && request.resource.data.hourlyFils is int && request.resource.data.hourlyFils >= 0
+          && request.resource.data.hourlyFils <= 1000000000;
+      match /achievements/summary {
+        allow get: if signedIn() && publishedCoach(id);
+      }
+      match /occupied/{quarter} {
+        function covers(start, target) {
+          let path = /databases/$(database)/documents/coachDirectory/$(id)/openings/$(string(start));
+          return exists(path) && target < start + get(path).data.minutes * 60
+              && get(path).data.available in [true, false];
+        }
+        function offered() {
+          let t = int(quarter);
+          return publishedCoach(id) && (covers(t, t) || covers(t - 900, t)
+              || covers(t - 1800, t) || covers(t - 2700, t));
+        }
+        function privateLock() {
+          return /databases/$(database)/documents/participantLocks/$(id + '__' + quarter);
+        }
+        // Only a single quarter of a published opening, or the user's own time, can be checked.
+        allow get: if signedIn() && quarter.matches('[0-9]{1,12}') && (isOwner(id) || offered());
+        allow create: if signedIn() && exactly(request.resource.data, ['busy']) && request.resource.data.busy == true
+            && participant(getAfter(privateLock()).data) && getAfter(privateLock()).data.createdAt == request.time;
+        allow delete: if signedIn() && !existsAfter(privateLock());
+      }
+      match /openings/{slot} {
+        function firstLock() {
+          return /databases/$(database)/documents/participantLocks/$(id + '__' + string(resource.data.startEpoch));
+        }
+        function claimed() {
+          let lock = getAfter(firstLock()).data;
+          let b = getAfter(/databases/$(database)/documents/bookings/$(lock.bookingID)).data;
+          return resource.data.available == true && request.resource.data.available == false
+              && b.coachUID == id && b.slotID == slot && participant(b)
+              && ((b.status == 'requested' && b.createdAt == request.time) || b.get('movedAt', null) == request.time);
+        }
+        function released() {
+          let lock = get(firstLock()).data;
+          let b = getAfter(/databases/$(database)/documents/bookings/$(lock.bookingID)).data;
+          return resource.data.available == false && request.resource.data.available == true
+              && b.coachUID == id && participant(b)
+              && ((b.slotID == slot && b.status in ['cancelled','declined'] && b.updatedAt == request.time)
+                  || (!('previousStart' in b)
+                      && get(/databases/$(database)/documents/bookings/$(lock.bookingID)).data.previousStart == resource.data.startEpoch));
+        }
+        // Rows from the earlier emulator schema may contain a reservation UUID.
+        allow read: if signedIn() && publishedCoach(id) && resource.data.available in [true, false];
+        allow create: if verifiedCoach(id) && slot == string(request.resource.data.startEpoch)
+            && exactly(request.resource.data, ['startEpoch','minutes','available'])
+            && validSlotStart(request.resource.data.startEpoch) && request.resource.data.minutes in [30,45,60]
+            && request.resource.data.available == true;
+        allow update: if signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['available'])
+            && (claimed() || released());
+        allow update: if verifiedCoach(id) && resource.data.available == true && validSlotStart(resource.data.startEpoch)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['minutes'])
+            && request.resource.data.minutes in [30,45,60];
+        allow delete: if verifiedCoach(id) && resource.data.available == true;
+      }
     }
-    // Coaching bookings are created only atomically alongside canonical 15-minute slotLocks.
+    // Coaching bookings are created only atomically alongside canonical 15-minute participant locks.
     match /bookings/{id} {
-      allow get: if signedIn() && (resource.data.playerUID == request.auth.uid || resource.data.coachUID == request.auth.uid);
+      allow get, list: if participant(resource.data);
+      function playerReview() {
+        let old = resource.data;
+        let next = request.resource.data;
+        return isOwner(old.playerUID) && old.status == 'completed' && !('rating' in old)
+            && next.diff(old).affectedKeys().hasOnly(['rating','feedback','ratedAt'])
+            && next.rating is int && next.rating >= 1 && next.rating <= 5
+            && next.feedback is string && next.feedback.size() <= 300 && next.ratedAt == request.time;
+      }
+      allow update: if bookingChange(id) || moveStart(id) || moveRelease() || playerReview() || proposalChange();
       allow create: if signedIn() && isUUID(id)
-          && exactly(request.resource.data, ['requestID', 'coachUID', 'playerUID', 'slotID', 'startEpoch', 'minutes', 'focus', 'status', 'createdAt'])
+          && request.resource.data.keys().hasAll(['requestID','coachUID','playerUID','slotID','startEpoch','minutes','focus','status','createdAt'])
+          && request.resource.data.keys().hasOnly(['requestID','coachUID','playerUID','slotID','startEpoch','minutes','focus','status','createdAt','hourlyFils','priceFils'])
           && request.resource.data.requestID == id
           && isOwner(request.resource.data.playerUID)
           && validCoachID(request.resource.data.coachUID)
           && request.resource.data.coachUID != request.auth.uid
-          && textWithin(request.resource.data.slotID, 128)
+          && request.resource.data.slotID.matches('[A-Za-z0-9_-]{1,128}')
+          && matchesOffer(request.resource.data) && openingReserved(request.resource.data)
           && validSlotStart(request.resource.data.startEpoch)
           && request.resource.data.minutes is int
           && request.resource.data.minutes in [30, 45, 60]
-          && textWithin(request.resource.data.focus, 160)
+          && textWithin(request.resource.data.focus, 160) && shareable(request.resource.data.focus)
           && request.resource.data.status == 'requested'
           && request.resource.data.createdAt == request.time
           && allLocksHeld(request.resource.data, id);
     }
-    match /slotLocks/{lockID} {
-      allow create: if signedIn()
+    function validLock(lockID) {
+      return signedIn()
           && exactly(request.resource.data, ['bookingID', 'coachUID', 'playerUID', 'startEpoch', 'bucketEpoch', 'createdAt'])
           && isUUID(request.resource.data.bookingID)
           && validCoachID(request.resource.data.coachUID)
-          && request.resource.data.coachUID != request.auth.uid
-          && isOwner(request.resource.data.playerUID)
+          && participant(request.resource.data)
           && validSlotStart(request.resource.data.startEpoch)
           && request.resource.data.bucketEpoch is int
           && request.resource.data.bucketEpoch % 900 == 0
-          && lockID == request.resource.data.coachUID + '__' + string(request.resource.data.bucketEpoch)
+          && lockID in [request.resource.data.coachUID + '__' + string(request.resource.data.bucketEpoch),
+                        request.resource.data.playerUID + '__' + string(request.resource.data.bucketEpoch)]
           && request.resource.data.createdAt == request.time
           && lockBelongsToBooking(request.resource.data);
     }
-    match /directMessages/{id} {
-      allow create: if signedIn()
-          && id.matches('[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}')
-          && exactly(request.resource.data, ['threadID', 'senderUID', 'recipientUID', 'body', 'sentAt'])
-          && isOwner(request.resource.data.senderUID)
-          && textWithin(request.resource.data.recipientUID, 128)
-          && request.resource.data.recipientUID != request.auth.uid
-          && textWithin(request.resource.data.threadID, 120)
-          && textWithin(request.resource.data.body, 2000)
-          && request.resource.data.sentAt == request.time;
-      allow get: if signedIn()
-          && (resource.data.senderUID == request.auth.uid || resource.data.recipientUID == request.auth.uid);
-      allow update: if signedIn()
-          && resource.data.recipientUID == request.auth.uid
-          && !resource.data.keys().hasAny(['readAt', 'readBy'])
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt', 'readBy'])
-          && request.resource.data.keys().hasAll(['readAt', 'readBy'])
-          && request.resource.data.readBy == request.auth.uid
-          && request.resource.data.readAt == request.time;
+    match /participantLocks/{lockID} {
+      function marker(lock) {
+        let uid = lockID == lock.coachUID + '__' + string(lock.bucketEpoch) ? lock.coachUID : lock.playerUID;
+        return /databases/$(database)/documents/coachDirectory/$(uid)/occupied/$(string(lock.bucketEpoch));
+      }
+      allow create: if validLock(lockID) && getAfter(marker(request.resource.data)).data.busy == true;
+      allow delete: if signedIn() && (cancelled(resource.data.bookingID) || releasingOld(resource.data)) && !existsAfter(marker(resource.data));
     }
   }
 }

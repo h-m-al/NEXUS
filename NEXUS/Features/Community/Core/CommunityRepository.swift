@@ -130,9 +130,9 @@ final class LocalCommunityRepository: SquadDirectoryRepository {
 
     private func folder() throws -> URL {
         if let directory { return directory }
-        return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                           appropriateFor: nil, create: false)
-            .appendingPathComponent("NEXUS-Sprint1-Demo", isDirectory: true)
+        let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                               appropriateFor: nil, create: false)
+        return NexusFiles.demoRoot(base).appendingPathComponent("NEXUS-Sprint1-Demo", isDirectory: true)
     }
 
     private func archiveURL() throws -> URL {
@@ -253,6 +253,7 @@ final class LocalCommunityRepository: SquadDirectoryRepository {
     func create(_ draft: SquadDraft) throws -> GameLobby {
         var state = try directoryState()
         var snapshot = state.snapshot(for: personaID)
+        try SharingSafety.check(draft.title, draft.goal)
         let lobby = try draft.lobby(host: snapshot.profile.username)
         state.customSquads.append(lobby)
         snapshot.joinedIDs.insert(lobby.id)
@@ -263,6 +264,7 @@ final class LocalCommunityRepository: SquadDirectoryRepository {
 
     func createRoom(_ room: LoungeRoom) throws {
         var state = try directoryState()
+        try SharingSafety.check(room.title)
         guard room.owner == personaID, room.validStoredRoom else { throw LoungeError.invalidRoom }
         state.voiceRooms.append(room)
         try persist(state)

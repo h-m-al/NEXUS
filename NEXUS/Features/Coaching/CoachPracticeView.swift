@@ -10,6 +10,10 @@ struct CoachPracticeView: View {
         _library = State(initialValue: CoachPracticeLibrary(personaID: personaID))
     }
 
+    init(library: CoachPracticeLibrary) {
+        _library = State(initialValue: library)
+    }
+
     var body: some View {
         Group {
             if library.personaID == "coach" {
@@ -22,12 +26,13 @@ struct CoachPracticeView: View {
                             ProgressView("Opening practice plans")
                         } else if library.plans.isEmpty {
                             Text("Create a plan or adapt a sample below for your next coaching session.")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(NexusTheme.secondary)
                         } else {
                             ForEach(library.plans) { plan in
                                 NavigationLink {
                                     PracticePlanDetail(library: library, source: plan, template: false)
                                 } label: { planLabel(plan) }
+                                .accessibilityIdentifier("practice.plan." + plan.id)
                             }
                         }
                     }
@@ -43,6 +48,7 @@ struct CoachPracticeView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("New plan", systemImage: "plus") { creating = .new() }
+                            .accessibilityIdentifier("practice.new")
                             .disabled(!library.loaded || library.loadError != nil)
                     }
                 }
@@ -54,16 +60,14 @@ struct CoachPracticeView: View {
             }
         }
         .navigationTitle("Practice library")
-        .sheet(item: $creating) { draft in
+        .studioSheet(item: $creating) { draft in
             PracticePlanEditor(library: library, initial: draft, original: nil)
         }
     }
 
     private func planLabel(_ plan: PracticePlan) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(plan.title).font(.headline)
-            Text(plan.game).font(.subheadline).foregroundStyle(NexusTheme.secondary)
-        }
+        StudioCaseRow(symbol: "list.number", title: plan.title, context: plan.objective,
+                      status: plan.game + " · \(plan.steps.count) drills")
     }
 }
 
@@ -86,8 +90,8 @@ private struct PracticePlanDetail: View {
             } else if let plan {
                 List {
                     Section {
-                        Text(plan.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Label(plan.game, systemImage: "gamecontroller")
+                        StudioHeading(symbol: "gamecontroller", eyebrow: plan.game, title: plan.title,
+                                      detail: template ? "Sample · Adapt before using" : "Saved on this device")
                     }
                     Section("Learning objective") { Text(plan.objective) }
                     Section("Run the drill") {
@@ -121,7 +125,7 @@ private struct PracticePlanDetail: View {
         .navigationTitle(template ? "Sample drill" : "Practice plan")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: library.refresh)
-        .sheet(item: $editor) { initial in
+        .studioSheet(item: $editor) { initial in
             PracticePlanEditor(library: library, initial: initial, original: template ? nil : initial) { title in
                 if template { savedCopy = title }
             }
@@ -179,6 +183,7 @@ private struct PracticePlanEditor: View {
                     TextField("Debrief question", text: $draft.debrief, axis: .vertical).lineLimit(2...5)
                 }
             }
+            .nexusReadingColumn(maximum: 620).scrollDismissesKeyboard(.interactively)
             .navigationTitle(original == nil ? "New practice plan" : "Edit practice plan")
             .navigationBarTitleDisplayMode(.inline)
             .interactiveDismissDisabled(initial != draft)

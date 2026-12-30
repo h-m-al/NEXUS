@@ -6,8 +6,33 @@
 	objectVersion = 110;
 	objects = {
 
+/* Begin PBXBuildFile section */
+        471000000000000000000005 /* FirebaseAnalyticsCore in Frameworks */ = {isa = PBXBuildFile; productRef = 471000000000000000000003; };
+        471000000000000000000006 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = 471000000000000000000004; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A11000000000000000000007 /* NEXUS app proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 37026F4130B95D6B00F4AD67 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 37026F4830B95D6B00F4AD67;
+			remoteInfo = NEXUS;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		A11000000000000000000006 /* NEXUS app dependency */ = {
+			isa = PBXTargetDependency;
+			target = 37026F4830B95D6B00F4AD67 /* NEXUS */;
+			targetProxy = A11000000000000000000007 /* NEXUS app proxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin PBXFileReference section */
+        471000000000000000000001 /* Sprint2.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Configuration/Sprint2.xcconfig; sourceTree = "<group>"; };
 		37026F4930B95D6B00F4AD67 /* NEXUS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NEXUS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A11000000000000000000002 /* NEXUSUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NEXUSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -16,13 +41,26 @@
 			path = NEXUS;
 			sourceTree = "<group>";
 		};
+		A11000000000000000000001 /* NEXUSUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = NEXUSUITests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		37026F4630B95D6B00F4AD67 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
+				471000000000000000000005,
+				471000000000000000000006,
 			);
+		};
+		A11000000000000000000005 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
@@ -30,7 +68,9 @@
 		37026F4030B95D6B00F4AD67 = {
 			isa = PBXGroup;
 			children = (
+				471000000000000000000001,
 				37026F4B30B95D6B00F4AD67 /* NEXUS */,
+				A11000000000000000000001 /* NEXUSUITests */,
 				37026F4A30B95D6B00F4AD67 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -39,6 +79,7 @@
 			isa = PBXGroup;
 			children = (
 				37026F4930B95D6B00F4AD67 /* NEXUS.app */,
+				A11000000000000000000002 /* NEXUSUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -60,9 +101,25 @@
 				37026F4B30B95D6B00F4AD67 /* NEXUS */,
 			);
 			name = NEXUS;
+			packageProductDependencies = (471000000000000000000003, 471000000000000000000004,);
 			productName = NEXUS;
 			productReference = 37026F4930B95D6B00F4AD67 /* NEXUS.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A11000000000000000000003 /* NEXUSUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A11000000000000000000008 /* NEXUSUITests configurations */;
+			buildPhases = (
+				A11000000000000000000004 /* Sources */,
+				A11000000000000000000005 /* Frameworks */,
+			);
+			buildRules = ();
+			dependencies = (A11000000000000000000006 /* NEXUS app dependency */,);
+			fileSystemSynchronizedGroups = (A11000000000000000000001 /* NEXUSUITests */,);
+			name = NEXUSUITests;
+			productName = NEXUSUITests;
+			productReference = A11000000000000000000002 /* NEXUSUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 /* End PBXNativeTarget section */
 
@@ -74,6 +131,10 @@
 				LastSwiftUpdateCheck = 2700;
 				LastUpgradeCheck = 2700;
 				TargetAttributes = {
+					A11000000000000000000003 = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = 37026F4830B95D6B00F4AD67;
+					};
 					37026F4830B95D6B00F4AD67 = {
 						CreatedOnToolsVersion = 27.0;
 					};
@@ -90,9 +151,11 @@
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 37026F4A30B95D6B00F4AD67 /* Products */;
+			packageReferences = (471000000000000000000002,);
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				A11000000000000000000003 /* NEXUSUITests */,
 				37026F4830B95D6B00F4AD67 /* NEXUS */,
 			);
 		};
@@ -112,7 +175,22 @@
 			files = (
 			);
 		};
+		A11000000000000000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+        471000000000000000000002 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/firebase/firebase-ios-sdk.git"; requirement = {kind = exactVersion; version = 12.6.0; }; };
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+        471000000000000000000003 = {isa = XCSwiftPackageProductDependency; package = 471000000000000000000002; productName = FirebaseAnalyticsCore; };
+        471000000000000000000004 = {isa = XCSwiftPackageProductDependency; package = 471000000000000000000002; productName = FirebaseCore; };
+/* End XCSwiftPackageProductDependency section */
 
 /* Begin XCBuildConfiguration section */
 		37026F5230B95D6D00F4AD67 /* Debug configuration for PBXProject "NEXUS" */ = {
@@ -236,6 +314,7 @@
 		};
 		37026F5530B95D6D00F4AD67 /* Debug configuration for PBXNativeTarget "NEXUS" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 471000000000000000000001;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -245,7 +324,10 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "NEXUS";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Unmute to send your voice from this device to the lounge member you selected, or check your microphone locally.";
+				INFOPLIST_FILE = Configuration/Info.plist;
+				OTHER_LDFLAGS = ("$(inherited)", "-ObjC",);
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -253,7 +335,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = BP.NEXUS;
+				PRODUCT_BUNDLE_IDENTIFIER = BP.NEXUS.Sprint2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -267,6 +349,7 @@
 		};
 		37026F5630B95D6D00F4AD67 /* Release configuration for PBXNativeTarget "NEXUS" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 471000000000000000000001;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -276,7 +359,10 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "NEXUS";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Unmute to send your voice from this device to the lounge member you selected, or check your microphone locally.";
+				INFOPLIST_FILE = Configuration/Info.plist;
+				OTHER_LDFLAGS = ("$(inherited)", "-ObjC",);
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -284,7 +370,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = BP.NEXUS;
+				PRODUCT_BUNDLE_IDENTIFIER = BP.NEXUS.Sprint2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -293,6 +379,32 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A11000000000000000000009 /* Debug NEXUSUITests */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = BP.NEXUS.Sprint2.UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = NEXUS;
+			};
+			name = Debug;
+		};
+		A1100000000000000000000A /* Release NEXUSUITests */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = BP.NEXUS.Sprint2.UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = NEXUS;
 			};
 			name = Release;
 		};
@@ -313,6 +425,12 @@
 				37026F5530B95D6D00F4AD67 /* Debug configuration for PBXNativeTarget "NEXUS" */,
 				37026F5630B95D6D00F4AD67 /* Release configuration for PBXNativeTarget "NEXUS" */,
 			);
+			defaultConfigurationName = Release;
+		};
+		A11000000000000000000008 /* NEXUSUITests configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A11000000000000000000009 /* Debug */, A1100000000000000000000A /* Release */,);
+			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */

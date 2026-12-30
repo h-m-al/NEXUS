@@ -27,7 +27,8 @@ struct LocalReportIntake {
         self.now = now
     }
 
-    func submit(_ request: NexusReportRequest) throws {
+    @discardableResult
+    func submit(_ request: NexusReportRequest) throws -> String {
         guard let sender = currentPersona(), ["player", "coach"].contains(sender) else { throw ReportIntakeError.missingSession }
         let subject = request.subjectID.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = request.reportedUser.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -40,10 +41,12 @@ struct LocalReportIntake {
         guard !records.contains(where: {
             $0.status == .pending && $0.evidenceKind == kind && $0.subjectID == subject && $0.submittedBy == sender
         }) else { throw ReportIntakeError.alreadyPending }
-        records.append(ModerationReport(id: "NXR-" + UUID().uuidString, kind: kind, reportedPlayer: name, reason: reason,
+        let id = "NXR-" + UUID().uuidString
+        records.append(ModerationReport(id: id, kind: kind, reportedPlayer: name, reason: reason,
             contentPreview: evidence, reporterNote: "Submitted from the " + sender + " demo.", priority: .normal,
             reportedAt: now(), status: .pending, reviewedAt: nil, submittedBy: sender, subjectID: subject))
         try repository.saveReports(records)
+        return id
     }
 }
 

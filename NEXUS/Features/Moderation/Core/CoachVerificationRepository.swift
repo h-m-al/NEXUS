@@ -78,7 +78,12 @@ final class LocalCoachVerificationRepository: CoachVerificationRepository {
 
         try validate(archive.applications)
 
-        return archive.applications
+        var applications = archive.applications
+        if !applications.contains(where: { $0.id == "NXC-1002" }),
+           let index = applications.firstIndex(where: { $0.id == "Vortex" }) {
+            applications[index].normalizeSampleReference()
+        }
+        return applications
     }
 
     // MARK: - Save Applications
@@ -128,7 +133,7 @@ final class LocalCoachVerificationRepository: CoachVerificationRepository {
             create: true
         )
 
-        return baseURL
+        return NexusFiles.demoRoot(baseURL)
             .appendingPathComponent(
                 "NEXUS-Sprint1-Demo",
                 isDirectory: true

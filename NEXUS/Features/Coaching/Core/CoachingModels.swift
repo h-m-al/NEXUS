@@ -1,4 +1,7 @@
 import Foundation
+#if SWIFT_PACKAGE
+import NexusPlatformCore
+#endif
 
 nonisolated struct CoachingListing: Identifiable, Equatable {
     let id: String
@@ -36,13 +39,23 @@ nonisolated struct CoachingListing: Identifiable, Equatable {
     }
 
     func quote(minutes: Int) -> Int? {
-        guard let hourlyFils, CoachingBooking.durations.contains(minutes) else { return nil }
+        guard let hourlyFils, (0...1_000_000_000).contains(hourlyFils), CoachingBooking.durations.contains(minutes) else { return nil }
         return hourlyFils * minutes / 60
     }
 
     static func amount(_ fils: Int) -> String {
         let fraction = String(fils % 1000)
         return "BD \(fils / 1000)." + String(repeating: "0", count: 3 - fraction.count) + fraction
+    }
+}
+
+nonisolated enum StudioAgenda {
+    static func title(requests: Int, ready: Int, waiting: Int, scheduled: Bool) -> String {
+        if requests > 0 && ready > 0 { return "\(requests + ready) items need attention" }
+        if requests > 0 { return requests == 1 ? "1 request to review" : "\(requests) requests to review" }
+        if ready > 0 { return ready == 1 ? "1 session to complete" : "\(ready) sessions to complete" }
+        if waiting > 0 { return "Waiting for player replies" }
+        return scheduled ? "Session scheduled" : "You’re up to date"
     }
 }
 
@@ -59,14 +72,28 @@ nonisolated enum CoachingStatus: String, Codable {
     case confirmed = "Confirmed"
     case completed = "Completed"
     case cancelled = "Cancelled"
+    case declined = "Declined"
     case expired = "Expired request"
+}
+
+nonisolated struct CoachingProposal: Codable, Equatable {
+    let slotID: String
+    let start: Date
+    let minutes: Int
+    let reason: String
+    var end: Date { start.addingTimeInterval(Double(minutes) * 60) }
+    static func valid(_ reason: String) -> Bool {
+        SharingSafety.decisionReason(reason, limit: 300) == reason
+    }
+    // Read old private archives under the format they were saved with.
+    static func readable(_ reason: String) -> Bool {
+        let text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text == reason && (8...300).contains(text.unicodeScalars.count)
+    }
 }
 
 nonisolated struct CoachingBooking: Identifiable, Codable, Equatable {
     static let durations = [30, 45, 60]
-    var updated: Date
-    var status: CoachingStatus
-    var practicePlan: PracticePlan? = nil
     let id: String
     let coachID: String
     let playerID: String
@@ -78,11 +105,14 @@ nonisolated struct CoachingBooking: Identifiable, Codable, Equatable {
     let created: Date
     var updated: Date
     var status: CoachingStatus
+    var practicePlan: PracticePlan?
+    var proposal: CoachingProposal?
+    var declineReason: String?
     var end: Date { start.addingTimeInterval(Double(minutes) * 60) }
     func statusText(at date: Date) -> String {
         status == .requested && date >= start ? "Expired request" : status.rawValue
     }
-    var occupiesTime: Bool { status != .cancelled && status != .expired }
+    var occupiesTime: Bool { status != .cancelled && status != .declined && status != .expired }
     func occupiesTime(at instant: Date) -> Bool {
         occupiesTime && !(status == .requested && start <= instant)
     }
@@ -90,7 +120,7 @@ nonisolated struct CoachingBooking: Identifiable, Codable, Equatable {
 }
 
 nonisolated enum CoachingIssue: LocalizedError, Equatable {
-    case permission, invalidTime, slotConflict, bookingConflict, unavailable, staleRequest, invalidFocus, invalidState, invalidArchive
+    case permission, invalidTime, slotConflict, bookingConflict, unavailable, staleRequest, invalidFocus, invalidState, invalidReason, invalidArchive
 
     var errorDescription: String? {
         switch self {
@@ -102,6 +132,7 @@ nonisolated enum CoachingIssue: LocalizedError, Equatable {
         case .unavailable: return "That opening has changed. Review the latest availability."
         case .invalidFocus: return "Describe your training goal in 1–160 characters."
         case .invalidState: return "This session has changed or is outside the time for that action."
+        case .invalidReason: return "Give your player a reason in 8–300 characters."
         case .invalidArchive: return "The local coaching schedule could not be validated. Its saved data has been preserved."
         }
     }
@@ -124,14 +155,26 @@ nonisolated struct CoachingMilestone: Identifiable {
     }
 
     static func progress(bookings: [CoachingBooking]) -> [Self] {
-        let completed = bookings.filter { $0.status == .completed }
-        let minutes = completed.reduce(0) { $0 + $1.minutes }
+        progress(completedMinutes: bookings.filter { $0.status == .completed }.map(\.minutes))
+    }
+
+    static func progress(completedMinutes: [Int]) -> [Self] {
+        progress(count: completedMinutes.count, minutes: completedMinutes.reduce(0, +))
+    }
+
+    static func recommendation(positiveReviews: Int) -> Self {
+        Self(id: "recommended", title: "Player recommended", category: "Player feedback",
+             detail: "Receive four or five stars from three completed coaching sessions.", symbol: "star.circle",
+             current: positiveReviews, goal: 3)
+    }
+
+    static func progress(count: Int, minutes: Int) -> [Self] {
         return [
-            Self(id: "first", title: "First whistle", category: "Practice", detail: "Complete your first local coaching session.", symbol: "whistle",
-                 current: completed.count, goal: 1),
-            Self(id: "lessons", title: "Repeatable results", category: "Consistency", detail: "Complete five local sessions.", symbol: "repeat",
-                 current: completed.count, goal: 5),
-            Self(id: "hours", title: "Time on task", category: "Experience", detail: "Coach for 180 minutes across completed local sessions.", symbol: "clock",
+            Self(id: "first", title: "First whistle", category: "Practice", detail: "Complete your first coaching session.", symbol: "whistle",
+                 current: count, goal: 1),
+            Self(id: "lessons", title: "Repeatable results", category: "Consistency", detail: "Complete five sessions.", symbol: "repeat",
+                 current: count, goal: 5),
+            Self(id: "hours", title: "Time on task", category: "Experience", detail: "Coach for 180 minutes across completed sessions.", symbol: "clock",
                  current: minutes, goal: 180)
         ]
     }

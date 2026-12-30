@@ -11,11 +11,12 @@ let package = Package(
         .target(name: "NexusCommunityCore", dependencies: ["NexusPlatformCore"], path: "NEXUS/Features/Community/Core"),
         .target(name: "NexusDiscoveryCore", dependencies: ["NexusPlatformCore"], path: "NEXUS/Features/Discovery/Core"),
         .target(name: "NexusCoachingCore", dependencies: ["NexusPlatformCore"], path: "NEXUS/Features/Coaching/Core"),
+        .target(name: "EmulatorTestSupport", path: "Tests/Support"),
         .testTarget(name: "PlatformCoreTests", dependencies: ["NexusPlatformCore"], path: "Tests/PlatformCoreTests"),
         .testTarget(name: "NEXUSModerationCoreTests", dependencies: ["NEXUSModerationCore", "NexusPlatformCore"], path: "Tests/ModerationCoreTests"),
         .testTarget(name: "CommunityCoreTests", dependencies: ["NexusCommunityCore", "NexusPlatformCore"], path: "Tests/CommunityCoreTests"),
-        .testTarget(name: "DiscoveryCoreTests", dependencies: ["NexusDiscoveryCore", "NexusPlatformCore"], path: "Tests/DiscoveryCoreTests"),
+        .testTarget(name: "DiscoveryCoreTests", dependencies: ["EmulatorTestSupport", "NexusDiscoveryCore", "NexusPlatformCore"], path: "Tests/DiscoveryCoreTests"),
         .testTarget(name: "CoachingCoreTests", dependencies: ["NexusCoachingCore", "NexusPlatformCore"], path: "Tests/CoachingCoreTests"),
-        .testTarget(name: "JourneyTests", dependencies: ["NexusCommunityCore", "NexusDiscoveryCore", "NEXUSModerationCore", "NexusCoachingCore", "NexusPlatformCore"], path: "Tests/JourneyTests")
+        .testTarget(name: "JourneyTests", dependencies: ["EmulatorTestSupport", "NexusCommunityCore", "NexusDiscoveryCore", "NEXUSModerationCore", "NexusCoachingCore", "NexusPlatformCore"], path: "Tests/JourneyTests")
     ]
 )

@@ -3,20 +3,40 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Only Google-owned HTTPS endpoints or the simulator host's loopback are supported.
+nonisolated enum FirebaseSquadCatalog {
+    // The same six IDs and capacities are enforced by the squadRosters rules.
+    static let capacities = ["rl-rotations": 3, "val-retakes": 5, "ow-dive": 5,
+                                     "apex-route": 3, "rl-doubles": 2, "val-scrim": 5]
+
+    static func isCustom(_ id: String) -> Bool {
+        id.hasPrefix("squad-") && id.count == 42 && UUID(uuidString: String(id.dropFirst(6))) != nil
+    }
+
+    static func supports(_ id: String) -> Bool { capacities[id] != nil || isCustom(id) }
+
+    static func squad(forRoom room: String) -> String? {
+        guard room.hasPrefix("voice-") else { return nil }
+        let id = String(room.dropFirst("voice-".count))
+        return supports(id) ? id : nil
+    }
+}
+
+/// Firebase uses project endpoints. Only the authenticated clip gateway can be hosted separately.
 nonisolated struct FirebaseConfiguration: Equatable, Sendable {
     let projectID: String
     let webAPIKey: String
     let isEmulator: Bool
     let databaseOrigin: URL
+    let highlightMediaBaseURL: URL
 
-    static let emulator = FirebaseConfiguration(projectID: "demo-nexus", webAPIKey: "demo-local", isEmulator: true, databaseOrigin: URL(string: "http://127.0.0.1:9000")!)
+    static let emulator = FirebaseConfiguration(projectID: "demo-nexus", webAPIKey: "demo-local", isEmulator: true,
+        databaseOrigin: URL(string: "http://127.0.0.1:9000")!, highlightMediaBaseURL: URL(string: "http://127.0.0.1:8787")!)
 
     static func selected(environment: [String: String], allowsEmulator: Bool) -> Self? {
         let project = environment["NEXUS_FIREBASE_PROJECT_ID"]
         let key = environment["NEXUS_FIREBASE_WEB_API_KEY"]
         guard project != nil || key != nil || environment["NEXUS_FIREBASE_DATABASE_URL"] != nil else { return allowsEmulator ? .emulator : nil }
-        guard let project, let key,
+        guard let project, let key, !project.hasPrefix("demo-"),
               project.range(of: #"^[a-z][a-z0-9-]{4,28}[a-z0-9]\z"#, options: .regularExpression) != nil,
               key.range(of: #"^[A-Za-z0-9_-]{20,128}\z"#, options: .regularExpression) != nil else { return nil }
         let address = environment["NEXUS_FIREBASE_DATABASE_URL"] ?? "https://\(project)-default-rtdb.firebaseio.com"
@@ -27,7 +47,20 @@ nonisolated struct FirebaseConfiguration: Equatable, Sendable {
               host == "\(project)-default-rtdb.firebaseio.com" ||
                 host.range(of: "^\(project)-default-rtdb\\.[a-z0-9-]+\\.firebasedatabase\\.app$", options: .regularExpression) != nil,
               let origin = URL(string: "https://" + host) else { return nil }
-        return Self(projectID: project, webAPIKey: key, isEmulator: false, databaseOrigin: origin)
+        let override = environment["NEXUS_HIGHLIGHT_MEDIA_URL"] ?? ""
+        let addressForClips = override.isEmpty ? "https://us-central1-\(project).cloudfunctions.net/highlightMedia" : override
+        guard let mediaURL = hostedMediaURL(addressForClips) else { return nil }
+        return Self(projectID: project, webAPIKey: key, isEmulator: false, databaseOrigin: origin, highlightMediaBaseURL: mediaURL)
+    }
+
+    private static func hostedMediaURL(_ address: String) -> URL? {
+        // Match the build script's HTTPS DNS name, optional port and plain route segments.
+        // Exclude credentials, query strings, fragments, escapes and path traversal.
+        let label = #"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"#
+        let pattern = #"^https://(?:\#(label)\.)+[A-Za-z]{2,63}(?::[1-9][0-9]{0,4})?(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*/?\z"#
+        guard address.range(of: pattern, options: .regularExpression) != nil,
+              let url = URL(string: address), (url.port ?? 443) <= 65535 else { return nil }
+        return url
     }
 
     var label: String { isEmulator ? "Local Firebase emulator" : "Firebase · \(projectID)" }
@@ -44,11 +77,24 @@ nonisolated struct FirebaseConfiguration: Equatable, Sendable {
         return URL(string: "\(origin)/v1/\(path)?key=\(webAPIKey)")!
     }
 
-    private init(projectID: String, webAPIKey: String, isEmulator: Bool, databaseOrigin: URL) {
+    // Restricted Apple client keys require a bundle header for both Auth and
+    // Secure Token. Never send it to the emulator or the separate media gateway.
+    func identityRequest(method: String, refresh: Bool = false,
+                         bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> URLRequest {
+        var request = URLRequest(url: identityURL(method: method, refresh: refresh))
+        request.httpMethod = "POST"
+        if !isEmulator, let bundleIdentifier, !bundleIdentifier.isEmpty {
+            request.setValue(bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
+        }
+        return request
+    }
+
+    private init(projectID: String, webAPIKey: String, isEmulator: Bool, databaseOrigin: URL, highlightMediaBaseURL: URL) {
         self.projectID = projectID
         self.webAPIKey = webAPIKey
         self.isEmulator = isEmulator
         self.databaseOrigin = databaseOrigin
+        self.highlightMediaBaseURL = highlightMediaBaseURL
     }
 }
 
@@ -63,6 +109,18 @@ nonisolated struct ExternalIdentity: Equatable, Sendable {
     }
 }
 
+nonisolated struct SavedFirebaseSession: Codable, Equatable {
+    let uid: String
+    let refreshToken: String
+}
+
+@MainActor
+protocol FirebaseSessionStore {
+    func load() throws -> SavedFirebaseSession?
+    func save(_ session: SavedFirebaseSession) throws
+    func clear()
+}
+
 @MainActor
 protocol AccountIdentityService {
     func signIn(email: String, password: String) async throws -> ExternalIdentity
@@ -72,10 +130,12 @@ protocol AccountIdentityService {
 }
 
 nonisolated enum IdentityIssue: LocalizedError, Equatable {
-    case invalidCredentials, alreadyRegistered, weakPassword, throttled, unavailable, badResponse, signInAgain
+    case invalidCredentials, invalidEmail, alreadyRegistered, weakPassword, throttled, unavailable, badResponse, signInAgain, accountDisabled
     var errorDescription: String? {
         switch self {
+        case .accountDisabled: "This account has been disabled. Contact a moderator if you need help."
         case .invalidCredentials: "Check the email and password."
+        case .invalidEmail: "Check the email address and try again."
         case .alreadyRegistered: "Try signing in or request a password reset."
         case .weakPassword: "Choose a longer password."
         case .throttled: "Too many requests. Try again later."
@@ -97,19 +157,25 @@ nonisolated private final class NoRedirectDelegate: NSObject, URLSessionTaskDele
 final class FirebaseIdentityService: AccountIdentityService {
     typealias Transport = (URLRequest) async throws -> (Data, Int)
     let configuration: FirebaseConfiguration
+    private let sessionStore: (any FirebaseSessionStore)?
     private let transport: Transport
     private let now: () -> Date
     private var epoch = UUID()
     private var token: String?
+    private var renewal: (id: UUID, task: Task<Void, Error>)?
+    private var sessionEndHandlers: [UUID: @MainActor (IdentityIssue) -> Void] = [:]
     private var refreshToken: String?
     private var expiresAt = Date.distantPast
     private(set) var identity: ExternalIdentity?
 
-    convenience init(configuration: FirebaseConfiguration = .emulator, transport: Transport? = nil) {
-        self.init(configuration: configuration, now: { Date() }, transport: transport)
+    convenience init(configuration: FirebaseConfiguration = .emulator, sessionStore: (any FirebaseSessionStore)? = nil,
+                     transport: Transport? = nil) {
+        self.init(configuration: configuration, now: { Date() }, sessionStore: sessionStore, transport: transport)
     }
 
-    init(configuration: FirebaseConfiguration, now: @escaping () -> Date, transport: Transport?) {
+    init(configuration: FirebaseConfiguration, now: @escaping () -> Date,
+         sessionStore: (any FirebaseSessionStore)? = nil, transport: Transport?) {
+        self.sessionStore = sessionStore
         self.configuration = configuration
         self.now = now
         if let transport {
@@ -141,33 +207,152 @@ final class FirebaseIdentityService: AccountIdentityService {
         _ = try await send("sendOobCode", body: ["requestType": "PASSWORD_RESET", "email": email], reset: true)
     }
 
-    func signOut() {
+    @discardableResult
+    func restoreSession() async throws -> ExternalIdentity? {
+        if let identity { return identity }
+        guard let saved = try sessionStore?.load() else { return nil }
+        guard Self.validUID(saved.uid), !saved.refreshToken.isEmpty else {
+            signOut()
+            throw IdentityIssue.signInAgain
+        }
+        try await exchange(saved, expected: epoch)
+        return identity
+    }
+
+    func signOut() { invalidate(.signInAgain) }
+
+    private func invalidate(_ reason: IdentityIssue) {
+        // Signing out an older window must not erase a different account remembered by another window.
+        let remembered = try? sessionStore?.load()
+        if identity == nil || remembered == nil || remembered?.uid == identity?.userID { sessionStore?.clear() }
         epoch = UUID()
+        renewal?.task.cancel()
+        renewal = nil
         identity = nil
         token = nil
         refreshToken = nil
         expiresAt = .distantPast
+        let callbacks = Array(sessionEndHandlers.values)
+        sessionEndHandlers.removeAll()
+        for callback in callbacks { callback(reason) }
     }
+
+    func onSessionEnd(_ callback: @escaping @MainActor () -> Void) -> UUID {
+        onSessionInvalidated { _ in callback() }
+    }
+
+    func onSessionInvalidated(_ callback: @escaping @MainActor (IdentityIssue) -> Void) -> UUID {
+        let id = UUID()
+        sessionEndHandlers[id] = callback
+        return id
+    }
+
+    func removeSessionEndHandler(_ id: UUID) { sessionEndHandlers[id] = nil }
 
     /// All Firestore calls use the same transport and an in-memory end-user token.
     func authorized(_ input: URLRequest) async throws -> (Data, Int) {
         guard identity != nil, let url = input.url,
               url.absoluteString.hasPrefix(configuration.firestoreURL.absoluteString + "/") ||
-              url.absoluteString == configuration.firestoreURL.absoluteString + ":commit" else { throw IdentityIssue.signInAgain }
+              url.absoluteString == configuration.firestoreURL.absoluteString + ":commit" ||
+              url.absoluteString == configuration.firestoreURL.absoluteString + ":batchGet" ||
+              url.absoluteString == configuration.firestoreURL.absoluteString + ":runQuery" else { throw IdentityIssue.signInAgain }
         return try await authenticated(input, usingQuery: false)
+    }
+
+    // Both reads and writes use the build's gateway and the same non-redirecting ID-token transport.
+    func transferHighlightMedia(id: UUID, bytes: Data?) async throws -> (Data, Int) {
+        guard identity != nil else { throw IdentityIssue.signInAgain }
+        var request = URLRequest(url: configuration.highlightMediaBaseURL.appendingPathComponent(id.uuidString.lowercased()))
+        if let bytes {
+            request.httpMethod = "PUT"
+            request.httpBody = bytes
+            request.setValue("video/mp4", forHTTPHeaderField: "Content-Type")
+        }
+        return try await authenticated(request, usingQuery: false)
+    }
+
+    func hasSquadLoungeGrant(squad: String, uid: String) async throws -> Bool {
+        guard identity?.userID == uid, Self.validLoungeUID(uid),
+              FirebaseSquadCatalog.squad(forRoom: "voice-" + squad) == squad else { throw IdentityIssue.signInAgain }
+        let url = configuration.databaseOrigin.appendingPathComponent("squadLounges/voice-" + squad + "/members/" + uid + ".json")
+        let (data, status) = try await authenticated(URLRequest(url: url), usingQuery: true)
+        if status == 401 || status == 403 { return false }
+        guard status == 200 else { throw IdentityIssue.unavailable }
+        return try JSONDecoder().decode(Bool?.self, from: data) == true
+    }
+
+    private func permitsPresenceURL(_ url: URL) -> Bool {
+        let base = configuration.databaseOrigin.absoluteString
+        if url.absoluteString.hasPrefix(base + "/loungePresence/") { return true }
+        guard url.absoluteString.hasPrefix(base + "/squadLounges/") else { return false }
+        let parts = url.pathComponents
+        guard parts.count >= 4, parts[1] == "squadLounges", FirebaseSquadCatalog.squad(forRoom: parts[2]) != nil else { return false }
+        return (parts.count == 4 && parts[3] == "presence.json") ||
+            (parts.count == 5 && parts[3] == "presence" && parts[4].hasSuffix(".json"))
     }
 
     func authorizedPresence(_ input: URLRequest) async throws -> (Data, Int) {
         guard identity != nil, let url = input.url,
-              url.absoluteString.hasPrefix(configuration.databaseOrigin.absoluteString + "/loungePresence/") else {
+              permitsPresenceURL(url) else {
             throw IdentityIssue.signInAgain
         }
         return try await authenticated(input, usingQuery: true)
     }
 
-    private func authenticated(_ input: URLRequest, usingQuery: Bool) async throws -> (Data, Int) {
+    func authorizedVoiceSignal(_ input: URLRequest) async throws -> (Data, Int) {
+        guard identity != nil, let url = input.url,
+              url.absoluteString.hasPrefix(configuration.databaseOrigin.absoluteString + "/loungeVoice/") else {
+            throw IdentityIssue.signInAgain
+        }
+        return try await authenticated(input, usingQuery: true)
+    }
+
+    static func validLoungeUID(_ uid: String) -> Bool {
+        validUID(uid) && uid.rangeOfCharacter(from: CharacterSet(charactersIn: ".$#[]")) == nil &&
+            uid == uid.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func loungeSuspensionURL(_ uid: String) -> URL {
+        configuration.databaseOrigin.appendingPathComponent("loungeSuspensions").appendingPathComponent(uid + ".json")
+    }
+
+    func reviewerLoungeSuspension(for uid: String, setExpiry: Int64? = nil) async throws -> (Data, Int) {
+        guard identity?.isReviewer == true, uid != identity?.userID, Self.validLoungeUID(uid) else {
+            throw IdentityIssue.signInAgain
+        }
+        var request = URLRequest(url: loungeSuspensionURL(uid))
+        if let setExpiry {
+            request.httpMethod = "PUT"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(String(setExpiry).utf8)
+        }
+        return try await authenticated(request, usingQuery: true)
+    }
+
+    /// The database exposes this value to its owner only while the suspension is active on the server.
+    func activeLoungeSuspensionEnd(for uid: String) async throws -> Date? {
+        guard identity?.userID == uid, Self.validLoungeUID(uid) else {
+            throw IdentityIssue.signInAgain
+        }
+        let url = loungeSuspensionURL(uid)
+        let (data, status) = try await authenticated(URLRequest(url: url), usingQuery: true)
+        guard status == 200, let milliseconds = try? JSONDecoder().decode(Double.self, from: data),
+              milliseconds.isFinite else { return nil }
+        return Date(timeIntervalSince1970: milliseconds / 1000)
+    }
+
+    /// Prepare only an authenticated stream to this project's lounge subtree.
+    func preparePresenceStream(_ input: URLRequest, refreshToken: Bool) async throws -> URLRequest {
+        guard identity != nil, let url = input.url, input.httpMethod == "GET",
+              permitsPresenceURL(url) else {
+            throw IdentityIssue.signInAgain
+        }
+        return try await prepared(input, usingQuery: true, forceRefresh: refreshToken).request
+    }
+
+    private func prepared(_ input: URLRequest, usingQuery: Bool, forceRefresh: Bool) async throws -> (request: URLRequest, epoch: UUID) {
         let expected = epoch
-        if expiresAt.timeIntervalSince(now()) < 60 { try await refresh(expected: expected) }
+        if forceRefresh || expiresAt.timeIntervalSince(now()) < 60 { try await renew(expected: expected) }
         try check(expected)
         guard let token else { throw IdentityIssue.signInAgain }
         var request = input
@@ -182,9 +367,19 @@ final class FirebaseIdentityService: AccountIdentityService {
         } else {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
+        return (request, expected)
+    }
+
+    private func authenticated(_ input: URLRequest, usingQuery: Bool) async throws -> (Data, Int) {
+        let (request, expected) = try await prepared(input, usingQuery: usingQuery, forceRefresh: false)
         let (data, status) = try await execute(request)
         try check(expected)
-        if status == 401 && !usingQuery { signOut(); throw IdentityIssue.signInAgain }
+        // A Firestore request already in flight may have used a token that the lounge has since renewed.
+        if status == 401, !usingQuery, let token,
+           request.value(forHTTPHeaderField: "Authorization") == "Bearer \(token)" {
+            signOut()
+            throw IdentityIssue.signInAgain
+        }
         return (data, status)
     }
 
@@ -202,6 +397,10 @@ final class FirebaseIdentityService: AccountIdentityService {
         guard let reply = try? JSONDecoder().decode(Reply.self, from: data),
               Self.validUID(reply.localId), !reply.idToken.isEmpty else { throw IdentityIssue.badResponse }
         let account = Self.identity(from: reply.idToken, userID: reply.localId)
+        if let sessionStore {
+            guard let refresh = reply.refreshToken, !refresh.isEmpty else { throw IdentityIssue.badResponse }
+            try sessionStore.save(SavedFirebaseSession(uid: reply.localId, refreshToken: refresh))
+        }
         identity = account
         token = reply.idToken
         refreshToken = reply.refreshToken
@@ -209,42 +408,89 @@ final class FirebaseIdentityService: AccountIdentityService {
         return account
     }
 
+    func refreshRoles() async throws -> ExternalIdentity {
+        guard identity != nil else { throw IdentityIssue.signInAgain }
+        try await renew(expected: epoch)
+        guard let identity else { throw IdentityIssue.signInAgain }
+        return identity
+    }
+
+    /// A reconnect may overlap a foreground write. Both share the same credential exchange.
+    func verifyCurrentAccount() async throws {
+        guard identity != nil else { throw IdentityIssue.signInAgain }
+        try await renew(expected: epoch)
+    }
+
+    private func renew(expected: UUID) async throws {
+        try check(expected)
+        if let renewal {
+            try await renewal.task.value
+            return
+        }
+        let id = UUID()
+        let task = Task { @MainActor in try await refresh(expected: expected) }
+        renewal = (id, task)
+        defer { if renewal?.id == id { renewal = nil } }
+        try await task.value
+    }
+
     private func refresh(expected: UUID) async throws {
         guard let refreshToken, let identity else { signOut(); throw IdentityIssue.signInAgain }
-        var request = URLRequest(url: configuration.identityURL(method: "", refresh: true))
-        request.httpMethod = "POST"
+        try await exchange(SavedFirebaseSession(uid: identity.userID, refreshToken: refreshToken), expected: expected)
+    }
+
+    private func exchange(_ saved: SavedFirebaseSession, expected: UUID) async throws {
+        var request = configuration.identityRequest(method: "", refresh: true)
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        let encoded = refreshToken.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        let encoded = saved.refreshToken.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
         request.httpBody = Data("grant_type=refresh_token&refresh_token=\(encoded)".utf8)
         let (data,status) = try await execute(request)
         try check(expected)
-        if status == 400 || status == 401 || status == 403 { signOut(); throw IdentityIssue.signInAgain }
+        // A separate scene may have signed out or selected another account during the exchange.
+        if let sessionStore, try sessionStore.load() != saved { throw CancellationError() }
+        // A rate limit is temporary. Keep the saved session but never expose an unverified identity.
+        let code = status == 200 ? "" : Self.authError(data)
+        if status == 429 || (status == 400 && code.hasPrefix("TOO_MANY_ATTEMPTS")) { throw IdentityIssue.throttled }
+        if status == 400 || status == 401 || status == 403 {
+            let reason: IdentityIssue = code == "USER_DISABLED" ? .accountDisabled : .signInAgain
+            invalidate(reason)
+            throw reason
+        }
         struct Reply: Decodable { let id_token: String; let refresh_token: String; let expires_in: String; let user_id: String }
         guard status == 200 else { throw IdentityIssue.unavailable }
         guard let response = try? JSONDecoder().decode(Reply.self, from: data),
-              response.user_id == identity.userID, !response.id_token.isEmpty, !response.refresh_token.isEmpty,
+              !response.id_token.isEmpty, !response.refresh_token.isEmpty,
               let ttl = TimeInterval(response.expires_in), ttl > 0 else { throw IdentityIssue.badResponse }
+        guard response.user_id == saved.uid else { signOut(); throw IdentityIssue.signInAgain }
+        try sessionStore?.save(SavedFirebaseSession(uid: saved.uid, refreshToken: response.refresh_token))
         self.token = response.id_token
         self.refreshToken = response.refresh_token
-        self.identity = Self.identity(from: response.id_token, userID: identity.userID)
+        self.identity = Self.identity(from: response.id_token, userID: saved.uid)
         expiresAt = now().addingTimeInterval(ttl)
     }
 
     private func send(_ method: String, body: [String: Any], reset: Bool = false) async throws -> Data {
-        var request = URLRequest(url: configuration.identityURL(method: method))
-        request.httpMethod = "POST"
+        var request = configuration.identityRequest(method: method)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data,status) = try await execute(request)
         if (200..<300).contains(status) { return data }
-        struct Failure: Decodable { struct Detail: Decodable { let message: String }; let error: Detail }
-        let code = (try? JSONDecoder().decode(Failure.self, from: data))?.error.message ?? ""
-        if reset && code == "EMAIL_NOT_FOUND" { return Data() }
+        let code = Self.authError(data)
         if status == 429 || code.hasPrefix("TOO_MANY_ATTEMPTS") { throw IdentityIssue.throttled }
+        if status == 400 && code == "INVALID_EMAIL" { throw IdentityIssue.invalidEmail }
+        if code == "USER_DISABLED" { throw IdentityIssue.accountDisabled }
+        if reset && code == "EMAIL_NOT_FOUND" { return Data() }
+        // Recovery has no password field. Unexpected errors must not look like a sent link.
+        if reset { throw IdentityIssue.unavailable }
         if code == "EMAIL_EXISTS" { throw IdentityIssue.alreadyRegistered }
         if code.hasPrefix("WEAK_PASSWORD") { throw IdentityIssue.weakPassword }
         if status == 400 { throw IdentityIssue.invalidCredentials }
         throw IdentityIssue.unavailable
+    }
+
+    private static func authError(_ data: Data) -> String {
+        struct Failure: Decodable { struct Detail: Decodable { let message: String }; let error: Detail }
+        return (try? JSONDecoder().decode(Failure.self, from: data))?.error.message ?? ""
     }
 
     private func execute(_ request: URLRequest) async throws -> (Data, Int) {

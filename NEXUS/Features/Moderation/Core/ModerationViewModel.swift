@@ -19,8 +19,10 @@ final class ModerationViewModel {
 
     var errorMessage: String?
     var category: ModerationCategory = .all
-    var filter: ReportFilter = .pending
+    var filter: ReportFilter = .all
     var searchText = ""
+    var oldestFirst = false
+    var priorityOnly = false
 
     // MARK: - Dependencies
 
@@ -51,8 +53,18 @@ final class ModerationViewModel {
         loadFailed = false
         feedbackMessage = nil
         errorMessage = nil
+        clearFilters()
+    }
+
+    var hasFilters: Bool {
+        filter != .all || !searchText.isEmpty || category != .all || priorityOnly
+    }
+
+    func clearFilters() {
         searchText = ""
-        filter = .pending
+        oldestFirst = false
+        priorityOnly = false
+        filter = .all
         category = .all
     }
 
@@ -89,9 +101,7 @@ final class ModerationViewModel {
 
     var visibleReports: [ModerationReport] {
 
-        let query = searchText.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        )
+        let query = ReviewQuery(searchText)
 
         return reports.filter { report in
 
@@ -111,17 +121,15 @@ final class ModerationViewModel {
                 matchesStatus = true
             }
 
-            let matchesSearch = query.isEmpty || [
+            guard matchesStatus && category.includes(report),
+                  !priorityOnly || (report.priority == .high && report.status == .pending) else { return false }
+            return query.includes([
                 report.id,
                 report.reason,
                 report.reportedPlayer,
                 report.evidenceKind.title,
                 report.status.title
-            ].contains {
-                $0.localizedCaseInsensitiveContains(query)
-            }
-
-            return matchesStatus && matchesSearch && category.includes(report)
+            ])
 
         }.sorted { left, right in
 
@@ -129,7 +137,7 @@ final class ModerationViewModel {
                 return left.id < right.id
             }
 
-            return left.reportedAt > right.reportedAt
+            return oldestFirst ? left.reportedAt < right.reportedAt : left.reportedAt > right.reportedAt
         }
     }
 
@@ -161,23 +169,23 @@ final class ModerationViewModel {
     // MARK: - Moderation Actions
 
     @discardableResult
-    func dismissReport(withID id: String) -> Bool {
-        reviewReport(withID: id, decision: .dismissed)
+    func dismissReport(withID id: String, reason: String) -> Bool {
+        reviewReport(withID: id, decision: .dismissed, reason: reason)
     }
 
     @discardableResult
-    func warnPlayer(withID id: String) -> Bool {
-        reviewReport(withID: id, decision: .warned)
+    func warnPlayer(withID id: String, reason: String) -> Bool {
+        reviewReport(withID: id, decision: .warned, reason: reason)
     }
 
     @discardableResult
-    func suspendPlayer(withID id: String) -> Bool {
-        reviewReport(withID: id, decision: .suspended)
+    func suspendPlayer(withID id: String, reason: String) -> Bool {
+        reviewReport(withID: id, decision: .suspended, reason: reason)
     }
 
     @discardableResult
-    func banPlayer(withID id: String) -> Bool {
-        reviewReport(withID: id, decision: .banned)
+    func banPlayer(withID id: String, reason: String) -> Bool {
+        reviewReport(withID: id, decision: .banned, reason: reason)
     }
 
     // MARK: - Process Moderation Decision
@@ -185,7 +193,9 @@ final class ModerationViewModel {
     @discardableResult
     func reviewReport(
         withID id: String,
-        decision: ReportStatus
+        decision: ReportStatus,
+        reason: String,
+        reporterExplanation: ReporterExplanation? = nil
     ) -> Bool {
 
         feedbackMessage = nil
@@ -202,6 +212,7 @@ final class ModerationViewModel {
             return false
         }
 
+        let inspected = report(withID: id)
         do { reports = try repository.reportsForReview(cached: reports) }
         catch {
             errorMessage = "The latest records could not be read. Try again before making a decision."
@@ -220,6 +231,21 @@ final class ModerationViewModel {
             return false
         }
 
+        guard inspected == reports[index] else {
+            errorMessage = "The report changed. Read the updated evidence before deciding."
+            return false
+        }
+        guard let reason = ReviewQuery.reason(reason) else {
+            errorMessage = "Explain your decision in 8–500 characters."
+            return false
+        }
+        if let reporterExplanation {
+            guard let owner = reports[index].submittedBy, ["player", "coach"].contains(owner),
+                  ReporterExplanation.choices(for: decision).contains(reporterExplanation) else {
+                errorMessage = "Choose an explanation that matches the decision."
+                return false
+            }
+        }
         let reviewDate = now()
         guard reviewDate >= reports[index].reportedAt else {
             errorMessage = "A decision must be dated on or after the report."
@@ -229,6 +255,8 @@ final class ModerationViewModel {
         var updatedReports = reports
 
         updatedReports[index].status = decision
+        updatedReports[index].decisionReason = reason
+        updatedReports[index].reporterExplanation = reporterExplanation
         updatedReports[index].reviewedAt = reviewDate
         updatedReports[index].reviewedBy = "admin"
 
@@ -287,9 +315,7 @@ final class ModerationViewModel {
             reports = restored
             hasLoaded = true
             loadFailed = false
-            category = .all
-            filter = .pending
-            searchText = ""
+            clearFilters()
             errorMessage = nil
             feedbackMessage = "Local sample reports restored."
 

@@ -21,7 +21,7 @@ nonisolated enum CoachVerificationStatus: String, Codable, CaseIterable, Identif
 // MARK: - Coach Application Model
 
 nonisolated struct CoachApplication: Identifiable, Codable, Equatable, Sendable {
-    let id: String
+    private(set) var id: String
     let displayName: String
     let username: String
     let game: String
@@ -29,12 +29,23 @@ nonisolated struct CoachApplication: Identifiable, Codable, Equatable, Sendable 
     let yearsOfExperience: Int
     let biography: String
     let credentials: String
+    var hasEvidence: Bool {
+        !credentials.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     let submittedAt: Date
 
     var status: CoachVerificationStatus
     var reviewedAt: Date? = nil
     var reviewNote: String? = nil
     var reviewedBy: String? = nil
+
+    // Only the mislabelled fictional record is eligible. Keep dates, notes
+    // and decisions intact. The next normal save persists the corrected key.
+    mutating func normalizeSampleReference() {
+        if id == "Vortex", displayName == "Vortex", username == "@demo_vortex" {
+            id = "NXC-1002"
+        }
+    }
 }
 
 // MARK: - Fictional Sample Applications
@@ -59,7 +70,7 @@ nonisolated enum CoachVerificationSampleData {
             ),
 
             CoachApplication(
-                id: "Vortex",
+                id: "NXC-1002",
                 displayName: "Vortex",
                 username: "@demo_vortex",
                 game: "Overwatch 2",

@@ -34,7 +34,8 @@ final class CoachVerificationViewModel {
 
     var errorMessage: String?
     var searchText = ""
-    var filter: CoachVerificationFilter = .pending
+    var oldestFirst = false
+    var filter: CoachVerificationFilter = .all
 
     // MARK: - Dependencies
 
@@ -65,8 +66,17 @@ final class CoachVerificationViewModel {
         loadFailed = false
         feedbackMessage = nil
         errorMessage = nil
+        clearFilters()
+    }
+
+    var hasFilters: Bool {
+        filter != .all || !searchText.isEmpty
+    }
+
+    func clearFilters() {
         searchText = ""
-        filter = .pending
+        oldestFirst = false
+        filter = .all
     }
 
     private func checkAccess() -> Bool {
@@ -106,9 +116,7 @@ final class CoachVerificationViewModel {
 
     var visibleApplications: [CoachApplication] {
 
-        let query = searchText.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        )
+        let query = ReviewQuery(searchText)
 
         return applications.filter { application in
 
@@ -128,18 +136,15 @@ final class CoachVerificationViewModel {
                 matchesStatus = application.status == .rejected
             }
 
-            let matchesSearch = query.isEmpty || [
+            guard matchesStatus else { return false }
+            return query.includes([
                 application.id,
                 application.displayName,
                 application.username,
                 application.game,
                 application.rank,
                 application.status.title
-            ].contains {
-                $0.localizedCaseInsensitiveContains(query)
-            }
-
-            return matchesStatus && matchesSearch
+            ])
 
         }.sorted { left, right in
 
@@ -147,7 +152,7 @@ final class CoachVerificationViewModel {
                 return left.id < right.id
             }
 
-            return left.submittedAt > right.submittedAt
+            return oldestFirst ? left.submittedAt < right.submittedAt : left.submittedAt > right.submittedAt
         }
     }
 
@@ -181,7 +186,7 @@ final class CoachVerificationViewModel {
     @discardableResult
     func approveApplication(
         withID id: String,
-        note: String = ""
+        note: String
     ) -> Bool {
 
         reviewApplication(
@@ -212,7 +217,7 @@ final class CoachVerificationViewModel {
     func reviewApplication(
         withID id: String,
         decision: CoachVerificationStatus,
-        note: String = ""
+        note: String
     ) -> Bool {
 
         feedbackMessage = nil
@@ -229,6 +234,7 @@ final class CoachVerificationViewModel {
             return false
         }
 
+        let inspected = application(withID: id)
         do { applications = try repository.loadApplications() }
         catch {
             errorMessage = "The latest records could not be read. Try again before making a decision."
@@ -247,12 +253,16 @@ final class CoachVerificationViewModel {
             return false
         }
 
-        let cleanNote = note.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        )
-
-        guard decision != .rejected || !cleanNote.isEmpty else {
-            errorMessage = "Please provide a reason for rejecting this application."
+        guard inspected == applications[index] else {
+            errorMessage = "The application changed. Check the new evidence before deciding."
+            return false
+        }
+        guard decision != .approved || applications[index].hasEvidence else {
+            errorMessage = "Written experience is missing. Approval requires a statement."
+            return false
+        }
+        guard let cleanNote = ReviewQuery.reason(note) else {
+            errorMessage = "Please provide a reason for your decision in 8–500 characters."
             return false
         }
 
@@ -268,8 +278,7 @@ final class CoachVerificationViewModel {
         updatedApplications[index].status = decision
         updatedApplications[index].reviewedAt = reviewDate
         updatedApplications[index].reviewedBy = "admin"
-        updatedApplications[index].reviewNote =
-            cleanNote.isEmpty ? nil : cleanNote
+        updatedApplications[index].reviewNote = cleanNote
 
         do {
             try repository.saveApplications(updatedApplications)
@@ -321,8 +330,7 @@ final class CoachVerificationViewModel {
             hasLoaded = true
             loadFailed = false
 
-            filter = .pending
-            searchText = ""
+            clearFilters()
             errorMessage = nil
             feedbackMessage = "Local sample applications restored."
 

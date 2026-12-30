@@ -5,7 +5,7 @@ import SwiftUI
 struct HighlightCommentsView: View {
     let entry: GamingHighlight
     let personaID: String
-    let onReport: ((NexusReportRequest) throws -> Void)?
+    let onReport: LocalReportAction?
     @Environment(\.dismiss) private var dismiss
     @State private var comments: [HighlightComment] = []
     @State private var draft = ""
@@ -19,19 +19,18 @@ struct HighlightCommentsView: View {
         NavigationStack {
             List {
                 Section {
-                    Text(entry.title).font(.headline)
-                    Text("Comments are shared by the demo roles on this device.")
-                        .font(.subheadline).foregroundStyle(NexusTheme.secondary)
+                    StudioHeading(symbol: "bubble.left.and.bubble.right", eyebrow: entry.game, title: entry.title,
+                        detail: "Comments stay with the demo roles on this device.")
                 }
                 Section("Discussion") {
-                    if loaded && comments.isEmpty { Text("Be the first to discuss this play.").foregroundStyle(.secondary) }
+                    if loaded && comments.isEmpty { Text("Be the first to discuss this play.").foregroundStyle(NexusTheme.secondary) }
                     ForEach(comments) { comment in
                         VStack(alignment: .leading, spacing: 5) {
-                            HStack {
+                            StudioPair {
                                 Text(comment.author.title).font(.headline)
-                                Spacer()
+                            } second: {
                                 Text(comment.postedAt, format: .dateTime.month().day().hour().minute())
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(NexusTheme.secondary)
                             }
                             Text(comment.body).textSelection(.enabled)
                             if onReport != nil && comment.author.rawValue != personaID {
@@ -53,14 +52,17 @@ struct HighlightCommentsView: View {
                         do { try store.post(draft, to: entry.id); draft = ""; reload() }
                         catch { failure = error.localizedDescription }
                     }
-                    .disabled(!loaded || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(StudioAction()).accessibilityIdentifier("demo.comment.post")
+                    .disabled(!loaded || !(1...500).contains(draft.trimmingCharacters(in: .whitespacesAndNewlines).count))
+                    Text("\(draft.count) / 500").font(.caption.monospacedDigit()).foregroundStyle(NexusTheme.secondary)
                 }
             }
+            .nexusReadingColumn(maximum: 620).scrollDismissesKeyboard(.interactively)
             .navigationTitle("Comments")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear(perform: reload)
             .refreshable { reload() }
-            .sheet(item: $reporting) { comment in
+            .studioSheet(item: $reporting) { comment in
                 if let onReport {
                     SocialReportSheet(subject: "Comment on \(entry.title)", evidence: String(comment.body.prefix(400))) { reason in
                         try onReport(.init(kind: .comment, subjectID: "comment-" + comment.id.uuidString,

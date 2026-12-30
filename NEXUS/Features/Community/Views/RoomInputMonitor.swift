@@ -56,8 +56,10 @@ final class RoomInputMonitor {
         requesting = true
         message = nil
         let allowed = await AVAudioApplication.requestRecordPermission()
-        guard attempt == token, !Task.isCancelled else { return }
+        guard attempt == token else { return }
+        attempt = nil
         requesting = false
+        guard !Task.isCancelled else { return }
         guard allowed else {
             message = "Microphone access is off. You can stay in this room. Allow microphone access in iOS Settings to test input."
             return
@@ -89,6 +91,8 @@ final class RoomInputMonitor {
             message = "This microphone could not start. Check the input route, then try again."
         }
     }
+
+    func clearFeedback() { message = nil }
 
     func mediaServicesDidReset() {
         // The media server invalidated its audio objects. A subsequent check creates a fresh engine.

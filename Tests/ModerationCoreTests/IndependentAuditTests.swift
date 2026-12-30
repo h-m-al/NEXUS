@@ -36,7 +36,7 @@ struct IndependentAuditModeration {
         vm.loadIfNeeded()
         let actions: [ReportStatus] = [.warned, .suspended, .banned, .dismissed]
         for (record, action) in zip(records.prefix(4), actions) {
-            #expect(vm.reviewReport(withID: record.id, decision: action))
+            #expect(vm.reviewReport(withID: record.id, decision: action, reason: "Evidence assessed in the test fixture"))
         }
         let reopened = try LocalModerationRepository(fileURL: url).loadReports()
         #expect(Array(reopened.prefix(4).map(\.status)) == actions)

@@ -7,9 +7,10 @@ struct InboxView: View {
     let personaID: String
     var initialPeer: String? = nil
     var acceptsMessages: (String) throws -> Bool = { _ in true }
-    var onReport: ((NexusReportRequest) throws -> Void)? = nil
+    var onReport: LocalReportAction? = nil
     var mailbox: (any MailboxService)? = nil
     @State private var query = ""
+    @State private var messageDraft = ""
     @State private var thread: MailThread?
     @State private var failure: String?
     @State private var openThread = false
@@ -33,24 +34,15 @@ struct InboxView: View {
                         Button {
                             openThread = true
                         } label: {
-                            HStack(spacing: 14) {
-                                Image(systemName: thread.peer == .coach ? "whistle" : "gamecontroller")
-                                    .foregroundStyle(NexusTheme.accent)
-                                    .padding(12).background(NexusTheme.raised, in: Circle())
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(thread.peer.title).font(.headline)
-                                    Text(thread.messages.last?.text ?? "Start a conversation")
-                                        .font(.subheadline).foregroundStyle(NexusTheme.secondary).lineLimit(2)
-                                }
-                                Spacer()
-                                if thread.unreadCount > 0 { NexusBadge("\(thread.unreadCount) new") }
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                            }
+                            MessageSummaryRow(name: thread.peer.title, detail: thread.messages.last?.text ?? "Start a conversation",
+                                time: thread.messages.last?.sentAt, unread: thread.unreadCount > 0,
+                                blocked: thread.blockedByViewer, hasDraft: !messageDraft.isEmpty)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("demo.inbox.conversation")
                         .listRowBackground(NexusTheme.surface)
                     } footer: {
-                        Text("This device shares messages between its Player and Coach demo roles. Switch roles to read and reply.")
+                        Text("Switch between Player and Coach to read and reply on this device.")
                     }
                 } else {
                     ContentUnavailableView.search(text: query)
@@ -60,11 +52,10 @@ struct InboxView: View {
             }
         }
         .navigationTitle("Messages")
-        .scrollContentBackground(.hidden)
-        .background(NexusTheme.background)
+        .nexusReadingColumn().scrollDismissesKeyboard(.interactively)
         .searchable(text: $query, prompt: "Search people or messages")
         .navigationDestination(isPresented: $openThread) {
-            MailConversationView(service: service, onReport: onReport)
+            MailConversationView(service: service, onReport: onReport, draft: $messageDraft)
         }
         .onAppear {
             refresh()
@@ -85,10 +76,16 @@ struct InboxView: View {
 @MainActor
 private struct MailConversationView: View {
     let service: any MailboxService
-    let onReport: ((NexusReportRequest) throws -> Void)?
+    let onReport: LocalReportAction?
     @Environment(\.scenePhase) private var scenePhase
     @State private var thread: MailThread?
-    @State private var draft = ""
+    @Binding var draft: String
+    @State private var visibleRows: Set<UUID> = []
+    private var seen: Set<UUID> {
+        guard scenePhase == .active, visible, report == nil, !confirmBlock, errorText == nil,
+              let thread, !thread.blockedByViewer else { return [] }
+        return Set(thread.messages.lazy.filter { !$0.isRead && $0.sender == thread.peer && visibleRows.contains($0.id) }.map(\.id))
+    }
     @State private var loadFailure: String?
     @State private var errorText: String?
     @State private var report: LocalMessage?
@@ -112,13 +109,25 @@ private struct MailConversationView: View {
                         }
                         .padding()
                     }
-                    .defaultScrollAnchor(.bottom)
+                    .defaultScrollAnchor(.bottom).scrollDismissesKeyboard(.interactively)
                     .onChange(of: thread.messages.last?.id) { _, id in
                         if let id { proxy.scrollTo(id, anchor: .bottom) }
                     }
                 }
                 Divider()
                 if thread.sendingAvailable {
+                    let draftLength = draft.trimmingCharacters(in: .whitespacesAndNewlines).count
+                    if draftLength > 2000 {
+                        Label("Over limit by \(draftLength - 2000) (max 2,000)", systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote).foregroundStyle(NexusTheme.danger)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal).padding(.top, 8)
+                    } else if draftLength >= 1800 {
+                        Text("\(2000 - draftLength) characters remaining")
+                            .font(.footnote).foregroundStyle(NexusTheme.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal).padding(.top, 8)
+                    }
                     HStack(alignment: .bottom) {
                         TextField("Message \(thread.peer.title)", text: $draft, axis: .vertical)
                             .lineLimit(1...5).padding(9).background(NexusTheme.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -127,7 +136,8 @@ private struct MailConversationView: View {
                             catch { errorText = error.localizedDescription; refresh() }
                         }
                         .labelStyle(.iconOnly).font(.title).frame(minWidth: 44, minHeight: 44)
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityIdentifier("demo.message.send")
+                        .disabled(!(1...2000).contains(draftLength))
                     }
                     .padding()
                 } else {
@@ -146,6 +156,7 @@ private struct MailConversationView: View {
                 ProgressView("Loading messages")
             }
         }
+        .frame(maxWidth: 720).frame(maxWidth: .infinity)
         .navigationTitle(thread?.peer.title ?? "Conversation")
         .navigationBarTitleDisplayMode(.inline)
         .background(NexusTheme.background)
@@ -167,7 +178,7 @@ private struct MailConversationView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Blocking stops messages in both directions on this device. Earlier messages remain in the conversation.") }
-        .sheet(item: $report) { item in
+        .studioSheet(item: $report) { item in
             if let onReport {
                 SocialReportSheet(subject: "Message from \(item.sender.title)",
                                   evidence: item.reportExcerpt, submit: { reason in
@@ -180,7 +191,18 @@ private struct MailConversationView: View {
             Button("OK") {}
         } message: { Text(errorText ?? "") }
         .onAppear { visible = true; refresh() }
-        .onDisappear { visible = false }
+        .onDisappear { visible = false; visibleRows.removeAll() }
+        .task(id: seen) {
+            let ids = seen
+            guard !ids.isEmpty else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(280))
+                let confirmed = seen.intersection(ids)
+                guard !confirmed.isEmpty, !Task.isCancelled else { return }
+                try service.markReceivedMessagesRead(visible: confirmed)
+            } catch is CancellationError { }
+            catch { errorText = error.localizedDescription }
+        }
         .onChange(of: report?.id) { _, id in if id == nil { refresh() } }
         .onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
         .onReceive(NotificationCenter.default.publisher(for: service.changeNotification)) { _ in refresh() }
@@ -189,10 +211,6 @@ private struct MailConversationView: View {
     private func refresh() {
         do {
             thread = try service.thread()
-            if visible && report == nil && scenePhase == .active && (thread?.unreadCount ?? 0) > 0 {
-                try service.markReceivedMessagesRead()
-                thread = try service.thread()
-            }
             loadFailure = nil
         } catch {
             thread = nil
@@ -209,9 +227,14 @@ private struct MailConversationView: View {
                 .background(own ? NexusTheme.accent : NexusTheme.surface, in: RoundedRectangle(cornerRadius: 15))
             HStack(spacing: 8) {
                 Text(message.sentAt, format: .dateTime.month().day().hour().minute())
-                if own {
-                    receiptLabel(for: message)
-                } else if onReport != nil {
+                if let receipt = message.receiptLabel(for: service.personaID) {
+                    if let readAt = message.readAt {
+                        Text("\(receipt) · \(readAt.formatted(date: .abbreviated, time: .shortened))")
+                    } else {
+                        Text(receipt)
+                    }
+                }
+                if !own, onReport != nil {
                     Button("Report", systemImage: "flag") { report = message }
                         .accessibilityLabel("Report this message")
                 }
@@ -219,29 +242,45 @@ private struct MailConversationView: View {
             .font(.caption).foregroundStyle(NexusTheme.secondary)
         }
         .frame(maxWidth: .infinity, alignment: own ? .trailing : .leading)
-    }
-
-    @ViewBuilder
-    private func receiptLabel(for message: LocalMessage) -> some View {
-        if let readAt = message.readAt {
-            HStack(spacing: 3) {
-                Image(systemName: "checkmark.circle.fill")
-                Text("Read \(readAt.formatted(date: .omitted, time: .shortened))")
-            }
-            .foregroundStyle(NexusTheme.accent)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Read by \(message.recipient.title) at \(readAt.formatted(date: .omitted, time: .shortened))")
-        } else if message.isRead {
-            HStack(spacing: 3) {
-                Image(systemName: "checkmark.circle.fill")
-                Text("Read")
-            }
-            .foregroundStyle(NexusTheme.accent)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Read by \(message.recipient.title)")
-        } else {
-            Text("Sent")
-                .accessibilityLabel("Sent, unread by \(message.recipient.title)")
+        .onScrollVisibilityChange(threshold: 0.2) { shown in
+            if shown { visibleRows.insert(message.id) } else { visibleRows.remove(message.id) }
         }
+        .onDisappear { visibleRows.remove(message.id) }
+    }
+}
+
+/// Relative time always refers to the newest visible message. The unread state
+/// is also labelled so contrast and colour are not the only indicators.
+struct MessageSummaryRow: View {
+    let name: String
+    let detail: String
+    let time: Date?
+    let unread: Bool
+    let blocked: Bool
+    let hasDraft: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            StudioPair {
+                HStack(alignment: .firstTextBaseline, spacing: 9) {
+                    Image(systemName: blocked ? "hand.raised.fill" : "person.crop.circle")
+                        .foregroundStyle(NexusTheme.accent).accessibilityHidden(true)
+                    Text(name).font(.headline).foregroundStyle(NexusTheme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } second: {
+                if let time {
+                    Text(time, style: .relative).font(.caption.monospacedDigit()).foregroundStyle(NexusTheme.secondary)
+                        .accessibilityLabel(Text(time, format: .dateTime.day().month().hour().minute()))
+                }
+            }
+            Text(blocked ? "Contact blocked" : detail).font(.subheadline).lineLimit(2)
+                .foregroundStyle(unread ? NexusTheme.text : NexusTheme.secondary)
+            if !blocked && unread { Label("Unread", systemImage: "circle.fill").font(.caption.bold()).foregroundStyle(NexusTheme.accent) }
+            if hasDraft && !blocked { Label("Draft", systemImage: "pencil").font(.caption.bold()).foregroundStyle(NexusTheme.gold) }
+        }
+        .padding(.vertical, 6)
+        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect).accessibilityElement(children: .combine)
     }
 }

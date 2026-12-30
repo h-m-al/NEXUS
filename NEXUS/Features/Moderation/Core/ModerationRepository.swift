@@ -88,7 +88,7 @@ final class LocalModerationRepository: ModerationRepository {
             for: .applicationSupportDirectory, in: .userDomainMask,
             appropriateFor: nil, create: true
         )
-        return baseURL.appendingPathComponent("NEXUS-Sprint1-Demo", isDirectory: true)
+        return NexusFiles.demoRoot(baseURL).appendingPathComponent("NEXUS-Sprint1-Demo", isDirectory: true)
             .appendingPathComponent("moderation-reports-v1.json")
     }
 
@@ -98,7 +98,7 @@ final class LocalModerationRepository: ModerationRepository {
             let hasID = !report.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let validReviewDate: Bool
             if report.status == .pending {
-                validReviewDate = report.reviewedAt == nil
+                validReviewDate = report.reviewedAt == nil && report.decisionReason == nil
             } else {
                 validReviewDate = report.reviewedAt.map {
                     $0 >= report.reportedAt

@@ -25,24 +25,25 @@ struct CoachingCalendar: View {
                 Picker("Schedule range", selection: $range) {
                     ForEach(CoachingRange.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .pickerStyle(.segmented)
+                .nexusSelection()
                 if range != .all { DatePicker("Show date", selection: $day, displayedComponents: .date) }
             } footer: { Text("Times are shown in \(TimeZone.current.identifier).") }
             Section("Sessions") {
                 if sessions.isEmpty {
-                    Text("No sessions in this period.").foregroundStyle(.secondary)
+                    Text("No sessions in this period.").foregroundStyle(NexusTheme.secondary)
+                    if range != .all { Button("Show all sessions") { range = .all } }
                 }
                 ForEach(sessions) { session in
                     NavigationLink { CoachingSessionDetail(studio: studio, id: session.id) } label: {
                         CoachingSessionRow(session: session, coachMode: studio.isCoach)
-                    }
+                    }.accessibilityIdentifier("calendar.session." + session.id)
                 }
             }
             if studio.isCoach {
                 Section {
                     Button { publishing = true } label: { Label("Publish availability", systemImage: "plus") }
                     if slots.isEmpty {
-                        Text("No published openings in this period.").foregroundStyle(.secondary)
+                        Text("No published openings in this period.").foregroundStyle(NexusTheme.secondary)
                     }
                     ForEach(slots) { slot in
                         VStack(alignment: .leading, spacing: 4) {
@@ -62,7 +63,7 @@ struct CoachingCalendar: View {
         }
         .coachingList().navigationTitle(studio.isCoach ? "Your schedule" : "My sessions")
         .onAppear { studio.reload() }
-        .sheet(isPresented: $publishing) { PublishCoachingWindow(studio: studio) }
+        .studioSheet(isPresented: $publishing) { PublishCoachingWindow(studio: studio) }
         .confirmationDialog("Withdraw this availability?", isPresented: Binding(get: { withdrawing != nil }, set: { if !$0 { withdrawing = nil } }),
                             titleVisibility: .visible, presenting: withdrawing) { slot in
             Button("Withdraw window", role: .destructive) {
@@ -124,6 +125,7 @@ private struct PublishCoachingWindow: View {
                     }.disabled(selected == nil)
                 } footer: { Text("The Player demo can book 30-, 45- or 60-minute sessions within these hours.") }
             }
+            .nexusReadingColumn(maximum: 600)
             .navigationTitle("Publish availability").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .alert("Could not publish window", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {

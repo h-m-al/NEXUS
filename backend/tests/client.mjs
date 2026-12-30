@@ -48,6 +48,7 @@ export async function user({ reviewer = false } = {}) {
 }
 
 function firestoreValue(value) {
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(firestoreValue) } }
   if (typeof value === 'boolean') return { booleanValue: value }
   if (typeof value === 'number') return { integerValue: String(value) }
   return { stringValue: value }
@@ -62,6 +63,27 @@ export function write(path, actor, fields, { timestamp, exists, version, mask } 
   if (timestamp) operation.updateTransforms = [{ fieldPath: timestamp, setToServerValue: 'REQUEST_TIME' }]
   return http(firestore + ':commit', 'POST', actor?.token, { writes: [operation] })
 }
+export function commentRemoval(actor, { clip, id, reportID, markerID = reportID, includeMarker = true }) {
+  checkEnvironment()
+  const root = database + '/documents/'
+  const prefix = root + 'highlightDiscussions/' + clip + '/'
+  const at = fieldPath => [{ fieldPath, setToServerValue: 'REQUEST_TIME' }]
+  const fields = {
+    status: { stringValue: 'removed' }, reviewedBy: { stringValue: actor.uid },
+    reviewNote: { stringValue: 'Removed after checking the original comment.' }
+  }
+  const writes = [
+    { update: { name: root + 'moderationReports/' + reportID, fields },
+      updateMask: { fieldPaths: Object.keys(fields) }, updateTransforms: at('reviewedAt') },
+    { delete: prefix + 'comments/' + id }
+  ]
+  if (includeMarker) writes.push({
+    update: { name: prefix + 'removals/' + id, fields: { reportID: { stringValue: markerID } } },
+    currentDocument: { exists: false }, updateTransforms: at('removedAt')
+  })
+  return http(firestore + ':commit', 'POST', actor.token, { writes })
+}
+
 export const read = (path, actor) => http(firestore + '/' + path, 'GET', actor?.token)
 export const list = (collection, actor) => http(firestore + '/' + collection + '?pageSize=5', 'GET', actor?.token)
 export const erase = (path, actor) => http(firestore + '/' + path, 'DELETE', actor?.token)
@@ -73,7 +95,20 @@ export const decision = (path, actor, status, extras = {}, version) => {
   return write(path, actor, fields, { timestamp: 'reviewedAt', version, mask: Object.keys(fields) })
 }
 export function presence(room, uid, actor, method = 'GET', value) {
-  const url = new URL(realtime + ['loungePresence', room, uid].filter(Boolean).map(encodeURIComponent).join('/') + '.json')
+  return realtimeRequest(['loungePresence', room, uid].filter(Boolean), actor, method, value)
+}
+export function squadPresence(room, uid, actor, method = 'GET', value) {
+  return realtimeRequest(['squadLounges', room, 'presence', uid].filter(Boolean), actor, method, value)
+}
+export function loungeSuspension(uid, actor, method = 'GET', expiresAt) {
+  return realtimeRequest(['loungeSuspensions', uid], actor, method, expiresAt)
+}
+export function voiceSignal(room, sender, peer, actor, packet) {
+  return realtimeRequest(['loungeVoice', room, sender.uid, peer.uid], actor,
+    packet ? 'PUT' : 'GET', packet ? { ...packet, stamp: { '.sv': 'timestamp' } } : undefined)
+}
+function realtimeRequest(path, actor, method, value) {
+  const url = new URL(realtime + path.map(encodeURIComponent).join('/') + '.json')
   url.searchParams.set('ns', 'demo-nexus-default-rtdb')
   if (actor) url.searchParams.set('auth', actor.token)
   return http(url, method, null, value)

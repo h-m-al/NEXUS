@@ -1,11 +1,15 @@
+import Foundation
 import SwiftUI
 
 struct LobbyListView: View {
     @Bindable var model: CommunityViewModel
     var preferences: NexusPreferences? = nil
     var isDiscoverable: (String) -> Bool = { _ in true }
-    var startMuted = true
     var openConversation: ((String) -> Void)? = nil
+    @FocusState private var searching: Bool
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.nexusQuietMotion) private var quiet
+    private var reduceMotion: Bool { systemReduceMotion || quiet }
     @State private var creating = false
     @State private var showTeammates = false
     @State private var leaving: GameLobby?
@@ -22,16 +26,46 @@ struct LobbyListView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
-                        HStack {
-                            Button("Create squad", systemImage: "plus") { creating = true }
-                                .buttonStyle(.borderedProminent)
-                                .foregroundStyle(NexusTheme.onAccent)
-                            Button("Teammates", systemImage: "person.2") { showTeammates = true }
-                                .buttonStyle(.bordered)
+                        NavigationLink {
+                            LoungeListView(model: model, preferences: activePreferences)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "waveform").font(.title3.weight(.semibold))
+                                    .foregroundStyle(NexusTheme.accent)
+                                    .frame(width: 42, height: 42)
+                                    .background(NexusTheme.raised, in: Circle())
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Voice lounges").font(.headline).foregroundStyle(NexusTheme.text)
+                                    Text("Browse rooms and join muted")
+                                        .font(.subheadline).foregroundStyle(NexusTheme.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.forward").foregroundStyle(NexusTheme.accent)
+                            }
+                            .padding(12).nexusSurface().contentShape(Rectangle())
                         }
-                        LobbyFilterControls(model: model)
-                        Text("Squad directory").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Text("Squad seats are shared by demo personas on this device.")
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Voice lounges")
+                        .accessibilityHint("Browse local rooms. Your mic starts off.")
+                        .accessibilityIdentifier("lounge.directory")
+                        ViewThatFits(in: .horizontal) {
+                            HStack { directoryActions }.fixedSize(horizontal: true, vertical: false)
+                            VStack(alignment: .leading) { directoryActions }
+                        }
+                        LobbyFilterControls(filters: $model.filters)
+                        StudioPair {
+                            Text("\(matches.count) \(matches.count == 1 ? "squad" : "squads")")
+                                .font(.headline).accessibilityAddTraits(.isHeader)
+                        } second: {
+                            if model.filters != LobbyFilters() && !matches.isEmpty {
+                                Button("Clear active filters") { model.filters = LobbyFilters() }
+                                    .buttonStyle(.bordered)
+                            } else {
+                                NexusBadge("Local demo")
+                            }
+                        }
+                        Text("Seats are shared by demo players on this device.")
                             .font(.subheadline).foregroundStyle(NexusTheme.secondary)
                         if matches.isEmpty {
                             ContentUnavailableView {
@@ -39,7 +73,7 @@ struct LobbyListView: View {
                             } description: {
                                 Text("Try a different game, rank or language.")
                             } actions: {
-                                Button("Clear search and filters") { model.filters = LobbyFilters() }
+                                Button("Show all squads") { model.filters = LobbyFilters() }
                             }
                         }
                         ForEach(matches) { match in
@@ -53,12 +87,16 @@ struct LobbyListView: View {
                 .background(NexusTheme.background)
             }
         }
-        .navigationTitle("Find your squad")
-        .searchable(text: $model.filters.search, prompt: "Search squads, games or hosts")
+        .navigationTitle("Find a squad")
+        .searchable(text: $model.filters.search, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "Game, host, rank, region or language")
+        .searchFocused($searching)
+        .onSubmit(of: .search) { searching = false }
+        .scrollDismissesKeyboard(.immediately)
         .onAppear(perform: model.refresh)
         .refreshable { model.refresh() }
-        .sheet(isPresented: $creating) { SquadComposer(model: model) }
-        .sheet(isPresented: $showTeammates) {
+        .studioSheet(isPresented: $creating) { SquadComposer(model: model) }
+        .studioSheet(isPresented: $showTeammates) {
             NavigationStack {
                 TeammateListView(model: model, preferences: activePreferences, discoverable: isDiscoverable,
                                  openConversation: openConversation.map { open in
@@ -71,6 +109,8 @@ struct LobbyListView: View {
         ), titleVisibility: .visible, presenting: leaving) { lobby in
             Button("Leave \(lobby.title)", role: .destructive) { changeMembership(false, lobby: lobby) }
             Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Leaving ends lounge access and frees your spot for the next player on the waitlist.")
         }
         .alert("Could not change membership", isPresented: Binding(
             get: { problem != nil }, set: { if !$0 { problem = nil } }
@@ -81,37 +121,72 @@ struct LobbyListView: View {
         }
     }
 
+    @ViewBuilder private var directoryActions: some View {
+        Button("Create squad", systemImage: "plus") { searching = false; creating = true }
+            .accessibilityIdentifier("squad.create")
+            .buttonStyle(.bordered)
+        Button("Teammates", systemImage: "person.2") { searching = false; showTeammates = true }
+            .accessibilityIdentifier("squad.peers")
+            .buttonStyle(.bordered)
+    }
+
     private func lobbyCard(_ match: LobbyMatch) -> some View {
         let lobby = match.lobby
         let joined = model.snapshot.joinedIDs.contains(lobby.id)
         let occupied = model.occupiedSeats(in: lobby)
         return NexusCard {
             VStack(alignment: .leading, spacing: 9) {
-                NexusBadge(lobby.game.rawValue)
+                StudioPair {
+                    Text(lobby.game.rawValue).font(.subheadline.bold()).foregroundStyle(NexusTheme.accent)
+                } second: {
+                    StudioOccupancy(count: occupied, capacity: lobby.capacity)
+                }
                 Text(lobby.title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("squad.title." + lobby.id)
                 Text("Hosted by @\(lobby.host)").font(.subheadline).foregroundStyle(NexusTheme.secondary)
                 Text(lobby.goal)
+                if let region = lobby.region { Label(region.rawValue, systemImage: "globe").font(.subheadline) }
                 Text([lobby.rank.rawValue, lobby.language.rawValue, lobby.style.rawValue].joined(separator: " · "))
                     .font(.subheadline.weight(.medium))
-                Label("\(occupied) of \(lobby.capacity) spots filled", systemImage: "person.2")
                 if !match.reasons.isEmpty {
-                    Text("\(match.score) match points · \(match.reasons.joined(separator: " · "))")
+                    Text(match.reasons.joined(separator: " · "))
                         .font(.footnote).foregroundStyle(NexusTheme.secondary)
                 }
+                // Keep the animation host mounted as the seat appears. The other
+                // cards, controls and their hit targets never inherit this animation.
+                ZStack(alignment: .leading) {
+                    if joined {
+                        Label("You have a seat", systemImage: "person.fill.checkmark")
+                            .font(.headline).foregroundStyle(NexusTheme.accent)
+                            .accessibilityIdentifier("squad.seat." + lobby.id)
+                            .transition(reduceMotion ? .identity : .opacity)
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: joined)
                 if joined {
                     NavigationLink {
-                        LoungeDetailView(model: model, room: LoungeRoom.squad(lobby), startMuted: startMuted)
+                        LoungeDetailView(model: model, room: LoungeRoom.squad(lobby))
                     } label: {
                         Label("Open squad lounge", systemImage: "headphones")
+                            .frame(maxWidth: .infinity, minHeight: 32)
                     }
+                    .buttonStyle(StudioAction())
+                    .accessibilityIdentifier("squad.open." + lobby.id)
                     Button("Leave squad") { leaving = lobby }
                         .buttonStyle(.bordered)
                         .accessibilityLabel("Leave \(lobby.title)")
                 } else if occupied < lobby.capacity {
-                    Button("Join squad") { changeMembership(true, lobby: lobby) }
-                        .buttonStyle(.borderedProminent)
-                        .foregroundStyle(NexusTheme.onAccent)
+                    Button {
+                        searching = false
+                        guard !model.snapshot.joinedIDs.contains(lobby.id) else { return }
+                        changeMembership(true, lobby: lobby)
+                    } label: {
+                        Label("Join squad", systemImage: "person.badge.plus")
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                    }
+                        .buttonStyle(StudioAction())
                         .accessibilityLabel("Join \(lobby.title)")
+                        .accessibilityIdentifier("squad.join." + lobby.id)
                 } else {
                     let position = model.waitlistPosition(for: lobby.id)
                     let waitingCount = model.waitlist(for: lobby.id).count
@@ -130,13 +205,14 @@ struct LobbyListView: View {
                                 .foregroundStyle(NexusTheme.secondary)
                         }
                         Button("Join waitlist") { updateWaitlist(join: true, lobby: lobby) }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(StudioAction())
                             .foregroundStyle(NexusTheme.onAccent)
                             .accessibilityLabel("Join waitlist for \(lobby.title)")
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .sensoryFeedback(.success, trigger: joined) { _, now in now }
         }
     }
 
@@ -158,46 +234,86 @@ struct LobbyListView: View {
     }
 }
 
-private struct LobbyFilterControls: View {
-    @Bindable var model: CommunityViewModel
-    @State private var expanded = true
+struct LobbyFilterControls: View {
+    @Binding var filters: LobbyFilters
+    @State private var expanded = false
+
+    private var summary: String {
+        let values = [filters.language?.rawValue, filters.rank?.rawValue,
+                      filters.style?.rawValue, filters.region?.rawValue, filters.joinedOnly ? "Joined" : nil].compactMap { $0 }
+        return values.isEmpty ? "Filter squads" : "Filters · " + values.joined(separator: " · ")
+    }
 
     var body: some View {
-        NexusCard {
-            DisclosureGroup("Filter squads", isExpanded: $expanded) {
+        VStack(alignment: .leading, spacing: 8) {
+            if let game = filters.game, !expanded {
+                Button {
+                    filters.game = nil
+                } label: {
+                    Label(game.rawValue, systemImage: "xmark.circle.fill")
+                        .font(.subheadline.weight(.semibold)).padding(.horizontal, 13).padding(.vertical, 9)
+                        .background(NexusTheme.raised, in: Capsule()).frame(minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Remove " + game.rawValue + " filter")
+                .accessibilityIdentifier("squad.filter.remove." + game.rawValue)
+            }
+            DisclosureGroup(summary, isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 12) {
                     LabeledContent("Game") {
-                        Picker("Game", selection: $model.filters.game) {
+                        Picker("Game", selection: $filters.game) {
                             Text("All games").tag(nil as CommunityGame?)
                             ForEach(CommunityGame.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                         }
                     }
+                    LabeledContent("Play region") {
+                        Picker("Play region", selection: $filters.region) {
+                            Text("Any region").tag(SquadRegion?.none)
+                            ForEach(SquadRegion.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+                        }
+                    }
                     LabeledContent("Rank") {
-                        Picker("Rank", selection: $model.filters.rank) {
+                        Picker("Rank", selection: $filters.rank) {
                             Text("Any rank").tag(nil as CommunityRank?)
                             ForEach(CommunityRank.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                         }
                     }
                     LabeledContent("Language") {
-                        Picker("Language", selection: $model.filters.language) {
+                        Picker("Language", selection: $filters.language) {
                             Text("Any language").tag(nil as CommunityLanguage?)
                             ForEach(CommunityLanguage.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                         }
                     }
                     LabeledContent("Play style") {
-                        Picker("Play style", selection: $model.filters.style) {
+                        Picker("Play style", selection: $filters.style) {
                             Text("Either style").tag(nil as PlayStyle?)
                             ForEach(PlayStyle.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
                         }
                     }
-                    Toggle("Joined squads only", isOn: $model.filters.joinedOnly)
-                    if model.filters != LobbyFilters() {
-                        Button("Clear search and filters") { model.filters = LobbyFilters() }
+                    Toggle("Joined squads only", isOn: $filters.joinedOnly)
+                    if filters != LobbyFilters() {
+                        Button("Clear search and filters") { filters = LobbyFilters() }
                     }
                 }
                 .pickerStyle(.menu)
                 .padding(.top, 8)
             }
+            .frame(minHeight: 44)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(NexusTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+struct StudioOccupancy: View {
+    let count: Int
+    let capacity: Int
+
+    var body: some View {
+        Label("\(count) / \(capacity)", systemImage: "person.2.fill")
+            .font(.subheadline.weight(.medium)).monospacedDigit()
+            .foregroundStyle(count < capacity ? NexusTheme.secondary : NexusTheme.gold)
+            .accessibilityLabel("\(count) of \(capacity) seats filled")
     }
 }

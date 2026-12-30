@@ -19,12 +19,12 @@ nonisolated struct LocalMessage: Identifiable, Codable, Equatable {
     var isRead: Bool
     var readAt: Date? = nil
 
-    var reportExcerpt: String { String(text.prefix(400)) }
-    var isAcknowledged: Bool { isRead || readAt != nil }
-
-    func showsReadReceipt(to viewer: MailPersona) -> Bool {
-        sender == viewer && isAcknowledged
+    func receiptLabel(for viewer: String) -> String? {
+        guard viewer == sender.rawValue else { return nil }
+        return isRead ? "Read" : "Sent"
     }
+
+    var reportExcerpt: String { String(text.prefix(400)) }
 
     func reportRequest(reason: String) -> NexusReportRequest {
         .init(kind: .message, subjectID: "dm-" + id.uuidString, reportedUser: sender.rawValue,
@@ -73,14 +73,12 @@ nonisolated struct MailArchive: Codable {
 
     func validate() throws {
         guard version == 1, Set(messages.map(\.id)).count == messages.count,
-              messages.allSatisfy({ message in
-                  let validReceipt = message.readAt.map {
-                      $0.timeIntervalSinceReferenceDate.isFinite && message.isRead
-                  } ?? true
-                  return message.sender.peer == message.recipient && (1...2000).contains(message.text.count)
-                      && message.text == message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                      && message.sentAt.timeIntervalSinceReferenceDate.isFinite
-                      && validReceipt
+              messages.allSatisfy({
+                  $0.sender.peer == $0.recipient && (1...2000).contains($0.text.count)
+                  && $0.text == $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                  && $0.sentAt.timeIntervalSinceReferenceDate.isFinite
+                  && ($0.readAt.map { $0.timeIntervalSinceReferenceDate.isFinite } ?? true)
+                  && ($0.readAt == nil || $0.isRead)
               }) else { throw SocialError.corruptRecords }
     }
 }
@@ -94,7 +92,7 @@ protocol MailboxService {
     var changeNotification: Notification.Name { get }
     func thread() throws -> MailThread
     func send(_ text: String) throws
-    func markReceivedMessagesRead() throws
+    func markReceivedMessagesRead(visible: Set<UUID>) throws
     func setBlocked(_ blocked: Bool) throws
 }
 
@@ -127,6 +125,7 @@ struct LocalMailboxService: MailboxService {
     func send(_ text: String) throws {
         let actor = try viewer()
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        try SharingSafety.check(body)
         guard (1...2000).contains(body.count) else { throw SocialError.messageLength }
         let store = try storage()
         var records = try store.load()
@@ -141,19 +140,23 @@ struct LocalMailboxService: MailboxService {
     }
 
     func markReceivedMessagesRead() throws {
+        let ids = try thread().messages.map(\.id)
+        try markReceivedMessagesRead(visible: Set(ids))
+    }
+
+    func markReceivedMessagesRead(visible: Set<UUID>) throws {
         let actor = try viewer()
         let store = try storage()
         var records = try store.load()
+        guard records.blockedBy.isEmpty else { return }
         let unread = records.messages.indices.filter {
-            records.messages[$0].recipient == actor && !records.messages[$0].isRead
+            records.messages[$0].recipient == actor && !records.messages[$0].isRead && visible.contains(records.messages[$0].id)
         }
         guard !unread.isEmpty else { return }
-        let acknowledgedAt = now()
+        let opened = now()
         for index in unread {
             records.messages[index].isRead = true
-            if records.messages[index].readAt == nil {
-                records.messages[index].readAt = acknowledgedAt
-            }
+            records.messages[index].readAt = opened
         }
         try store.save(records)
         NotificationCenter.default.post(name: .nexusMailboxChanged, object: nil)

@@ -1,6 +1,28 @@
 import Foundation
 
 public nonisolated enum NexusFiles {
+    // Only a Debug simulator accepts an isolated test namespace. The same
+    // launch environment is reused across the player's in-test relaunch.
+    public static let demoRun: UUID? = {
+        #if DEBUG && os(iOS) && targetEnvironment(simulator)
+        if let value = ProcessInfo.processInfo.environment["NEXUS_DEMO_TEST_RUN"] {
+            return UUID(uuidString: value)
+        }
+        #endif
+        return nil
+    }()
+
+    public static func demoKey(_ original: String, run: UUID? = demoRun) -> String {
+        guard let run else { return original }
+        return "nexus.uitest." + run.uuidString + "." + original
+    }
+
+    public static func demoRoot(_ original: URL, run: UUID? = demoRun) -> URL {
+        guard let run else { return original }
+        return original.appendingPathComponent("NEXUS-UI-Tests", isDirectory: true)
+            .appendingPathComponent(run.uuidString, isDirectory: true)
+    }
+
     public static func write(_ data: Data, to url: URL) throws {
         #if os(iOS)
         try data.write(to: url, options: [.atomic, .completeFileProtection])
@@ -16,12 +38,14 @@ public nonisolated enum NexusFiles {
               }) else { throw CocoaError(.fileWriteInvalidFileName) }
         let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                 appropriateFor: nil, create: false)
-        return base.appendingPathComponent("NEXUS-Sprint2", isDirectory: true).appendingPathComponent(filename)
+        return demoRoot(base).appendingPathComponent("NEXUS-Sprint2", isDirectory: true).appendingPathComponent(filename)
     }
 }
 
+/// An immutable recipe for one file. Each read loads the latest bytes and
+/// each write validates before replacement. A copied handle has no cached state.
 @MainActor
-public final class NexusJSONStore<Value: Codable> {
+public struct NexusJSONStore<Value: Codable> {
     private let fileURL: URL
     private let seed: () -> Value
     private let validate: (Value) throws -> Void

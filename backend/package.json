@@ -7,8 +7,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "firebase emulators:exec --only auth,firestore,database --project demo-nexus \"node --test tests/contracts.test.mjs tests/reviewer.test.mjs tests/coach.test.mjs tests/media.test.mjs tests/receipts.test.mjs tests/bookings.test.mjs\"",
-    "start": "firebase emulators:start --only auth,firestore,database --project demo-nexus",
+    "test": "firebase emulators:exec --only auth,firestore,database --project demo-nexus \"node ../scripts/verify_session.mjs ready && node --test tests/contracts.test.mjs tests/reviewer.test.mjs tests/coach.test.mjs tests/media.test.mjs tests/bookings.test.mjs tests/messages.test.mjs tests/squad-access.test.mjs tests/hosted-rooms.test.mjs tests/friends.test.mjs tests/removal.test.mjs\"",
+    "start": "firebase emulators:exec --only auth,firestore,database --project demo-nexus \"node tools/run-local-workers.mjs sync-squad-lounges.mjs process-account-bans.mjs coach-fulfillment-worker.mjs ../media/highlight-gateway.mjs\"",
+    "demo:seed": "node tools/seed-demo-journeys.mjs",
+    "test:practice": "firebase emulators:exec --only auth,firestore,database --project demo-nexus \"node tools/test-practice-session.mjs\"",
+    "test:operators": "node --test hosted/HostedSquads/worker.test.mjs hosted/HostedCoach/worker.test.mjs hosted/HostedBooking/progress.test.mjs hosted/Gateway.test.mjs hosted/operator.test.mjs",
     "test:media": "node --test tests/media.test.mjs",
     "test:restart": "node tools/test-restart.mjs"
   },

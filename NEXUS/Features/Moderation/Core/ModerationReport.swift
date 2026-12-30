@@ -48,10 +48,10 @@ nonisolated enum ReportPriority: String, Codable, Sendable {
 // MARK: - Report Filter
 
 nonisolated enum ReportFilter: String, CaseIterable, Identifiable, Sendable {
+    case all
     case pending
     case reviewed
     case dismissed
-    case all
 
     var id: Self { self }
 
@@ -75,6 +75,11 @@ nonisolated struct ModerationReport: Identifiable, Codable, Equatable, Sendable 
         if kind == .comment, submittedBy != nil, subjectID?.hasPrefix("dm-") == true { return .message }
         return kind
     }
+    /// Text-only fixtures and unrelated reports must never borrow another clip.
+    var catalogSubject: String? {
+        guard evidenceKind == .clip, submittedBy != nil else { return nil }
+        return subjectID
+    }
     let reportedPlayer: String
     let reason: String
     let contentPreview: String
@@ -87,6 +92,10 @@ nonisolated struct ModerationReport: Identifiable, Codable, Equatable, Sendable 
     var submittedBy: String? = nil
     var subjectID: String? = nil
     var reviewedBy: String? = nil
+    // Optional in version 1 so earlier local decisions remain readable.
+    var decisionReason: String? = nil
+    // Optional on older archives. Never fall back to the private decision reason.
+    var reporterExplanation: ReporterExplanation? = nil
 }
 
 // MARK: - Fictional Sample Data

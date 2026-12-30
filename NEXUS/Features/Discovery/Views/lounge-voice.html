@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; media-src blob:">
+<title>Lounge voice</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --bg:#f3f6fa; --ink:#101e29; --muted:#43596c; --surface:#fff; --raised:#e0ebef;
+  --accent:#006c60; --on-accent:#fff; --active:#d9f3ed; --danger:#a8203d; --warning:#fce4ea;
+  --icon:brightness(0); --inverse:brightness(0) invert(1);
+  font:100% -apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  background:var(--bg); color:var(--ink); overflow-wrap:anywhere; scroll-padding:16px;
+}
+@media(prefers-color-scheme:dark) {
+  :root {
+    --bg:#0b1118; --ink:#f4f7fb; --muted:#afbece; --surface:#151f2b; --raised:#213040;
+    --accent:#63cdbd; --on-accent:#082d27; --active:#203537; --danger:#ff91a4; --warning:#432733;
+    --icon:brightness(0) invert(1); --inverse:brightness(0);
+  }
+}
+*{box-sizing:border-box}
+body{display:flex;flex-direction:column;min-height:calc(100svh - 24px);margin:12px auto;padding:0 clamp(12px,4vw,22px) max(20px,env(safe-area-inset-bottom));max-width:620px}
+h1{font-size:1.45rem;line-height:1.15;margin:0 0 .6em}
+h2{font-size:1.22rem;margin:.55em 0 .3em}
+.people h2{font-size:1rem;margin:.65em 0 .15em}
+small,p,button{line-height:1.4}
+#status,.card{background:var(--surface);border-radius:20px;padding:16px}
+#status{color:var(--accent);font-weight:600;margin:0 0 14px;padding:10px 14px}
+.people{margin-block:auto}
+.card{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:clamp(154px,27svh,228px);
+  background:linear-gradient(145deg,var(--raised),var(--surface));border:1px solid color-mix(in srgb,var(--ink) 12%,transparent)}
+.card:first-child{background:linear-gradient(150deg,color-mix(in srgb,var(--accent) 13%,var(--surface)),var(--surface))}
+.people h2,.people small{max-width:100%}
+.people small{font-size:.9rem}
+.people .avatar{margin:0 auto;box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 10%,transparent)}
+.avatar svg{width:54%;height:54%}
+#status.restricted{color:var(--danger);background:var(--warning)}
+.people .avatar{width:min(100%,clamp(50px,20vw,88px));height:auto;aspect-ratio:1;border:2px solid var(--surface)}
+.people .card.speaking .avatar{outline:3px solid var(--accent);outline-offset:2px}
+#hint{font-size:1rem;line-height:1.45;text-align:center;text-wrap:balance;margin:clamp(14px,3.2svh,30px) 0}
+.controls{border-radius:22px;background:var(--surface);padding:10px 4px}
+@media(prefers-contrast:more){.card,.controls,.circle,#listen{border:2px solid currentColor}}
+/* The host updates the root font while a call is live. Media query rem
+   thresholds ignore that change. Keep the bar in flow unless its usable
+   container can fit all three targets at the current reading size. */
+@media(min-height:650px){
+  body{container-type:inline-size}
+  @container (min-width:18rem){#join[hidden]~.controls{position:sticky;bottom:0}}
+}
+.people,.controls{display:flex;flex-wrap:wrap;gap:12px}
+.card{flex:1 1 7rem;min-width:0;text-align:center}
+.avatar,.circle{display:grid;place-items:center;background:var(--raised);color:var(--accent);border-radius:50%;width:56px;height:56px;margin:auto}
+.avatar{font-size:min(1.4rem,28px);font-weight:650}
+button{background:transparent;color:inherit;border:0;font:inherit;font-weight:600;padding:8px;min-height:48px;min-width:0;border-radius:14px;overflow-wrap:anywhere}
+button:disabled{opacity:.62}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.controls button{display:flex;flex-direction:column;align-items:center;flex:1 1 6em;
+  font-size:max(14px,.85rem);padding:8px 3px}
+.controls button span:last-child{max-width:100%;text-wrap:balance}
+.circle{margin:0 auto 7px;flex:none}
+.circle img{width:23px;height:23px}
+img{filter:var(--icon)}
+#mic:not(:disabled) .circle,#join,#playback{background:var(--accent);color:var(--on-accent)}
+.controls button:disabled{opacity:1;color:var(--muted)}
+.controls button:disabled .circle{background:var(--raised);opacity:.65}
+body.ended .controls #mic,body.ended .controls #deafen{display:none}
+body.ended #leave{flex-direction:row;justify-content:center;gap:10px}
+body.ended #leave .circle{margin:0}
+#mic[data-transmitting=true] .circle,#deafen[data-deafened=true] .circle,.card.speaking{outline:2px solid var(--accent);background:var(--active)}
+.card.transmitting{border-color:var(--accent)}
+#mic:not(:disabled):not([data-transmitting=true]) img{filter:var(--inverse)}
+#hint,small{color:var(--muted)}
+#join,#listen,#playback{width:100%;min-height:52px;margin-bottom:12px}
+#listen{background:var(--raised);color:var(--accent)}
+#selfState{display:block;font-weight:600}
+.card.transmitting #selfState{color:var(--accent)}
+#leave{color:var(--danger)}
+#confirmLeave,#leave .circle{color:var(--danger);background:var(--warning)}
+dialog{width:min(92vw,26rem);max-width:calc(100vw - 24px);max-height:90vh;overflow:auto;padding:clamp(12px,4vw,20px);background:var(--surface);color:var(--ink);border:0;border-radius:20px}
+/* Keep the safe default in view. Its initial focus must never scroll
+   past the question. The explanation and destructive action scroll together. */
+dialog[open]{display:flex;flex-direction:column}
+#leaveReview{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding:6px}
+#leaveReview:focus-visible,dialog button:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
+dialog h2{line-height:1.15;margin:.3em 0}
+#leaveDetail{margin:.5em 0}
+@media(max-height:430px){dialog img{display:none}dialog h2{margin-top:0}dialog{padding:12px}}
+dialog::backdrop{background:rgb(0 0 0/.65)}
+dialog button{display:block;width:100%;min-height:52px;margin-top:10px}
+dialog img{width:28px;height:28px}
+#stay{background:var(--raised);flex:none}
+@media(prefers-reduced-motion:no-preference){.card,.circle{transition:background-color .16s,outline-color .16s}}
+@media(max-width:23rem){.card{padding:12px}.people,.controls{gap:8px}}
+</style></head><body>
+<h1 id="room">Lounge</h1><p id="status" role="status" tabindex="-1">Connecting to voice…</p>
+<div class="people"><div class="card"><div class="avatar" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+<path d="M5 20v-3a13 13 0 0 1 26 0v4M5 18h3a2 2 0 0 1 2 2v6H7a3 3 0 0 1-3-3v-3a2 2 0 0 1 1-2zM31 18h-3a2 2 0 0 0-2 2v6h3a3 3 0 0 0 3-3v-3a2 2 0 0 0-1-2zM25 29q-7 5-14 0"/>
+<path d="M14 17v3m8-3v3" stroke-width="3.2"/>
+</svg></div><h2>You</h2><small id="selfState" role="status">Muted</small></div>
+<div class="card"><div class="avatar" aria-hidden="true">M</div><h2 id="partner">Member</h2><small id="peerState">Waiting</small></div></div>
+<p id="hint" role="status">Joining muted needs mic access. You can listen without it.</p>
+<button id="join" aria-describedby="hint" disabled>Join voice muted</button>
+<button id="listen" aria-describedby="hint" disabled>Listen only</button>
+<button id="playback" hidden>Enable playback</button>
+<div class="controls"><button id="mic" aria-describedby="selfState" disabled><span class="circle"><img src="nexus-voice-mic-off.svg" alt=""></span><span>Unmute</span></button>
+<button id="deafen" aria-describedby="selfState" disabled><span class="circle"><img src="nexus-voice-headphones.svg" alt=""></span><span>Deafen</span></button>
+<button id="leave"><span class="circle"><img src="nexus-voice-leave.svg" alt=""></span><span>Leave lounge</span></button></div>
+<dialog id="leaveDialog" aria-labelledby="leaveTitle" aria-describedby="leaveDetail">
+<div id="leaveReview" tabindex="0" role="group" aria-labelledby="leaveTitle"><img src="nexus-voice-confirm-leave.svg" alt="">
+<h2 id="leaveTitle">Leave this lounge?</h2><p id="leaveDetail">Voice will disconnect. If you joined through a squad, you’ll keep your seat.</p>
+<button id="confirmLeave">Leave lounge</button></div>
+<button id="stay" autofocus>Stay</button></dialog>
+<audio id="speaker" autoplay playsinline></audio>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const bridge = message => window.webkit.messageHandlers.loungeVoice.postMessage(message);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const session = crypto.randomUUID();
+let pc, sender, microphone, controlChannel, remoteSession, remoteStamp, heardFrom, lastAccess, readyAt;
+let setup, leaving = false, listenOnly = false;
+let running = true, registered = false, requesting = false, deafened = false;
+let packet = {session, state:"ready"};
+let lastWrite = 0;
+let meterTimer, accessTimer;
+let candidateSession, candidateStamp, candidateSince, freshPeer = false;
+// Per join, never per session change. Neither an abandoned record nor
+// repeated peer restarts may keep the fast negotiation window open.
+let earlyReplySent = false, quickReadsLeft = 6;
+let peerMode = "Connecting", docked = false, intent = 0, lastDisplay = "", revision = 0;
+// A one-way command. An old mute request can never become an unmute.
+window.nexusQuickMute = () => {
+    intent++;
+    if (microphone) microphone.enabled = false;
+    // A mute acknowledgement depends on the tracks, never on screen text.
+    if (sender?.track && sender.track !== microphone) sender.track.enabled = false;
+    if (running && !deafened && pc?.connectionState === "connected") el("hint").textContent = micOffHint();
+    controls();
+    return microphone?.enabled !== true && sender?.track?.enabled !== true;
+};
+
+// Hiding the surface must never complete an earlier request to go live.
+// The native dock exposes only the one-way mute command.
+window.nexusDock = (value, confirmedLive) => {
+    docked = value === true;
+    if (docked && (!confirmedLive || requesting)) return window.nexusQuickMute();
+    controls();
+    return true;
+};
+function showPeer() {
+    if (!running || !pc) return;
+    const source = pc.getReceivers().find(r => r.track?.kind === "audio");
+    const speaking = peerMode === "Mic on" && (source?.getSynchronizationSources?.()[0]?.audioLevel ?? 0) > 0.025;
+    const label = speaking ? "Speaking" : peerMode;
+    const field = el("peerState");
+    if (field.textContent === label) return;
+    field.textContent = label;
+    field.closest(".card").classList.toggle("speaking", speaking);
+}
+function bindControls(channel) {
+    if (!running || !pc || channel.label !== "room-controls" || controlChannel) { channel.close(); return; }
+    controlChannel = channel;
+    channel.onopen = controls;
+    channel.onmessage = ({data}) => {
+        if (["Muted","Mic on","Deafened","Listen-only"].includes(data)) { peerMode = data; showPeer(); }
+    };
+}
+
+function micOffHint() {
+    if (deafened) return "Playback and microphone are off. Undeafen to listen.";
+    if (microphone?.muted) return "Microphone interrupted. Wait for input to return.";
+    return listenOnly ? "Listening only. Choose Enable mic to talk." : "Your microphone is off. Unmute when you’re ready.";
+}
+function controls() {
+    const live = running && pc?.connectionState === "connected";
+    const sending = live && !deafened && microphone?.enabled === true &&
+        microphone.readyState === "live" && !microphone.muted && sender?.track === microphone;
+    // These are action buttons. Announce the action alongside its actual state.
+    // A changing action label and a "pressed" value can imply opposite things.
+    el("mic").dataset.transmitting = String(sending);
+    el("selfState").closest(".card").classList.toggle("transmitting", sending);
+    el("deafen").dataset.deafened = String(deafened);
+    el("mic").disabled = !live || deafened || requesting || docked;
+    el("deafen").disabled = !live;
+    const micAction = sending ? "Mute" : listenOnly ? "Enable mic" : "Unmute";
+    if (el("mic").lastElementChild.textContent !== micAction) el("mic").lastElementChild.textContent = micAction;
+    el("mic").querySelector("img").src = sending ? "nexus-voice-mic.svg" : "nexus-voice-mic-off.svg";
+    const soundAction = deafened ? "Undeafen" : "Deafen";
+    if (el("deafen").lastElementChild.textContent !== soundAction) el("deafen").lastElementChild.textContent = soundAction;
+    el("deafen").querySelector("img").src = deafened ? "nexus-voice-deaf.svg" : "nexus-voice-headphones.svg";
+    const state = !running ? "Disconnected" : deafened ? "Deafened" : sending ? "Mic on" : listenOnly ? "Listen-only" : "Muted";
+    // Do not re-announce a live region when the state has not changed.
+    if (el("selfState").textContent !== state) el("selfState").textContent = state;
+    el("speaker").muted = deafened;
+    if (controlChannel?.readyState === "open") controlChannel.send(el("selfState").textContent);
+    const description = !running ? "Stopped" : !live ? "Connecting"
+        : requesting && !sending && !deafened ? "Starting mic" : el("selfState").textContent;
+    if (setup?.nativeControl && lastDisplay !== description) {
+        lastDisplay = description;
+        bridge({op:"audioState",state:description,revision:++revision}).catch(() => {
+            if (running) finish("Voice controls unavailable. Reopen the lounge.");
+        });
+    }
+}
+
+function closeMedia() {
+    intent++;
+    clearInterval(meterTimer);
+    clearInterval(accessTimer);
+    meterTimer = accessTimer = undefined;
+    if (microphone) {
+        microphone.onended = microphone.onmute = microphone.onunmute = null;
+        microphone.enabled = false;
+        microphone.stop();
+        microphone = null;
+    }
+    if (controlChannel) {
+        controlChannel.onmessage = controlChannel.onopen = null;
+        controlChannel.close();
+        controlChannel = null;
+    }
+    const connection = pc;
+    pc = sender = null;
+    if (connection) {
+        connection.onconnectionstatechange = connection.ontrack = connection.ondatachannel = null;
+        for (const receiver of connection.getReceivers()) receiver.track?.stop();
+        connection.close();
+    }
+    el("peerState").closest(".card").classList.remove("speaking");
+    el("speaker").pause();
+    el("speaker").srcObject = null;
+    el("playback").hidden = true;
+    el("peerState").textContent = "Disconnected";
+    controls();
+}
+
+function finish(message, checkRestriction = true) {
+    if (!running) return;
+    running = false;
+    const interruptedChoice = el("leaveDialog").open && !leaving;
+    const hiddenFocus = ["mic","deafen","playback","join","listen"].includes(document.activeElement?.id);
+    document.body.classList.add("ended");
+    el("join").hidden = el("listen").hidden = true;
+    closeMedia();
+    el("status").textContent = message;
+    // An interruption ends voice, not necessarily membership. Clear a stale
+    // choice without submitting it. A later Leave must be deliberate.
+    if (interruptedChoice) el("leaveDialog").close("interrupted");
+    if (!leaving && (interruptedChoice || hiddenFocus)) el("status").focus();
+    el("hint").textContent = "Close voice and select the member again to reconnect.";
+    if (registered) bridge({op:"write", packet:{session,state:"ended"}}).catch(() => {});
+    // Release the media first, even if the follow-up lookup is slow or offline.
+    if (checkRestriction) bridge({op:"suspensionEnd"}).then(milliseconds => {
+        if (leaving || !Number.isFinite(milliseconds)) return;
+        const end = new Date(milliseconds);
+        const time = document.createElement("time");
+        time.dateTime = end.toISOString();
+        time.textContent = new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"medium"}).format(end);
+        el("status").classList.add("restricted");
+        el("status").replaceChildren("You’re suspended from lounges. You can join again after ", time, ".");
+        el("hint").textContent = "Your microphone and playback are off.";
+    }).catch(() => {});
+}
+
+async function write() {
+    await bridge({op:"write", packet});
+    lastWrite = performance.now();
+}
+
+async function resumePlayback() {
+    const audio = el("speaker");
+    if (!audio.srcObject || !running || deafened) return;
+    try {
+        await audio.play();
+        el("playback").hidden = true;
+    } catch {
+        if (running && !deafened && audio.srcObject) el("playback").hidden = false;
+    }
+}
+el("playback").onclick = resumePlayback;
+
+function openPeer() {
+    // Only direct ICE candidates. No STUN/TURN provider and no audio stored in Firebase.
+    pc = new RTCPeerConnection({iceServers:[]});
+    pc.ondatachannel = e => bindControls(e.channel);
+    pc.ontrack = e => {
+        if (!running || e.currentTarget !== pc) { e.track.stop(); return; }
+        el("speaker").srcObject = new MediaStream([e.track]);
+        void resumePlayback();
+    };
+    pc.onconnectionstatechange = e => {
+        if (!running || e.currentTarget !== pc) return;
+        if (pc.connectionState === "connected") {
+            el("status").textContent = "Live · 2 in voice";
+            if (!listenOnly && !microphone?.enabled) el("hint").textContent = micOffHint();
+            if (peerMode === "Connecting") peerMode = "Connected";
+            showPeer();
+        } else if (["failed","disconnected"].includes(pc.connectionState)) {
+            finish("Voice connection lost. Check that both devices can reach each other.");
+        }
+        controls();
+    };
+}
+
+async function publish(description, target) {
+    const connection = pc;
+    await connection.setLocalDescription(description);
+    const until = performance.now() + 6000;
+    while (running && connection.iceGatheringState !== "complete" && performance.now() < until) await sleep(80);
+    if (!running) return;
+    const local = connection.localDescription;
+    if (!local?.sdp.includes("a=candidate:")) throw Error("No direct network route. Use the same Wi-Fi and allow local network access.");
+    packet = {session, target, state:local.type, sdp:local.sdp};
+    await write();
+}
+
+async function captureMuted(request = intent) {
+    if (!navigator.mediaDevices?.getUserMedia) throw new DOMException("Microphone unavailable","NotFoundError");
+    const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true},video:false});
+    const track = stream.getAudioTracks()[0];
+    for (const extra of stream.getTracks()) if (extra !== track) extra.stop();
+    if (!track || track.readyState !== "live") {
+        track?.stop();
+        throw new DOMException("Microphone unavailable", "NotFoundError");
+    }
+    track.enabled = false;
+    if (!running || deafened || docked || document.hidden || request !== intent) { track.stop(); return; }
+    track.onended = () => { if (running) finish("Microphone interrupted. Reopen voice to reconnect."); };
+    track.onmute = () => {
+        if (!running || microphone !== track) return;
+        intent++;
+        track.enabled = false;
+        el("hint").textContent = micOffHint();
+        controls();
+    };
+    track.onunmute = () => {
+        if (!running || microphone !== track) return;
+        if (!track.enabled) el("hint").textContent = micOffHint();
+        controls();
+    };
+    microphone = track;
+}
+
+async function run(withoutMicrophone) {
+    if (!window.RTCPeerConnection) throw Error("Voice is unavailable on this device.");
+    if (withoutMicrophone) {
+        listenOnly = true;
+        controls();
+        el("hint").textContent = "Listen-only. Your microphone is off. Enable it whenever you’re ready.";
+    } else try {
+        await captureMuted();
+        if (running) el("hint").textContent = "You join muted. Unmute when connected.";
+    } catch (error) {
+        if (!["NotAllowedError","NotFoundError"].includes(error.name)) throw error;
+        listenOnly = true;
+        controls();
+        el("hint").textContent = "Microphone access is off. You can still listen. Choose Enable mic to try again.";
+    }
+    if (!running || document.hidden) { finish("Voice paused. Reopen voice to reconnect.", false); return; }
+    await write();
+    registered = true;
+    el("join").hidden = el("listen").hidden = true;
+    if (!running) { await bridge({op:"write",packet:{session,state:"ended"}}); return; }
+    packet = {session,state:"waiting"};
+    readyAt = lastAccess = performance.now();
+    meterTimer = setInterval(showPeer, 350);
+    accessTimer = setInterval(() => {
+        if (running && performance.now() - lastAccess > 12000) finish("Room access could not be verified.");
+    }, 1000);
+    el("status").textContent = "Waiting for the other member to open voice with you…";
+    while (running) {
+        const remote = await bridge({op:"read"});
+        if (!running) return;
+        lastAccess = performance.now();
+        if (remoteSession && remote?.session !== remoteSession) {
+            finish("The other member left or restarted voice."); return;
+        }
+        const paired = remote && remote.state !== "ended" && (!remote.target || remote.target === session);
+        if (paired) {
+            if (remoteStamp !== remote.stamp) { remoteStamp = remote.stamp; heardFrom = lastAccess; }
+            if (candidateSession !== remote.session) {
+                candidateSession = remote.session;
+                candidateStamp = remote.stamp;
+                candidateSince = lastAccess;
+                freshPeer = false;
+            } else if (remote.stamp > candidateStamp) freshPeer = true;
+            if (!pc && ((setup.offerer && freshPeer) || (!setup.offerer && remote.state === "offer"))) {
+                openPeer();
+                remoteSession = remote.session;
+                el("status").textContent = "Connecting to the other member…";
+                if (setup.offerer) {
+                    bindControls(pc.createDataChannel("room-controls"));
+                    sender = pc.addTransceiver("audio", {direction:"sendrecv"}).sender;
+                    await sender.replaceTrack(microphone ?? null);
+                    await publish(await pc.createOffer(), remoteSession);
+                }
+            }
+            if (pc && remote.target === session && !pc.remoteDescription) {
+                if ((!setup.offerer && remote.state === "offer") || (setup.offerer && remote.state === "answer")) {
+                    await pc.setRemoteDescription({type:remote.state, sdp:remote.sdp});
+                    if (!setup.offerer) {
+                        const audio = pc.getTransceivers().find(t => t.receiver.track.kind === "audio");
+                        audio.direction = "sendrecv";
+                        sender = audio.sender;
+                        await sender.replaceTrack(microphone ?? null);
+                        await publish(await pc.createAnswer(), remoteSession);
+                    }
+                }
+            }
+        } else if (remoteSession && remote?.state === "ended") {
+            finish("The other member left voice."); return;
+        }
+        if (remoteSession && lastAccess - heardFrom > 15000) { finish("The other member stopped responding."); return; }
+        if (pc?.connectionState !== "connected" && lastAccess - readyAt > 45000) {
+            finish("Voice timed out. Both members must select each other on a reachable network."); return;
+        }
+        // The offerer still needs two server stamps from the same peer
+        // session. Give it one earlier heartbeat when both are waiting,
+        // with time to read the first stamp. Keep the normal live cadence.
+        const waiting = paired && (remote.state === "ready" || remote.state === "waiting");
+        const earlyReply = !setup.offerer && waiting && !pc && !earlyReplySent &&
+            lastWrite <= candidateSince && lastAccess - candidateSince >= 1100;
+        if (running && (earlyReply || lastAccess - lastWrite > 4500)) {
+            if (earlyReply) earlyReplySent = true;
+            await write();
+        }
+        if (!running) return;
+        const quick = waiting && !pc?.remoteDescription && quickReadsLeft > 0;
+        if (quick) quickReadsLeft--;
+        await sleep(quick ? 420 : 1100);
+    }
+}
+
+el("mic").onclick = async () => {
+    if (requesting || !running || docked || !sender || deafened || pc?.connectionState !== "connected") return;
+    if (microphone?.enabled) { microphone.enabled = false; el("hint").textContent = micOffHint(); controls(); return; }
+    const request = ++intent;
+    requesting = true; controls();
+    try {
+        if (!microphone) {
+            await captureMuted(request);
+            if (!running || !microphone || deafened || docked) return;
+        }
+        if (!microphone || !running || deafened || request !== intent) return;
+        if (sender.track !== microphone) await sender.replaceTrack(microphone ?? null);
+        if (running && !deafened && !docked && microphone && request === intent && pc?.connectionState === "connected") {
+            if (microphone.muted || microphone.readyState !== "live") {
+                el("hint").textContent = "Your microphone is unavailable. Check the input and try again.";
+                return;
+            }
+            listenOnly = false;
+            microphone.enabled = true;
+            el("hint").textContent = "Mute to stop sending your microphone.";
+            controls();
+            void resumePlayback();
+        }
+    } catch (e) {
+        if (microphone) microphone.enabled = false;
+        if (!running || request !== intent || docked || deafened) return;
+        el("hint").textContent = e.name === "NotAllowedError"
+            ? "Allow microphone access in Settings, then tap " + (listenOnly ? "Enable mic." : "Unmute.")
+            : "Microphone unavailable. Check your input and try again.";
+    } finally { requesting = false; controls(); }
+};
+el("deafen").onclick = () => {
+    intent++;
+    deafened = !deafened;
+    if (deafened && microphone) microphone.enabled = false;
+    if (deafened) el("playback").hidden = true;
+    else void resumePlayback();
+    el("hint").textContent = micOffHint();
+    controls();
+};
+el("leave").onclick = () => {
+    el("leaveDialog").returnValue = "";
+    if (!running) el("leaveDetail").textContent = "Voice has stopped. Leaving this lounge won’t remove your squad seat.";
+    el("leaveDialog").showModal();
+    el("leaveReview").scrollTop = 0;
+    el("stay").focus({preventScroll:true});
+};
+el("leaveDialog").onclose = () => {
+    const choice = el("leaveDialog");
+    if (!leaving && !choice.open && choice.returnValue !== "interrupted") el("leave").focus();
+};
+el("stay").onclick = () => el("leaveDialog").close();
+el("confirmLeave").onclick = async () => {
+    el("leaveDialog").close();
+    if (leaving) return;
+    leaving = true;
+    el("leave").disabled = true;
+    finish("Leaving lounge…", false);
+    try {
+        await bridge({op:"leave"});
+        el("status").textContent = "You left the lounge.";
+        el("hint").textContent = "";
+    } catch {
+        leaving = false;
+        el("leave").disabled = false;
+        el("leave").focus();
+        el("status").textContent = "Voice stopped. Leaving the room failed. Try Leave again.";
+    }
+};
+window.addEventListener("pagehide", () => finish("Voice closed.", false));
+document.addEventListener("visibilitychange", () => { if (document.hidden && (registered || microphone)) finish("Voice paused.", false); });
+async function joinVoice(withoutMicrophone) {
+    if (!running || leaving || !setup || el("join").disabled) return;
+    el("status").focus({preventScroll:true});
+    el("join").disabled = el("listen").disabled = true;
+    el("status").textContent = withoutMicrophone ? "Joining as a listener…" : "Checking microphone access…";
+    try {
+        // Verify current room access before requesting hardware access.
+        await bridge({op:"read"});
+        if (!running || leaving || document.hidden) { finish("Voice paused.", false); return; }
+        await run(withoutMicrophone);
+    } catch (e) {
+        finish(e.message || String(e));
+    }
+}
+el("join").onclick = () => joinVoice(false);
+el("listen").onclick = () => joinVoice(true);
+bridge({op:"setup"}).then(value => {
+    if (!running || leaving) return;
+    setup = value;
+    el("room").textContent = setup.room;
+    el("partner").textContent = setup.label;
+    // One visible grapheme. Two letters turned the generic "Member"
+    // into "ME" on the other seat and could cut through emoji.
+    const name = setup.label.trim().replace(/^@/, "");
+    const initial = typeof Intl.Segmenter === "function"
+        ? new Intl.Segmenter(undefined, {granularity:"grapheme"}).segment(name)[Symbol.iterator]().next().value?.segment
+        : Array.from(name)[0];
+    el("partner").closest(".card").querySelector(".avatar").textContent = (initial || "M").toLocaleUpperCase();
+    el("status").textContent = "Ready to join voice";
+    el("join").disabled = el("listen").disabled = false;
+}).catch(e => finish(e.message || String(e)));
+</script></body></html>

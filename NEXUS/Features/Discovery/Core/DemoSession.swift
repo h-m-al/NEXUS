@@ -1,4 +1,7 @@
 import Foundation
+#if SWIFT_PACKAGE
+import NexusPlatformCore
+#endif
 #if canImport(SwiftUI)
 import Observation
 #endif
@@ -57,7 +60,7 @@ protocol DemoSessionService {
 @MainActor
 struct LocalDemoSessionService: DemoSessionService {
     private let defaults: UserDefaults
-    private let key = "nexus.demo.session.role.v1"
+    private let key = NexusFiles.demoKey("nexus.demo.session.role.v1")
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -94,6 +97,7 @@ final class DemoSessionViewModel {
         do {
             role = try self.service.restoredRole()
         } catch {
+            self.service.end()
             message = "The saved demo role could not be read. Start a new demo session below."
         }
     }
@@ -107,9 +111,19 @@ final class DemoSessionViewModel {
             mode: mode, email: email, password: password, confirmation: confirmation
         )
         guard message == nil else { return false }
-        service.begin(selectedRole)
-        role = selectedRole
+        activate(selectedRole)
         return true
+    }
+
+    func switchRole(to newRole: DemoRole) {
+        guard let role, role != newRole else { return }
+        activate(newRole)
+    }
+
+    private func activate(_ selected: DemoRole) {
+        service.begin(selected)
+        role = selected
+        message = nil
     }
 
     func signOut() {

@@ -7,118 +7,56 @@ struct CoachVerificationView: View {
 
     @Bindable var viewModel: CoachVerificationViewModel
 
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var selectedID: String?
     @State private var showsResetConfirmation = false
 
+    private func clear() {
+        viewModel.clearFilters()
+    }
+
     var body: some View {
-        let metrics = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
-        NavigationStack {
-            List {
-
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label(
-                            "Coach verification",
-                            systemImage: "checkmark.shield.fill"
-                        )
-                        .font(.headline)
-                        .foregroundStyle(NexusTheme.accent)
-
-                        Text("Review applications and supporting evidence.")
-                            .font(.subheadline)
-                            .foregroundStyle(NexusTheme.text)
-
-                        Text("Local demonstration applications.")
-                            .font(.caption)
-                            .foregroundStyle(NexusTheme.secondary)
-                    }
-                    .padding(.vertical, 8)
-                    .listRowBackground(NexusTheme.surface)
-                }
-
-                if let error = viewModel.errorMessage {
-                    Section {
-                        Label(
-                            error,
-                            systemImage: "exclamationmark.triangle"
-                        )
-                        .font(.footnote)
-                        .foregroundStyle(NexusTheme.gold)
-                        .listRowBackground(NexusTheme.surface)
-                    }
-                }
-
+        NavigationSplitView {
+            List(selection: $selectedID) {
                 if viewModel.hasLoaded {
-
+                    let items = viewModel.visibleApplications
                     Section {
-                        metrics {
-
-                            metric(
-                                value: viewModel.pendingCount,
-                                title: "Pending",
-                                color: NexusTheme.gold
-                            )
-
-                            metric(
-                                value: viewModel.approvedCount,
-                                title: "Approved",
-                                color: NexusTheme.accent
-                            )
-
-                            metric(
-                                value: viewModel.rejectedCount,
-                                title: "Rejected",
-                                color: NexusTheme.text
-                            )
+                        VStack(alignment: .leading, spacing: 8) {
+                            ReviewSummary(waiting: viewModel.pendingCount)
+                            Divider()
+                            ReviewFilters(choices: CoachVerificationFilter.allCases, selection: $viewModel.filter,
+                                          title: { $0.title }, identifier: { "coach.status.\($0.rawValue)" },
+                                          scope: "Status")
+                                .accessibilityElement(children: .contain)
+                                .accessibilityIdentifier("coach.statusFilter")
+                            Divider()
+                            ReviewQueueBar(count: "\(items.count) \(items.count == 1 ? "application" : "applications")",
+                                           oldest: $viewModel.oldestFirst, active: viewModel.hasFilters, clear: clear)
                         }
-                        .padding(.vertical, 6)
                         .listRowBackground(NexusTheme.surface)
-
-                        Picker(
-                            "Application status",
-                            selection: $viewModel.filter
-                        ) {
-                            ForEach(CoachVerificationFilter.allCases) { filter in
-                                Text(filter.title)
-                                    .tag(filter)
-                            }
-                        }
-                        .modifier(ModerationStatusPresentation(usesList: typeSize.isAccessibilitySize))
-                        .listRowBackground(NexusTheme.surface)
-                        .accessibilityIdentifier("coach.statusFilter")
                     }
 
                     if let feedback = viewModel.feedbackMessage {
-                        Section {
-                            Label(
-                                feedback,
-                                systemImage: "checkmark.circle.fill"
-                            )
-                            .font(.callout)
-                            .foregroundStyle(NexusTheme.accent)
+                        NexusFeedback(message: feedback)
+                            .accessibilityIdentifier("coach.feedback")
                             .listRowBackground(NexusTheme.surface)
-                        }
                     }
-
-                    Section("Applications") {
-
-                        if viewModel.visibleApplications.isEmpty {
-
-                            ContentUnavailableView(
-                                "No applications",
-                                systemImage: "person.crop.circle.badge.checkmark",
-                                description: Text(
-                                    "Try another filter or search term."
-                                )
-                            )
+                    Section {
+                        if items.isEmpty {
+                            let empty = viewModel.totalCount == 0
+                            ContentUnavailableView {
+                                Label(empty ? "No applications yet" : "No matching applications", systemImage: "tray")
+                            } description: {
+                                Text(empty ? "New applications appear here." : "Try a different search or clear the filters.")
+                            } actions: {
+                                if empty {
+                                    Button("Load samples") { showsResetConfirmation = true }
+                                } else {
+                                    Button("Clear filters", action: clear)
+                                }
+                            }
                             .listRowBackground(NexusTheme.surface)
-
                         } else {
-
-                            ForEach(viewModel.visibleApplications) { application in
-
+                            ForEach(items) { application in
                                 NavigationLink(value: application.id) {
                                     applicationRow(application)
                                 }
@@ -133,8 +71,12 @@ struct CoachVerificationView: View {
                 } else if viewModel.loadFailed {
 
                     Section {
-                        Button("Retry loading applications") {
-                            viewModel.loadIfNeeded()
+                        ContentUnavailableView {
+                            Label("Applications unavailable", systemImage: "doc.badge.ellipsis")
+                        } description: {
+                            Text(viewModel.errorMessage ?? "The local file could not be read.")
+                        } actions: {
+                            Button("Retry loading applications") { viewModel.loadIfNeeded() }
                         }
                         .listRowBackground(NexusTheme.surface)
                     }
@@ -146,6 +88,10 @@ struct CoachVerificationView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .nexusReadingColumn()
+            .safeAreaPadding(.bottom, 12)
+            .navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.interactively)
             .scrollContentBackground(.hidden)
             .background(NexusTheme.background)
             .navigationTitle("Verification")
@@ -153,12 +99,7 @@ struct CoachVerificationView: View {
                 text: $viewModel.searchText,
                 prompt: "Search coaches"
             )
-            .navigationDestination(for: String.self) { id in
-                CoachApplicationDetailView(
-                    viewModel: viewModel,
-                    applicationID: id
-                )
-            }
+            .navigationSplitViewColumnWidth(min: 328, ideal: 388, max: 464)
             .toolbarBackground(
                 NexusTheme.background,
                 for: .navigationBar
@@ -174,7 +115,11 @@ struct CoachVerificationView: View {
                             showsResetConfirmation = true
                         }
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        Image(systemName: "ellipsis.circle.fill")
+                            .font(.system(size: 27, weight: .semibold))
+                            .foregroundStyle(NexusTheme.accent)
+                            .frame(minWidth: 48, minHeight: 48)
+                            .contentShape(.rect)
                     }
                     .accessibilityLabel("Verification options")
                 }
@@ -185,6 +130,7 @@ struct CoachVerificationView: View {
                 titleVisibility: .visible
             ) {
                 Button("Reset samples", role: .destructive) {
+                    selectedID = nil
                     viewModel.resetSampleData()
                 }
 
@@ -193,397 +139,189 @@ struct CoachVerificationView: View {
             } message: {
                 Text(viewModel.loadFailed ? "A damaged archive can be replaced with fictional applications. A newer format or inaccessible file will be preserved." : "Restore the fictional applications and their original decisions. Other application records will be kept.")
             }
+        } detail: {
+            if let selectedID {
+                CoachApplicationDetailView(viewModel: viewModel, applicationID: selectedID)
+                    .id(selectedID)
+            } else {
+                ContentUnavailableView {
+                    Label("Choose an application", systemImage: "checkmark.shield")
+                } description: {
+                    Text("Read the applicant’s experience and coaching statement before deciding.")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(NexusTheme.background)
+            }
         }
+        .navigationSplitViewStyle(.balanced)
         .tint(NexusTheme.accent)
         .task {
             viewModel.loadIfNeeded()
         }
     }
 
-    // MARK: - Statistics Card
-
-    private func metric(
-        value: Int,
-        title: String,
-        color: Color
-    ) -> some View {
-
-        VStack(alignment: .leading, spacing: 6) {
-
-            Text(value, format: .number)
-                .font(.title2.bold())
-                .foregroundStyle(color)
-                .monospacedDigit()
-
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(NexusTheme.secondary)
-        }
-        .padding(10)
-        .frame(
-            maxWidth: .infinity,
-            minHeight: 72,
-            alignment: .leading
-        )
-        .background(
-            NexusTheme.raised,
-            in: RoundedRectangle(cornerRadius: 16)
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(title))
-        .accessibilityValue(Text(value, format: .number))
-    }
-
-    // MARK: - Application Row
-
-    private func applicationRow(
-        _ application: CoachApplication
-    ) -> some View {
-
-        HStack(spacing: 12) {
-
-            ZStack {
-                Circle()
-                    .fill(NexusTheme.raised)
-                    .frame(width: 50, height: 50)
-
-                Text(String(application.displayName.prefix(1)))
-                    .font(.title2.bold())
-                    .foregroundStyle(NexusTheme.accent)
-            }
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 5) {
-
-                Text(application.displayName)
-                    .font(.headline)
-                    .foregroundStyle(NexusTheme.text)
-
-                Text("\(application.game) · \(application.rank)")
-                    .font(.caption)
-                    .foregroundStyle(NexusTheme.secondary)
-
-                Text(application.status.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(
-                        application.status == .pending
-                        ? NexusTheme.gold
-                        : application.status == .approved
-                        ? NexusTheme.accent
-                        : NexusTheme.secondary
-                    )
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 8)
+    private func applicationRow(_ application: CoachApplication) -> some View {
+        ReviewRecordRow(title: application.displayName, context: "\(application.game) · \(application.rank)",
+                        reference: application.id,
+                        status: application.hasEvidence ? application.status.title : "\(application.status.title) · No statement",
+                        date: application.submittedAt)
     }
 }
 
-// MARK: - Coach Application Review
-
 private struct CoachApplicationDetailView: View {
-
     let viewModel: CoachVerificationViewModel
     let applicationID: String
-
-
-    @State private var rejectionReason = ""
-    @State private var selectedDecision: CoachVerificationStatus?
-    @State private var showsConfirmation = false
-
-    private var cleanReason: String {
-        rejectionReason.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        )
-    }
+    @State private var draft = CoachReviewDraft()
+    @FocusState private var editingReason: Bool
 
     var body: some View {
-
         Group {
-
-            if let application = viewModel.application(
-                withID: applicationID
-            ) {
-
+            if let application = viewModel.application(withID: applicationID) {
                 List {
-
                     Section {
-                        profileCard(application)
-                            .listRowBackground(NexusTheme.surface)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(application.displayName).font(.title2.bold())
+                            Text(application.username).foregroundStyle(NexusTheme.secondary)
+                            Text("\(application.id) · \(application.status.title)")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(application.status == .pending ? NexusTheme.gold : NexusTheme.accent)
+                            Text("Local demo · Decisions stay on this device")
+                                .font(.footnote).foregroundStyle(NexusTheme.secondary)
+                        }
+                        .padding(.vertical, 4)
+                        .accessibilityElement(children: .combine)
                     }
+                    .listRowBackground(NexusTheme.surface)
 
                     Section("Gaming experience") {
-
-                        LabeledContent(
-                            "Game",
-                            value: application.game
-                        )
-                        .listRowBackground(NexusTheme.surface)
-
-                        LabeledContent(
-                            "Rank",
-                            value: application.rank
-                        )
-                        .listRowBackground(NexusTheme.surface)
-
-                        LabeledContent(
-                            "Experience",
-                            value: "\(application.yearsOfExperience) years"
-                        )
-                        .listRowBackground(NexusTheme.surface)
-
-                        LabeledContent("Submitted") {
-                            Text(
-                                application.submittedAt,
-                                format: .dateTime.day().month().year()
-                            )
-                        }
-                        .listRowBackground(NexusTheme.surface)
+                        LabeledContent("Game", value: application.game)
+                        LabeledContent("Self-reported rank", value: application.rank)
+                        LabeledContent("Experience", value: "\(application.yearsOfExperience) years")
+                        LabeledContent("Submitted") { ReviewTimestamp(date: application.submittedAt) }
                     }
+                    .listRowBackground(NexusTheme.surface)
 
                     Section("Biography") {
-                        Text(application.biography)
-                            .foregroundStyle(NexusTheme.text)
-                            .listRowBackground(NexusTheme.surface)
+                        Text(application.biography).fixedSize(horizontal: false, vertical: true)
                     }
+                    .listRowBackground(NexusTheme.surface)
 
-                    Section("Credentials") {
-
-                        VStack(alignment: .leading, spacing: 10) {
-
-                            Label(
-                                "Supporting evidence",
-                                systemImage: "doc.text"
-                            )
-                            .font(.headline)
-                            .foregroundStyle(NexusTheme.accent)
-
-                            Text(application.credentials)
-                                .foregroundStyle(NexusTheme.text)
-
-                            Text("Fictional evidence for demonstration.")
-                                .font(.caption)
-                                .foregroundStyle(NexusTheme.secondary)
-                        }
-                        .padding(.vertical, 6)
-                        .listRowBackground(NexusTheme.surface)
+                    Section("Written experience") {
+                        Text(application.hasEvidence ? application.credentials :
+                                "No statement provided. Approval requires written experience.")
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("coach.statement")
                     }
+                    .listRowBackground(NexusTheme.surface)
 
                     if let error = viewModel.errorMessage {
                         Section {
-                            Label(
-                                error,
-                                systemImage: "exclamationmark.triangle"
-                            )
-                            .font(.footnote)
-                            .foregroundStyle(NexusTheme.gold)
-                            .listRowBackground(NexusTheme.surface)
+                            NexusFeedback(message: error, problem: true)
                         }
+                        .listRowBackground(NexusTheme.surface)
                     }
-
                     if application.status == .pending {
-
-                        Section("Verification decision") {
-
-                            Button {
-                                selectedDecision = .approved
-                                showsConfirmation = true
-                            } label: {
-                                Label(
-                                    "Approve coach",
-                                    systemImage: "checkmark.shield.fill"
-                                )
-                                .font(.headline)
-                                .foregroundStyle(NexusTheme.accent)
-                                .frame(minHeight: 44)
-                            }
-                            .listRowBackground(NexusTheme.raised)
-                            .accessibilityIdentifier("coach.approve")
-
-                            TextField(
-                                "Reason for rejection",
-                                text: $rejectionReason,
-                                axis: .vertical
-                            )
-                            .lineLimit(3...6)
-                            .listRowBackground(NexusTheme.surface)
-                            .accessibilityIdentifier("coach.rejectionReason")
-
-                            Button(role: .destructive) {
-                                selectedDecision = .rejected
-                                showsConfirmation = true
-                            } label: {
-                                Label(
-                                    "Reject application",
-                                    systemImage: "xmark.circle"
-                                )
-                                .font(.headline)
-                                .frame(minHeight: 44)
-                            }
-                            .disabled(cleanReason.isEmpty)
-                            .listRowBackground(NexusTheme.raised)
-                            .accessibilityIdentifier("coach.reject")
-
-                            Text("A rejection reason is required.")
-                                .font(.caption)
-                                .foregroundStyle(NexusTheme.secondary)
-                                .listRowBackground(NexusTheme.surface)
-                        }
-
+                        editor(application)
                     } else {
-
-                        Section("Recorded decision") {
-
-                            Label(
-                                application.status.title,
-                                systemImage: application.status == .approved
-                                ? "checkmark.shield.fill"
-                                : "xmark.circle.fill"
-                            )
-                            .font(.headline)
-                            .foregroundStyle(
-                                application.status == .approved
-                                ? NexusTheme.accent
-                                : NexusTheme.secondary
-                            )
-                            .listRowBackground(NexusTheme.surface)
-
-                            if let reviewer = application.reviewedBy {
-                                LabeledContent("Recorded by", value: reviewer.capitalized + " demo")
-                            }
-                            if let reviewedAt = application.reviewedAt {
-                                LabeledContent("Reviewed") {
-                                    Text(
-                                        reviewedAt,
-                                        format: .dateTime.day().month().year()
-                                    )
-                                }
-                                .listRowBackground(NexusTheme.surface)
-                            }
-
-                            if let note = application.reviewNote {
-                                Text(note)
-                                    .foregroundStyle(NexusTheme.text)
-                                    .listRowBackground(NexusTheme.surface)
-                            }
-
-                            Text("Decision saved locally. No live coach account was modified.")
-                                .font(.caption)
-                                .foregroundStyle(NexusTheme.secondary)
-                                .listRowBackground(NexusTheme.surface)
-                        }
+                        recorded(application)
                     }
                 }
                 .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
-
+                .nexusReadingColumn()
+                .safeAreaPadding(.bottom, 12)
+                .scrollDismissesKeyboard(.interactively)
             } else {
-
-                ContentUnavailableView(
-                    "Application not found",
-                    systemImage: "person.crop.circle.badge.questionmark"
-                )
+                ContentUnavailableView("Application not found", systemImage: "person.crop.circle.badge.questionmark")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(NexusTheme.background)
         .navigationTitle("Review coach")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(
-            NexusTheme.background,
-            for: .navigationBar
-        )
+        .toolbarBackground(NexusTheme.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .tint(NexusTheme.accent)
-        .confirmationDialog(
-            "Confirm verification decision",
-            isPresented: $showsConfirmation,
-            titleVisibility: .visible,
-            presenting: selectedDecision
-        ) { decision in
-
-            Button(
-                decision == .approved
-                ? "Approve coach"
-                : "Reject application",
-                role: decision == .rejected
-                ? .destructive
-                : nil
-            ) {
-
-                if decision == .approved {
-
-                    viewModel.approveApplication(
-                        withID: applicationID
-                    )
-
-                } else if decision == .rejected {
-
-                    let saved = viewModel.rejectApplication(
-                        withID: applicationID,
-                        reason: cleanReason
-                    )
-
-                    if saved {
-                        rejectionReason = ""
-                    }
-                }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { editingReason = false }.accessibilityIdentifier("coach.keyboardDone")
             }
-
-            Button("Cancel", role: .cancel) { }
-
-        } message: { decision in
-
-            Text(
-                decision == .approved
-                ? "Record approval of this fictional coach application?"
-                : "Record rejection with the provided reason?"
-            )
+        }
+        .sheet(item: $draft.confirmation) { request in
+            CoachDecisionSheet(applicant: request.application.displayName, reference: request.application.id,
+                               approving: request.decision == .approved, reason: request.reason,
+                               detail: request.decision == .approved
+                                   ? "Local demo · List this coach in the demo directory. No live role changes."
+                                   : "Local demo · Record a rejection on this device. No message will be sent.",
+                               cancel: { draft.confirmation = nil },
+                               submit: { draft.submit(request, to: viewModel) })
         }
     }
 
-    // MARK: - Coach Profile Card
-
-    private func profileCard(
-        _ application: CoachApplication
-    ) -> some View {
-
-        VStack(spacing: 12) {
-
-            ZStack {
-                Circle()
-                    .fill(NexusTheme.raised)
-                    .frame(width: 88, height: 88)
-
-                Text(String(application.displayName.prefix(1)))
-                    .font(.largeTitle.bold())
-                    .foregroundStyle(NexusTheme.accent)
+    private func editor(_ application: CoachApplication) -> some View {
+        let reason = ReviewReason(draft.text)
+        return Section("Verification decision") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Explain your decision. For a rejection, say what the applicant can improve.")
+                    .font(.subheadline).foregroundStyle(NexusTheme.secondary)
+                TextField("Reason for the decision", text: $draft.text, axis: .vertical)
+                    .focused($editingReason)
+                    .lineLimit(2...6)
+                    .padding(12)
+                    .background(NexusTheme.raised, in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityIdentifier("coach.rejectionReason")
+                    .accessibilityHint(Text(reason.guidance))
+                ReviewReasonHelp(reason: reason)
             }
-            .accessibilityHidden(true)
-
-            Text(application.displayName)
-                .font(.title2.bold())
-                .foregroundStyle(NexusTheme.text)
-
-            Text(application.username)
-                .font(.subheadline)
-                .foregroundStyle(NexusTheme.secondary)
-
-            Text(application.status.title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(
-                    application.status == .pending
-                    ? NexusTheme.gold
-                    : application.status == .approved
-                    ? NexusTheme.accent
-                    : NexusTheme.secondary
-                )
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(NexusTheme.raised, in: Capsule())
+            .padding(.vertical, 4)
+            VStack(spacing: 10) {
+                decisionButton(.approved, application: application,
+                               allowed: reason.accepted != nil && application.hasEvidence)
+                decisionButton(.rejected, application: application, allowed: reason.accepted != nil)
+            }
+            .padding(.vertical, 4)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
+        .listRowBackground(NexusTheme.surface)
+    }
+
+    private func decisionButton(_ decision: CoachVerificationStatus, application: CoachApplication,
+                                allowed: Bool) -> some View {
+        let approve = decision == .approved
+        return Button(role: approve ? nil : .destructive) {
+            editingReason = false
+            draft.prepare(application, decision: decision)
+        } label: {
+            HStack {
+                Image(systemName: allowed ? (approve ? "checkmark.shield" : "xmark.circle") : "lock")
+                    .accessibilityHidden(true)
+                Text(approve ? "Approve coach" : "Reject application")
+            }
+        }
+        .buttonStyle(StudioAction())
+        .disabled(!allowed || draft.confirmation != nil)
+        .accessibilityHint(allowed ? "Review before saving" :
+                            (approve && !application.hasEvidence ? "Written experience required" : "Enter a valid reason"))
+        .accessibilityIdentifier(approve ? "coach.approve" : "coach.reject")
+    }
+
+    private func recorded(_ application: CoachApplication) -> some View {
+        Section("Recorded decision") {
+            Label(application.status.title,
+                  systemImage: application.status == .approved ? "checkmark.shield.fill" : "xmark.circle.fill")
+                .labelStyle(.titleAndIcon).font(.headline)
+            if let reviewer = application.reviewedBy {
+                LabeledContent("Recorded by", value: reviewer.capitalized + " demo")
+            }
+            if let reviewedAt = application.reviewedAt {
+                LabeledContent("Reviewed") { ReviewTimestamp(date: reviewedAt) }
+            }
+            if let note = application.reviewNote {
+                Text(note).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .accessibilityIdentifier("coach.recordedReason")
+            }
+            Text("Saved on this device. No live coach account was modified.")
+                .font(.footnote).foregroundStyle(NexusTheme.secondary)
+        }
+        .listRowBackground(NexusTheme.surface)
     }
 }

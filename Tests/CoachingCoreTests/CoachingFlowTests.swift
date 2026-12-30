@@ -33,7 +33,64 @@ private extension CoachingStudio {
 
 @Suite @MainActor
 struct CoachingFlowTests {
+    @Test func dashboardReflectsWorkBeyondRequests() {
+        #expect(StudioAgenda.title(requests: 0, ready: 1, waiting: 0, scheduled: false) == "1 session to complete")
+        #expect(StudioAgenda.title(requests: 2, ready: 1, waiting: 1, scheduled: true) == "3 items need attention")
+        #expect(StudioAgenda.title(requests: 1, ready: 0, waiting: 0, scheduled: false) == "1 request to review")
+        #expect(StudioAgenda.title(requests: 0, ready: 0, waiting: 1, scheduled: false) == "Waiting for player replies")
+        #expect(StudioAgenda.title(requests: 0, ready: 0, waiting: 0, scheduled: true) == "Session scheduled")
+        #expect(StudioAgenda.title(requests: 0, ready: 0, waiting: 0, scheduled: false) == "You’re up to date")
+    }
+
     private let coachID = CoachingListing.studioID
+
+    @Test func proposedTimeStaysUnreservedUntilAcceptedAndConflictsKeepOriginal() throws {
+        let f = CoachingFixture(); defer { f.cleanup() }
+        let player = f.studio("player"), coach = f.studio("coach")
+        let choices = player.starts(for: coachID, minutes: 45)
+        let first = try #require(choices.first), later = try #require(choices.last)
+        let id = try player.request(coachID: coachID, start: first, minutes: 45, focus: "Retake")
+        let receipt = try #require(player.session(id))
+        let why = "Extra time to go through the replay"
+        #expect(throws: CoachingIssue.invalidReason) { try coach.propose(receipt, to: later, minutes: 45, reason: " ") }
+        #expect(throws: CoachingIssue.permission) { try coach.reschedule(receipt, to: later, minutes: 45) }
+        #expect(throws: CoachingIssue.invalidReason) { try coach.propose(receipt, to: later, minutes: 45, reason: "........") }
+        try coach.propose(receipt, to: later, minutes: 45, reason: why)
+        player.reload()
+        let pending = try #require(player.session(id))
+        #expect(pending.start == receipt.start && pending.status == .requested && pending.proposal?.reason == why)
+        #expect(!player.starts(for: coachID, minutes: 45).contains(first))
+        #expect(throws: CoachingIssue.invalidState) { try coach.changeStatus(pending, to: .confirmed) }
+        try player.closeProposal(pending)
+        let original = try #require(player.session(id))
+        #expect(original.start == receipt.start && original.proposal == nil)
+        try coach.propose(original, to: later, minutes: 45, reason: why)
+        let competitor = try player.request(coachID: coachID, start: later, minutes: 45, focus: "Review")
+        let fresh = try #require(player.session(id))
+        #expect(throws: CoachingIssue.bookingConflict) { try player.reschedule(fresh, to: later, minutes: 45) }
+        #expect(player.session(id) == fresh)
+        try player.changeStatus(id: competitor, to: .cancelled)
+        try player.reschedule(fresh, to: later, minutes: 45)
+        coach.reload()
+        let agreed = try #require(coach.session(id))
+        #expect(agreed.proposal == nil && agreed.status == .confirmed && agreed.start == later.date)
+        #expect(player.starts(for: coachID, minutes: 45).contains(first))
+    }
+
+    @Test func onlyAssignedCoachCanDeclineWithAPlayerVisibleReason() throws {
+        let f = CoachingFixture(); defer { f.cleanup() }
+        let player = f.studio("player"), coach = f.studio("coach")
+        let first = try #require(player.starts(for: coachID, minutes: 30).first)
+        let id = try player.request(coachID: coachID, start: first, minutes: 30, focus: "Timing")
+        let current = try #require(player.session(id))
+        #expect(throws: CoachingIssue.permission) { try player.changeStatus(current, to: .declined, reason: "No replay available") }
+        #expect(throws: CoachingIssue.invalidReason) { try coach.changeStatus(current, to: .declined, reason: "   ") }
+        #expect(throws: CoachingIssue.permission) { try coach.changeStatus(current, to: .cancelled) }
+        try coach.changeStatus(current, to: .declined, reason: "Please choose a longer session.")
+        player.reload()
+        #expect(player.session(id)?.declineReason == "Please choose a longer session.")
+        #expect(player.starts(for: coachID, minutes: 30).contains(first))
+    }
 
     @Test func coachSearchUsesProfileApprovalAndStableTies() throws {
         let f = CoachingFixture(); defer { f.cleanup() }

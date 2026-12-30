@@ -5,6 +5,7 @@ nonisolated enum CommunityGame: String, Codable, CaseIterable {
     case valorant = "VALORANT"
     case overwatch = "Overwatch 2"
     case apex = "Apex Legends"
+    case mw4 = "MW4"
 }
 
 nonisolated enum CommunityRank: String, Codable, CaseIterable {

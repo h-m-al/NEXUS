@@ -16,7 +16,8 @@ try {
   for (const phase of ['seed', 'verify']) {
     const saveOrLoad = phase === 'seed' ? '--export-on-exit=' : '--import='
     const args = [cli, 'emulators:exec', '--only', 'auth,firestore,database', '--project', 'demo-nexus',
-      saveOrLoad + exportDir, 'node tests/restart-fixture.mjs ' + phase]
+      // The hub can be up before the database rules are loaded after a cold start.
+      saveOrLoad + exportDir, 'node ../scripts/verify_session.mjs ready && node tests/restart-fixture.mjs ' + phase]
     const child = spawnSync(process.execPath, args, { cwd: backend, stdio: 'inherit',
       env: { ...process.env, NEXUS_RESTART_FIXTURE: join(scratch, 'fixture.json'), CI: 'true' } })
     if (child.error) throw child.error

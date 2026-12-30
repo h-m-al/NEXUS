@@ -12,6 +12,43 @@ private func withDemoDefaults(_ test: (UserDefaults, String) throws -> Void) thr
 
 @MainActor
 struct DemoSessionTests {
+    @Test func corruptPersistedRoleIsClearedForNextLaunch() throws {
+        try withDemoDefaults { defaults, _ in
+            let key = "nexus.demo.session.role.v1"
+            defaults.set("root", forKey: key)
+            let service = LocalDemoSessionService(defaults: defaults)
+            let firstLaunch = DemoSessionViewModel(service: service)
+            #expect(firstLaunch.role == nil)
+            #expect(firstLaunch.message != nil)
+            #expect(defaults.object(forKey: key) == nil)
+            let nextLaunch = DemoSessionViewModel(service: service)
+            #expect(nextLaunch.role == nil)
+            #expect(nextLaunch.message == nil)
+        }
+    }
+
+    @Test func inSessionRoleSwitchPersistsEachPersonaAndRequiresAnActiveDemo() throws {
+        try withDemoDefaults { defaults, _ in
+            let service = LocalDemoSessionService(defaults: defaults)
+            let session = DemoSessionViewModel(service: service)
+            session.switchRole(to: .admin)
+            #expect(session.role == nil)
+            #expect(try service.restoredRole() == nil)
+
+            try #require(session.enter(mode: .login, email: "player@example.com", password: "sample123",
+                                       confirmation: "", selectedRole: .player))
+            for role in [DemoRole.coach, .admin, .admin, .player] {
+                session.switchRole(to: role)
+                #expect(session.role == role)
+                #expect(DemoSessionViewModel(service: service).role == role)
+            }
+
+            session.signOut()
+            session.switchRole(to: .coach)
+            #expect(try service.restoredRole() == nil)
+        }
+    }
+
     @Test func malformedEmailAndPasswordBoundaries() {
         for email in ["", "@example.com", "a@b", "a@b..com", "a@@b.com", "a @b.com", ".a@b.com", "a,b@b.com", "a<b>@b.com"] {
             #expect(DemoAccessValidation.message(
@@ -89,6 +126,30 @@ private final class FailingInteractionStore: HighlightInteractionStore {
 
 @MainActor
 struct HighlightFeedTests {
+    @Test func removingBookmarkPreservesLikeAcrossReload() throws {
+        try withDemoDefaults { defaults, _ in
+            let store = LocalHighlightInteractionStore(defaults: defaults)
+            let model = HighlightFeedViewModel(personaID: "player", store: store)
+            model.load()
+            let id = try #require(model.highlights.first?.id)
+
+            model.toggle(.like, id: id)
+            model.toggle(.save, id: id)
+            #expect(model.interactions.liked == [id])
+            #expect(model.interactions.saved == [id])
+
+            model.toggle(.save, id: id)
+            #expect(model.interactions.liked == [id])
+            #expect(model.interactions.saved.isEmpty)
+            #expect(model.visible(favouriteGames: [], savedOnly: true).isEmpty)
+
+            let reopened = HighlightFeedViewModel(personaID: "player", store: store)
+            reopened.load()
+            #expect(reopened.interactions.liked == [id])
+            #expect(reopened.interactions.saved.isEmpty)
+        }
+    }
+
     @Test func favouriteGamesMoveFirstWithStableEditorialTies() throws {
         try withDemoDefaults { defaults, _ in
             let model = HighlightFeedViewModel(

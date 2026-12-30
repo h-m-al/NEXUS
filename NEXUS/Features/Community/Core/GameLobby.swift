@@ -3,6 +3,16 @@ import Foundation
 import NexusPlatformCore
 #endif
 
+/// The server region a squad wants to play in. No device location is collected.
+nonisolated enum SquadRegion: String, CaseIterable, Codable {
+    case bahrain = "Bahrain"
+    case middleEast = "Middle East"
+    case europe = "Europe"
+    case asia = "Asia Pacific"
+    case africa = "Africa"
+    case americas = "Americas"
+}
+
 nonisolated struct GameLobby: Identifiable, Codable, Equatable {
     let id: String
     let title: String
@@ -14,6 +24,7 @@ nonisolated struct GameLobby: Identifiable, Codable, Equatable {
     let style: PlayStyle
     let occupants: Int
     let capacity: Int
+    var region: SquadRegion? = nil
 
     // Stable identifiers can be mapped to a future room service when a player joins.
     static let samples = [
@@ -31,7 +42,7 @@ nonisolated struct GameLobby: Identifiable, Codable, Equatable {
              game: .apex, rank: .bronze, language: .french, style: .casual, occupants: 1, capacity: 3),
         Self(id: "rl-doubles", title: "Bahrain doubles", host: "SandDrift",
              goal: "A relaxed doubles session for practising wall reads.",
-             game: .rocketLeague, rank: .gold, language: .arabic, style: .casual, occupants: 1, capacity: 2),
+             game: .rocketLeague, rank: .gold, language: .arabic, style: .casual, occupants: 1, capacity: 2, region: .bahrain),
         Self(id: "val-scrim", title: "Five-stack scrim", host: "NeonFalcon",
              goal: "A full squad preparing defensive setups for a fictional tournament.",
              game: .valorant, rank: .diamond, language: .english, style: .competitive, occupants: 5, capacity: 5)
@@ -45,16 +56,21 @@ nonisolated struct LobbyFilters: Equatable {
     var language: CommunityLanguage?
     var joinedOnly = false
     var style: PlayStyle?
+    var region: SquadRegion?
 
     func matches(_ lobby: GameLobby, joinedIDs: Set<String>) -> Bool {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fields = [lobby.title, lobby.host, lobby.goal, lobby.game.rawValue]
+        let fields = [lobby.title, lobby.host, lobby.goal, lobby.game.rawValue,
+                      lobby.language.rawValue, lobby.rank.rawValue, lobby.style.rawValue, lobby.region?.rawValue ?? ""]
+        let terms = query.split(whereSeparator: \.isWhitespace)
+            .map { String($0.drop(while: { $0 == "@" })) }.filter { !$0.isEmpty }
         return (game == nil || game == lobby.game)
             && (rank == nil || rank == lobby.rank)
             && (language == nil || language == lobby.language)
             && (style == nil || style == lobby.style)
+            && (region == nil || region == lobby.region)
             && (!joinedOnly || joinedIDs.contains(lobby.id))
-            && (query.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(query) })
+            && terms.allSatisfy { term in fields.contains { $0.localizedStandardContains(term) } }
     }
 }
 
@@ -63,6 +79,14 @@ nonisolated struct LobbyMatch: Identifiable {
     let score: Int
     let reasons: [String]
     var id: String { lobby.id }
+
+    static func catalog(using preferences: NexusPreferences, additional: [GameLobby] = [],
+                        filters: LobbyFilters = LobbyFilters(), joinedIDs: Set<String> = []) -> [Self] {
+        (GameLobby.samples + additional.sorted { $0.id < $1.id })
+            .filter { filters.matches($0, joinedIDs: joinedIDs) }
+            .map { Self($0, preferences: preferences) }
+            .sorted { $0.score > $1.score }
+    }
 
     init(_ lobby: GameLobby, preferences: NexusPreferences) {
         self.lobby = lobby
@@ -81,15 +105,16 @@ nonisolated struct SquadDraft {
     var language: CommunityLanguage = .english
     var style: PlayStyle = .casual
     var capacity = 4
+    var region: SquadRegion? = nil
 
-    func lobby(host: String) throws -> GameLobby {
+    func lobby(host: String, id: String = "squad-" + UUID().uuidString) throws -> GameLobby {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (3...50).contains(title.count), (5...200).contains(goal.count), (2...16).contains(capacity) else {
+        guard (3...50).contains(title.unicodeScalars.count), (5...200).contains(goal.unicodeScalars.count), (2...16).contains(capacity) else {
             throw CommunityError.invalidLobby
         }
-        return GameLobby(id: "squad-" + UUID().uuidString, title: title, host: host, goal: goal,
-                         game: game, rank: rank, language: language, style: style, occupants: 0, capacity: capacity)
+        return GameLobby(id: id, title: title, host: host, goal: goal,
+                         game: game, rank: rank, language: language, style: style, occupants: 0, capacity: capacity, region: region)
     }
 }
 

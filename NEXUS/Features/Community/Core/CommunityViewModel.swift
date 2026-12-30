@@ -94,6 +94,7 @@ final class CommunityViewModel {
 
     func saveProfile(_ draft: GamerProfile, editing base: GamerProfile? = nil) throws {
         let original = base ?? profile
+        try SharingSafety.check(draft.biography)
         let valid = try draft.validated()
         try reload()
         var next = snapshot

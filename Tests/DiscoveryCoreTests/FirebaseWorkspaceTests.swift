@@ -43,7 +43,7 @@ struct FirebaseWorkspaceTests {
         #expect(FirebaseConfiguration.selected(environment: [:], allowsEmulator: false) == nil)
         #expect(FirebaseConfiguration.selected(environment: [:], allowsEmulator: true) == .emulator)
         let key = String(repeating: "t", count: 38)
-        for project in ["nexus/other", "../escape", "foo.evil", "", "x", "project#fragment"] {
+        for project in ["demo-test", "nexus/other", "../escape", "foo.evil", "", "x", "project#fragment"] {
             #expect(FirebaseConfiguration.selected(environment: ["NEXUS_FIREBASE_PROJECT_ID": project, "NEXUS_FIREBASE_WEB_API_KEY": key], allowsEmulator: true) == nil)
         }
         #expect(FirebaseConfiguration.selected(environment: ["NEXUS_FIREBASE_WEB_API_KEY": key], allowsEmulator: true) == nil)
@@ -52,6 +52,82 @@ struct FirebaseWorkspaceTests {
         #expect(config.firestoreURL.scheme == "https" && config.firestoreURL.host == "firestore.googleapis.com")
         #expect(config.identityURL(method: "signUp").host == "identitytoolkit.googleapis.com")
         #expect(config.identityURL(method: "", refresh: true).host == "securetoken.googleapis.com")
+    }
+
+    @Test func appleClientRestrictionHeadersStayOnHostedIdentityRequests() throws {
+        let hosted = try #require(FirebaseConfiguration.selected(environment: [
+            "NEXUS_FIREBASE_PROJECT_ID":"studio-fixture", "NEXUS_FIREBASE_WEB_API_KEY":String(repeating:"x", count:35)
+        ], allowsEmulator:false))
+        let bundle = "org.example.TestApp"
+        for action in ["signUp","signInWithPassword","lookup","sendOobCode","update",""] {
+            let hostedRequest = hosted.identityRequest(method:action, refresh:action.isEmpty, bundleIdentifier:bundle)
+            #expect(hostedRequest.value(forHTTPHeaderField:"X-Ios-Bundle-Identifier") == bundle)
+            #expect(hostedRequest.httpMethod == "POST")
+            #expect(hostedRequest.url?.host == (action.isEmpty ? "securetoken.googleapis.com" : "identitytoolkit.googleapis.com"))
+            let local = FirebaseConfiguration.emulator.identityRequest(method:action, refresh:action.isEmpty, bundleIdentifier:bundle)
+            #expect(local.value(forHTTPHeaderField:"X-Ios-Bundle-Identifier") == nil)
+        }
+        #expect(hosted.identityRequest(method:"lookup", bundleIdentifier:nil).value(forHTTPHeaderField:"X-Ios-Bundle-Identifier") == nil)
+    }
+
+    @Test func highlightMediaSettingKeepsDemoEmulatorAndFirebaseDefaults() throws {
+        let setting = "NEXUS_HIGHLIGHT_MEDIA_URL"
+        let mediaOnly = [setting: "https://media.example.test/clips"]
+        #expect(FirebaseConfiguration.selected(environment: mediaOnly, allowsEmulator: false) == nil)
+        let local = try #require(FirebaseConfiguration.selected(environment: mediaOnly, allowsEmulator: true))
+        #expect(local == .emulator)
+        #expect(local.highlightMediaBaseURL.absoluteString == "http://127.0.0.1:8787")
+
+        var settings = ["NEXUS_FIREBASE_PROJECT_ID": "nexus-shared", "NEXUS_FIREBASE_WEB_API_KEY": String(repeating: "t", count: 38)]
+        let hosted = try #require(FirebaseConfiguration.selected(environment: settings, allowsEmulator: false))
+        #expect(hosted.highlightMediaBaseURL.absoluteString == "https://us-central1-nexus-shared.cloudfunctions.net/highlightMedia")
+        settings[setting] = ""
+        #expect(FirebaseConfiguration.selected(environment: settings, allowsEmulator: true) == hosted)
+    }
+
+    @Test func highlightMediaSettingRejectsUnsafeOverridesWithoutFallingBack() {
+        for address in ["http://media.example.test", "http://127.0.0.1:8787", "https://", "https:///clips",
+                        "https://user:pass@media.example.test", "https://media.example.test/clips?key=value",
+                        "https://media.example.test/#fragment", "https://media.example.test:65536",
+                        "https://media.example.test/../clips", "https://media.example.test/%2e%2e",
+                        "https://media.example.test//clips", "https://media.example.test/\n"] {
+            let settings = ["NEXUS_FIREBASE_PROJECT_ID": "nexus-shared", "NEXUS_FIREBASE_WEB_API_KEY": String(repeating: "t", count: 38),
+                            "NEXUS_HIGHLIGHT_MEDIA_URL": address]
+            #expect(FirebaseConfiguration.selected(environment: settings, allowsEmulator: true) == nil)
+        }
+    }
+
+    @Test func highlightMediaSettingRoutesAuthenticatedUploadAndReadOnlyToConfiguredGateway() async throws {
+        let id = UUID()
+        let bytes = Data("clip fixture".utf8)
+        let credential = try token(reviewer: false)
+        let signIn = try json(["localId": "player", "idToken": credential])
+        for base in ["https://media.example.test", "https://media.example.test:8443/api/v1/highlightMedia/"] {
+            let settings = ["NEXUS_FIREBASE_PROJECT_ID": "nexus-shared", "NEXUS_FIREBASE_WEB_API_KEY": String(repeating: "t", count: 38),
+                            "NEXUS_HIGHLIGHT_MEDIA_URL": base]
+            let config = try #require(FirebaseConfiguration.selected(environment: settings, allowsEmulator: false))
+            var requests: [URLRequest] = []
+            let account = FirebaseIdentityService(configuration: config) { request in
+                requests.append(request)
+                if request.httpMethod == "POST" { return (signIn, 200) }
+                return request.httpMethod == "PUT" ? (Data(), 204) : (bytes, 200)
+            }
+            await #expect(throws: IdentityIssue.signInAgain) { _ = try await account.highlightMedia(id: id, bytes: bytes) }
+            #expect(requests.isEmpty)
+            _ = try await account.signIn(email: "player@example.test", password: "fixture-only")
+            _ = try await account.highlightMedia(id: id, bytes: bytes)
+            #expect(try await account.highlightMedia(id: id) == bytes)
+            try #require(requests.count == 3)
+            #expect(requests[0].url?.host == "identitytoolkit.googleapis.com")
+            #expect(requests[1].httpMethod == "PUT" && requests[1].httpBody == bytes)
+            #expect(requests[1].value(forHTTPHeaderField: "Content-Type") == "video/mp4")
+            #expect(requests[2].httpMethod == "GET")
+            let expected = base + (base.hasSuffix("/") ? "" : "/") + id.uuidString.lowercased()
+            for request in requests.dropFirst() {
+                #expect(request.url?.absoluteString == expected)
+                #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer " + credential)
+            }
+        }
     }
 
     @Test func createReportBindsOwnerAndTimestampAndPersistsReceipt() async throws {
@@ -172,6 +248,20 @@ struct FirebaseWorkspaceTests {
         #expect(account.identity == nil)
     }
 
+    @Test func independentReaderLosingAccessClearsTheVisibleWorkspaceImmediately() async throws {
+        let account = try await signedIn { _ in (Data(), 401) }
+        let model = FirebaseWorkspaceModel(account: account)
+        await model.perform { "Signed in" }?.value
+        #expect(model.identity?.userID == "gamer")
+        await #expect(throws: IdentityIssue.signInAgain) {
+            _ = try await FirebaseGamerCards(account: account).read("gamer")
+        }
+        #expect(model.identity == nil && account.identity == nil)
+        #expect(!model.busy && model.failed)
+        #expect(model.notice == IdentityIssue.signInAgain.localizedDescription)
+        #expect(model.access == .checking)
+    }
+
     @Test func refusalFromFirestoreRemainsAuthoritativeAndDoesNotPopulateQueue() async throws {
         let account=try await signedIn(reviewer:true) { _ in (Data(),403) }
         let model=FirebaseWorkspaceModel(account:account)
@@ -202,6 +292,38 @@ struct FirebaseWorkspaceTests {
         #expect(url.host == "127.0.0.1" && url.port == 9000)
         #expect(items?.first { $0.name == "ns" }?.value == "demo-nexus-default-rtdb")
         #expect(items?.first { $0.name == "auth" }?.value?.isEmpty == false)
+    }
+
+    @Test func deniedJoinShowsSuspensionExpiryInWorkspace() async throws {
+        let expiry = Date(timeIntervalSince1970: 1_900_000_000)
+        let account = try await signedIn { request in
+            if request.httpMethod == "PUT" { return (Data(), 401) }
+            #expect(request.httpMethod == "GET")
+            #expect(request.url?.path == "/loungeSuspensions/gamer.json")
+            return (Data("1900000000000".utf8), 200)
+        }
+        let model = FirebaseWorkspaceModel(account: account)
+        let task = try #require(model.perform {
+            try await FirebaseLoungeService(account: account).setJoined(true, room: "practice")
+            return nil
+        })
+        await task.value
+        let end = DateFormatter.localizedString(from: expiry, dateStyle: .medium, timeStyle: .medium)
+        #expect(model.failed)
+        #expect(model.notice == "You’re suspended from lounges. You can join again after \(end).")
+    }
+
+    @Test func otherJoinDenialsAndLeaveDenialsKeepTheirOrdinaryMessage() async throws {
+        var methods: [String] = []
+        let account = try await signedIn { request in
+            methods.append(request.httpMethod ?? "")
+            return (Data(), 403)
+        }
+        let service = FirebaseLoungeService(account: account)
+        for join in [true, false] {
+            await #expect(throws: CaseServiceIssue.denied) { try await service.setJoined(join, room: "practice") }
+        }
+        #expect(methods == ["PUT", "GET", "DELETE"])
     }
 
     @Test func malformedRoomOrForbiddenRecordCannotCorruptSession() async throws {

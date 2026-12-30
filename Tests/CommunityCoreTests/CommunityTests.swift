@@ -17,6 +17,64 @@ private final class MemoryCommunityRepository: CommunityRepository {
 
 @MainActor
 struct CommunityTests {
+    @Test func membershipPreservedWhenFilteredAndRestored() throws {
+        let model = makeModel()
+
+        // 1. Join a lobby
+        try model.setJoined(true, lobbyID: "rl-rotations")
+        #expect(model.snapshot.joinedIDs.contains("rl-rotations"))
+
+        // 2. Apply a filter that hides it
+        model.filters.search = "Random text to hide everything"
+        #expect(!model.visibleLobbies.map(\.id).contains("rl-rotations"))
+
+        // 3. Clear the filter so it reappears
+        model.filters = LobbyFilters()
+
+        // 4. Verify membership is still active
+        #expect(model.visibleLobbies.map(\.id).contains("rl-rotations"))
+        #expect(model.snapshot.joinedIDs.contains("rl-rotations"))
+    }
+
+    @Test func failingProfileSavePreservesDisplayedAndStoredProfile() {
+        let repository = MemoryCommunityRepository()
+        let model = CommunityViewModel(personaID: "player", repository: repository)
+        let original = model.profile
+        var draft = original
+        draft.username = "Hasan"
+        draft.rank = .bronze
+        draft.preferredLanguage = .arabic
+        draft.playStyle = .casual
+        draft.favouriteGames = [.apex]
+
+        repository.failSave = true
+        #expect(throws: MemoryCommunityRepository.Failure.write) { try model.saveProfile(draft) }
+        #expect(model.profile == original)
+        #expect(repository.state.profile == original)
+    }
+
+    @Test func invalidBioOrEmptyGamesKeepFullSavedProfileUnchanged() {
+        let repository = MemoryCommunityRepository()
+        let model = CommunityViewModel(personaID: "player", repository: repository)
+        let original = model.profile
+
+        var longBioDraft = original
+        longBioDraft.username = "Hasan"
+        longBioDraft.rank = .bronze
+        longBioDraft.biography = String(repeating: "a", count: 181)
+        #expect(throws: CommunityError.longBiography) { try model.saveProfile(longBioDraft) }
+        #expect(model.profile == original)
+        #expect(repository.state.profile == original)
+
+        var emptyGamesDraft = original
+        emptyGamesDraft.username = "Hasan"
+        emptyGamesDraft.preferredLanguage = .arabic
+        emptyGamesDraft.favouriteGames = []
+        #expect(throws: CommunityError.noFavouriteGame) { try model.saveProfile(emptyGamesDraft) }
+        #expect(model.profile == original)
+        #expect(repository.state.profile == original)
+    }
+
     private func makeModel() -> CommunityViewModel {
         CommunityViewModel(personaID: "player", repository: MemoryCommunityRepository())
     }

@@ -135,6 +135,19 @@ final class LocalLoungeService: LoungeService {
     }
 }
 
+/// Guidance for the on-device input check only. A live call has its own audio state.
+nonisolated enum LocalMicGuide {
+    static func text(interrupted: Bool = false, deafened: Bool = false, requesting: Bool = false,
+                     unavailable: Bool = false, active: Bool = false) -> String {
+        if interrupted { return "Microphone stopped. Reconnect muted when ready." }
+        if deafened { return "Deafened. Your microphone is off. Undeafen to return muted." }
+        if requesting { return "Waiting for microphone access. You can stay muted." }
+        if unavailable { return "Microphone off. You can stay in the room without using it." }
+        if active { return "Checking this device’s microphone. Nothing is recorded or sent. Mute or minimise to stop." }
+        return "Unmute to check this device’s microphone. Nothing is recorded or sent."
+    }
+}
+
 nonisolated enum LoungePhase: Equatable { case idle, joined, interrupted }
 
 #if canImport(SwiftUI)
@@ -160,14 +173,16 @@ final class LoungeSession {
 
     func join(muted: Bool) throws {
         if seat != nil, !participants.isEmpty { return }
-        seat = try service.connect(persona: persona, to: roomID, muted: muted, state: state())
+        // A historical preference cannot opt a person into capture. Only the
+        // explicit microphone action may move a fresh seat out of muted.
+        seat = try service.connect(persona: persona, to: roomID, muted: true, state: state())
         phase = .joined
     }
 
     func setAudio(muted: Bool, deafened: Bool) {
         guard var current = seat, !participants.isEmpty else { return }
+        current.muted = muted || deafened || current.deafened
         current.deafened = deafened
-        current.muted = muted || deafened
         service.update(current)
         seat = current
     }

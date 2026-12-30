@@ -47,13 +47,15 @@ struct ModerationViewModelTests {
         #expect(model.reports.count == 5)
         #expect(model.pendingCount == 4)
         #expect(model.highPriorityCount == 2)
+        #expect(ReportFilter.allCases == [.all, .pending, .reviewed, .dismissed])
+        #expect(model.filter == .all && model.visibleReports.count == 5)
+        model.filter = .pending
         #expect(model.visibleReports.count == 4)
-        #expect(model.filter == .pending)
     }
 
     @Test func repeatedLoadDoesNotResetChanges() {
         let (model, repo) = makeModel()
-        #expect(model.dismissReport(withID: "NXR-1042"))
+        #expect(model.dismissReport(withID: "NXR-1042", reason: "Evidence assessed in the test fixture"))
         model.loadIfNeeded()
         #expect(repo.loadCount == 1)
         #expect(model.report(withID: "NXR-1042")?.status == .dismissed)
@@ -79,6 +81,7 @@ struct ModerationViewModelTests {
 
     @Test func searchCombinesWithStatus() {
         let (model, _) = makeModel()
+        model.filter = .pending
         model.searchText = "NXR-1041"
         #expect(model.visibleReports.isEmpty)
         model.filter = .all
@@ -88,7 +91,7 @@ struct ModerationViewModelTests {
     @Test func dismissalChangesOnlySelectedReportAndPersistsDate() {
         let (model, repo) = makeModel()
         let original = model.reports
-        #expect(model.dismissReport(withID: "NXR-1042"))
+        #expect(model.dismissReport(withID: "NXR-1042", reason: "Evidence assessed in the test fixture"))
         #expect(model.report(withID: "NXR-1042")?.status == .dismissed)
         #expect(model.report(withID: "NXR-1042")?.reviewedAt == fixedDate)
         #expect(model.reports.filter { $0.id != "NXR-1042" }
@@ -102,9 +105,9 @@ struct ModerationViewModelTests {
 
     @Test func dismissedReportCannotBeDismissedTwice() {
         let (model, repo) = makeModel()
-        #expect(model.dismissReport(withID: "NXR-1042"))
+        #expect(model.dismissReport(withID: "NXR-1042", reason: "Evidence assessed in the test fixture"))
         let afterFirst = model.reports
-        #expect(!model.dismissReport(withID: "NXR-1042"))
+        #expect(!model.dismissReport(withID: "NXR-1042", reason: "Evidence assessed in the test fixture"))
         #expect(model.reports == afterFirst)
         #expect(repo.saveCount == 1)
         #expect(model.errorMessage != nil)
@@ -113,7 +116,7 @@ struct ModerationViewModelTests {
     @Test func unknownReportIsRejected() {
         let (model, repo) = makeModel()
         let original = model.reports
-        #expect(!model.dismissReport(withID: "UNKNOWN"))
+        #expect(!model.dismissReport(withID: "UNKNOWN", reason: "Evidence assessed in the test fixture"))
         #expect(model.reports == original)
         #expect(repo.saveCount == 0)
         #expect(model.errorMessage != nil)
@@ -122,7 +125,7 @@ struct ModerationViewModelTests {
     @Test func dismissalBeforeLoadIsRejected() {
         let repo = MemoryRepository()
         let model = ModerationViewModel(repository: repo)
-        #expect(!model.dismissReport(withID: "NXR-1042"))
+        #expect(!model.dismissReport(withID: "NXR-1042", reason: "Evidence assessed in the test fixture"))
         #expect(repo.saveCount == 0)
         #expect(!model.hasLoaded)
     }
@@ -131,7 +134,7 @@ struct ModerationViewModelTests {
         let (model, repo) = makeModel()
         let original = model.reports
         repo.failSave = true
-        #expect(!model.dismissReport(withID: "NXR-1042"))
+        #expect(!model.dismissReport(withID: "NXR-1042", reason: "Evidence assessed in the test fixture"))
         #expect(model.reports == original)
         #expect(repo.stored == original)
         #expect(model.feedbackMessage == nil)
@@ -158,20 +161,20 @@ struct ModerationViewModelTests {
 
     @Test func resetRestoresSamplesAndClearsFilters() {
         let (model, repo) = makeModel()
-        #expect(model.dismissReport(withID: "NXR-1042"))
+        #expect(model.dismissReport(withID: "NXR-1042", reason: "Evidence assessed in the test fixture"))
         model.filter = .dismissed
         model.searchText = "player"
         #expect(model.resetSampleData())
         #expect(model.pendingCount == 4)
         #expect(model.reports.count == 5)
-        #expect(model.filter == .pending)
+        #expect(model.filter == .all)
         #expect(model.searchText.isEmpty)
         #expect(repo.stored == model.reports)
     }
 
     @Test func failedResetKeepsExistingState() {
         let (model, repo) = makeModel()
-        #expect(model.dismissReport(withID: "NXR-1042"))
+        #expect(model.dismissReport(withID: "NXR-1042", reason: "Evidence assessed in the test fixture"))
         let original = model.reports
         model.filter = .dismissed
         repo.failSave = true
@@ -193,8 +196,9 @@ struct ModerationViewModelTests {
 
     @Test func allDismissedLeavesEmptyPendingList() {
         let (model, _) = makeModel()
+        model.filter = .pending
         let ids = model.visibleReports.map(\.id)
-        for id in ids { #expect(model.dismissReport(withID: id)) }
+        for id in ids { #expect(model.dismissReport(withID: id, reason: "Evidence assessed in the test fixture")) }
         #expect(model.pendingCount == 0)
         #expect(model.highPriorityCount == 0)
         #expect(model.visibleReports.isEmpty)
@@ -249,7 +253,7 @@ struct LocalModerationRepositoryTests {
         try withRepository { repo, url in
             let model = ModerationViewModel(repository: repo)
             model.loadIfNeeded()
-            #expect(model.dismissReport(withID: "NXR-1042"))
+            #expect(model.dismissReport(withID: "NXR-1042", reason: "Evidence assessed in the test fixture"))
             let fresh = ModerationViewModel(repository: LocalModerationRepository(fileURL: url))
             fresh.loadIfNeeded()
             #expect(fresh.report(withID: "NXR-1042")?.status == .dismissed)

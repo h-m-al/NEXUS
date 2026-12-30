@@ -140,7 +140,7 @@ struct PracticePlanTests {
         library.refresh()
         #expect(library.loadError == nil && library.plans == [plan])
     }
-    
+
     @Test func coachAssignsPlanSnapshotAndBothParticipantsSeeOrderedDrillsAfterReload() throws {
         let f = PracticeFixture(); defer { f.finish() }
         let scheduleURL = f.folder.appendingPathComponent("coaching.json")
@@ -235,6 +235,13 @@ struct PracticePlanTests {
         let f = PracticeFixture(); defer { f.finish() }
         let scheduleURL = f.folder.appendingPathComponent("coaching.json")
         let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let saved = try JSONEncoder().encode(CoachingSchedule.sample(now: anchor))
+        let archive = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+        let bookings = try #require(archive["bookings"] as? [[String: Any]])
+        #expect(bookings.count == 1 && bookings[0]["practicePlan"] == nil)
+        try FileManager.default.createDirectory(at: f.folder, withIntermediateDirectories: true)
+        try saved.write(to: scheduleURL)
 
         let studio = CoachingStudio(personaID: "coach", fileURL: scheduleURL, clock: { anchor })
         let legacy = try #require(studio.session("practice-review"))

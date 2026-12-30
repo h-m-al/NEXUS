@@ -31,6 +31,10 @@ struct ClipDraftView: View {
         NavigationStack {
             Form {
                 Section {
+                    StudioHeading(symbol: "film", eyebrow: "Offline demo", title: "Keep a clip idea",
+                        detail: "Save the title and file details here. The original stays in Files. Nothing is uploaded.")
+                }.listRowBackground(NexusTheme.surface)
+                Section {
                     Button(choice == nil ? "Choose a video" : "Choose another video",
                            systemImage: "film", action: { picking = true })
                         .disabled(loading || !accessibleStore)
@@ -41,11 +45,12 @@ struct ClipDraftView: View {
                         LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: choice.byteCount, countStyle: .file))
                     }
                 } header: { Text("Video file") }
-                  footer: { Text("MP4 or MOV, up to 3 minutes and 100 MB. Only the file details are saved. The source video stays in Files.") }
+                  footer: { Text("MP4 or MOV, up to 3 minutes and 100 MB.") }
                 if choice != nil {
                     Section("Draft title") {
                         TextField("Name this highlight", text: $title)
                         Button("Save local draft", action: save)
+                            .buttonStyle(StudioAction()).accessibilityIdentifier("draft.save")
                             .disabled(loading || !accessibleStore)
                     }
                 }
@@ -60,6 +65,7 @@ struct ClipDraftView: View {
                     Button("Delete local draft", role: .destructive) { confirmingDelete = true }
                 }
             }
+            .nexusReadingColumn(maximum: 620).scrollDismissesKeyboard(.interactively)
             .navigationTitle("Clip draft")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

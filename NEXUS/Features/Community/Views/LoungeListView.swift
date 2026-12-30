@@ -1,9 +1,10 @@
+import Foundation
 import SwiftUI
 
 struct LoungeListView: View {
     let model: CommunityViewModel
     var preferences: NexusPreferences? = nil
-    var startMuted = true
+    @Environment(StudioLocalVoice.self) private var desk
     @State private var search = ""
     @State private var composing = false
 
@@ -23,8 +24,9 @@ struct LoungeListView: View {
                 List {
                     Section {
                         Button("Create a room", systemImage: "plus.circle") { composing = true }
+                            .frame(minHeight: 44).accessibilityIdentifier("lounge.createLocal")
                     } footer: {
-                        Text("Rooms run on this device. Members can check their microphone locally. Voice is never broadcast.")
+                        Text("Local demo · Open a room, then tap Join local room. You can check your mic here. Audio stays on this device.")
                     }
                     if filtered.isEmpty {
                         ContentUnavailableView.search(text: search)
@@ -32,30 +34,42 @@ struct LoungeListView: View {
                         Section("Available to you") {
                             ForEach(filtered) { recommendation in
                                 let room = recommendation.room
+                                let active = desk.session?.roomID == room.id
                                 NavigationLink {
-                                    LoungeDetailView(model: model, room: room, startMuted: startMuted)
+                                    LoungeDetailView(model: model, room: room)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text(room.title).font(.headline)
                                         Text([room.game.rawValue, room.language.rawValue, room.access.rawValue].joined(separator: " · "))
-                                            .font(.subheadline).foregroundStyle(.secondary)
+                                            .font(.subheadline).foregroundStyle(NexusTheme.secondary)
                                         if !recommendation.match.reasons.isEmpty {
                                             Text(recommendation.match.reasons.joined(separator: " · "))
                                                 .font(.caption).foregroundStyle(NexusTheme.accent)
                                         }
-                                    }.padding(.vertical, 3)
+                                        Label(active ? "Return to room" : "Open room", systemImage: active ? "waveform" : "headphones")
+                                            .font(.subheadline.bold()).foregroundStyle(NexusTheme.accent)
+                                            .padding(.top, 3)
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                                    .padding(.vertical, 8)
+                                    .contentShape(Rectangle())
                                 }
+                                .accessibilityIdentifier("lounge.preview." + room.id)
+                                .accessibilityHint(active ? "Return to your current room." : "See room details before joining muted.")
+                                .listRowBackground(NexusTheme.surface)
                             }
                         }
                     }
                 }
             }
         }
+        .nexusReadingColumn()
+        .safeAreaPadding(.bottom, 16)
         .navigationTitle("Voice lounges")
         .searchable(text: $search, prompt: "Room or game")
         .onAppear(perform: model.refresh)
         .refreshable { model.refresh() }
-        .sheet(isPresented: $composing) { LoungeComposer(model: model) }
+        .studioSheet(isPresented: $composing) { LoungeComposer(model: model) }
     }
 }
 
@@ -91,6 +105,7 @@ private struct LoungeComposer: View {
                 }
                 if let problem { Text(problem).foregroundStyle(NexusTheme.danger) }
             }
+            .nexusReadingColumn()
             .navigationTitle("Create room")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

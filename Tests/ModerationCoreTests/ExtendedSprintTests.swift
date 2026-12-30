@@ -33,7 +33,7 @@ struct ExtendedModerationTests {
         let decisions: [ReportStatus] = [.warned, .suspended, .banned, .dismissed]
         let ids = ["NXR-1042", "NXR-1043", "NXR-1044", "NXR-1045"]
         for (id, decision) in zip(ids, decisions) {
-            #expect(model.reviewReport(withID: id, decision: decision))
+            #expect(model.reviewReport(withID: id, decision: decision, reason: "Evidence assessed in the test fixture"))
             #expect(model.report(withID: id)?.reviewedAt != nil)
         }
         let reopened = ModerationViewModel(repository: LocalModerationRepository(fileURL: url))
@@ -57,11 +57,11 @@ struct ExtendedModerationTests {
         let model = ModerationViewModel(repository: LocalModerationRepository(fileURL: url))
         model.loadIfNeeded()
         let original = model.reports
-        #expect(!model.reviewReport(withID: "NXR-1042", decision: .pending))
+        #expect(!model.reviewReport(withID: "NXR-1042", decision: .pending, reason: "Evidence assessed in the test fixture"))
         #expect(model.reports == original)
-        #expect(model.warnPlayer(withID: "NXR-1042"))
+        #expect(model.warnPlayer(withID: "NXR-1042", reason: "Evidence assessed in the test fixture"))
         let reviewed = model.reports
-        #expect(!model.banPlayer(withID: "NXR-1042"))
+        #expect(!model.banPlayer(withID: "NXR-1042", reason: "Evidence assessed in the test fixture"))
         #expect(model.reports == reviewed)
     }
 
@@ -70,7 +70,7 @@ struct ExtendedModerationTests {
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let model = ModerationViewModel(repository: LocalModerationRepository(fileURL: url))
         model.loadIfNeeded()
-        #expect(model.suspendPlayer(withID: "NXR-1042"))
+        #expect(model.suspendPlayer(withID: "NXR-1042", reason: "Evidence assessed in the test fixture"))
         model.filter = .reviewed
         model.searchText = "  SUSPENSION "
         #expect(model.visibleReports.map(\.id) == ["NXR-1042"])
@@ -97,12 +97,15 @@ struct CoachVerificationTests {
         #expect(model.pendingCount == 3)
         #expect(model.approvedCount == 1)
         #expect(model.rejectedCount == 0)
+        #expect(CoachVerificationFilter.allCases == [.all, .pending, .approved, .rejected])
+        #expect(model.filter == .all && model.visibleApplications.count == 4)
+        model.filter = .pending
         #expect(model.visibleApplications.count == 3)
     }
     @Test func approvalChangesOnlySelectedApplication() {
         let (model, repo) = makeModel()
         let original = model.applications.filter { $0.id != "NXC-1001" }
-        #expect(model.approveApplication(withID: "NXC-1001"))
+        #expect(model.approveApplication(withID: "NXC-1001", note: "Reviewed the submitted credentials"))
         #expect(model.application(withID: "NXC-1001")?.status == .approved)
         #expect(model.application(withID: "NXC-1001")?.reviewedAt == date)
         #expect(model.applications.filter { $0.id != "NXC-1001" } == original)
@@ -123,25 +126,26 @@ struct CoachVerificationTests {
     }
     @Test func duplicateAndUnknownReviewRejected() {
         let (model, repo) = makeModel()
-        #expect(!model.approveApplication(withID: "NXC-1004"))
-        #expect(!model.approveApplication(withID: "MISSING"))
+        #expect(!model.approveApplication(withID: "NXC-1004", note: "Reviewed the submitted credentials"))
+        #expect(!model.approveApplication(withID: "MISSING", note: "Reviewed the submitted credentials"))
         #expect(repo.saves == 0)
-        #expect(model.approveApplication(withID: "NXC-1001"))
+        #expect(model.approveApplication(withID: "NXC-1001", note: "Reviewed the submitted credentials"))
         #expect(!model.rejectApplication(withID: "NXC-1001", reason: "Second decision"))
         #expect(repo.saves == 1)
     }
     @Test func pendingAndUnloadedDecisionsRejected() {
         let (model, repo) = makeModel()
-        #expect(!model.reviewApplication(withID: "NXC-1001", decision: .pending))
+        #expect(!model.reviewApplication(withID: "NXC-1001", decision: .pending, note: "Reviewed the submitted credentials"))
         let unloaded = CoachVerificationViewModel(repository: repo)
-        #expect(!unloaded.approveApplication(withID: "NXC-1001"))
+        #expect(!unloaded.approveApplication(withID: "NXC-1001", note: "Reviewed the submitted credentials"))
         #expect(repo.saves == 0)
     }
     @Test func searchAndStatusFilter() {
         let (model, _) = makeModel()
+        model.filter = .pending
         model.searchText = " VALORANT "
         #expect(model.visibleApplications.map(\.id) == ["NXC-1001"])
-        #expect(model.approveApplication(withID: "NXC-1001"))
+        #expect(model.approveApplication(withID: "NXC-1001", note: "Reviewed the submitted credentials"))
         #expect(model.visibleApplications.isEmpty)
         model.filter = .approved
         #expect(model.visibleApplications.map(\.id) == ["NXC-1001"])
@@ -152,7 +156,7 @@ struct CoachVerificationTests {
         let (model, repo) = makeModel()
         let original = model.applications
         repo.failSave = true
-        #expect(!model.approveApplication(withID: "NXC-1001"))
+        #expect(!model.approveApplication(withID: "NXC-1001", note: "Reviewed the submitted credentials"))
         #expect(model.applications == original)
         #expect(repo.stored == original)
         #expect(model.feedbackMessage == nil)
@@ -174,13 +178,13 @@ struct CoachVerificationTests {
     }
     @Test func resetRestoresSamplesAndFilters() {
         let (model, _) = makeModel()
-        #expect(model.approveApplication(withID: "NXC-1001"))
+        #expect(model.approveApplication(withID: "NXC-1001", note: "Reviewed the submitted credentials"))
         model.searchText = "test"
         model.filter = .approved
         #expect(model.resetSampleData())
         #expect(model.pendingCount == 3)
         #expect(model.approvedCount == 1)
-        #expect(model.filter == .pending)
+        #expect(model.filter == .all)
         #expect(model.searchText.isEmpty)
     }
     @Test func rejectReviewBeforeSubmission() {
@@ -188,7 +192,7 @@ struct CoachVerificationTests {
         let tooEarly = date.addingTimeInterval(-86_400)
         let earlyModel = CoachVerificationViewModel(repository: repo, now: { tooEarly })
         earlyModel.loadIfNeeded()
-        #expect(!earlyModel.approveApplication(withID: "NXC-1001"))
+        #expect(!earlyModel.approveApplication(withID: "NXC-1001", note: "Reviewed the submitted credentials"))
         #expect(earlyModel.applications == model.applications)
         #expect(repo.saves == 0)
     }
@@ -197,7 +201,7 @@ struct CoachVerificationTests {
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let model = CoachVerificationViewModel(repository: LocalCoachVerificationRepository(fileURL: url))
         model.loadIfNeeded()
-        #expect(model.approveApplication(withID: "NXC-1001"))
+        #expect(model.approveApplication(withID: "NXC-1001", note: "Reviewed the submitted credentials"))
         #expect(model.rejectApplication(withID: "NXC-1003", reason: "Missing evidence"))
         let reopened = CoachVerificationViewModel(repository: LocalCoachVerificationRepository(fileURL: url))
         reopened.loadIfNeeded()

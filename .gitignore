@@ -56,3 +56,15 @@ node_modules/
 .firebase/
 *-debug.log*
 __pycache__/
+
+# Private local test material
+.runtime/
+/NEXUSUITests/PrivateRehearsalInput.swift
+/README.txt
+/access.txt
+/QA-*/
+
+# Private simulator and operator inputs
+Hosted.xcconfig
+*.xcconfig.local
+*.dpapi

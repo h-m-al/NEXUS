@@ -1,18 +1,33 @@
+import Foundation
 import SwiftUI
 import PhotosUI
 import UIKit
 
 struct ProfileView: View {
     let model: CommunityViewModel
+    let role: DemoRole
     var openSaved: (() -> Void)? = nil
     var openAchievements: (() -> Void)? = nil
+    var openReports: (() -> Void)? = nil
     var openSettings: (() -> Void)? = nil
     @State private var editing = false
+    @Environment(\.dynamicTypeSize) private var type
+
+    private var roleIcon: String {
+        switch role {
+        case .player: "gamecontroller.fill"
+        case .coach: "calendar"
+        case .admin: "checkmark.shield"
+        }
+    }
 
     var body: some View {
         Group {
             if let message = model.loadError {
-                CommunityLoadError(message: message, retry: model.refresh)
+                VStack {
+                    CommunityLoadError(message: message, retry: model.refresh)
+                    if let openReports { reportsButton(openReports).padding() }
+                }
             } else if !model.hasLoaded {
                 ProgressView("Loading community")
             } else {
@@ -20,14 +35,23 @@ struct ProfileView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         NexusCard {
                             VStack(alignment: .leading, spacing: 12) {
-                                AvatarPortrait(data: model.profile.avatarJPEG, name: model.profile.username)
-                                Label(model.favouriteGameNames.joined(separator: " · "), systemImage: "gamecontroller.fill")
-                                    .font(.subheadline.weight(.medium))
+                                Label(role.title + " · Local demo", systemImage: roleIcon)
+                                    .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(NexusTheme.accent)
-                                Text("@\(model.profile.username)")
-                                    .font(.largeTitle.bold())
-                                    .foregroundStyle(NexusTheme.text)
-                                    .accessibilityAddTraits(.isHeader)
+                                    .accessibilityIdentifier("demo.profile.role." + role.rawValue)
+                                let layout = type >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                                    : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+                                layout {
+                                    AvatarPortrait(data: model.profile.avatarJPEG, name: model.profile.username)
+                                        .accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text("@\(model.profile.username)")
+                                            .font(.title2.bold()).foregroundStyle(NexusTheme.text)
+                                            .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                                        Label(model.favouriteGameNames.joined(separator: " · "), systemImage: "gamecontroller.fill")
+                                            .font(.subheadline.weight(.medium)).foregroundStyle(NexusTheme.accent)
+                                    }
+                                }
                                 if !model.profile.biography.isEmpty {
                                     Text(model.profile.biography).foregroundStyle(NexusTheme.secondary)
                                 }
@@ -36,38 +60,62 @@ struct ProfileView: View {
                                 } label: {
                                     Label("Edit profile", systemImage: "pencil")
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(StudioAction()).accessibilityIdentifier("demo.profile.edit")
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
 
-                        NexusCard {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text("Matchmaking preferences").font(.headline)
-                                LabeledContent("Gaming rank", value: model.profile.rank.rawValue)
-                                LabeledContent("Language", value: model.profile.preferredLanguage.rawValue)
-                                LabeledContent("Play style", value: model.profile.playStyle.rawValue)
-                            }
-                        }
+                        if let openReports { reportsButton(openReports) }
 
-                        NexusCard {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text("Local activity").font(.headline)
-                                LabeledContent("Favourite games") {
-                                    Text("\(model.profile.favouriteGames.count)").foregroundStyle(NexusTheme.gold)
+                        if role == .admin {
+                            NexusCard {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Label("Review tools", systemImage: "checkmark.shield")
+                                        .font(.headline)
+                                    Text("Use Reports to review evidence and record a decision. Verify is for coach applications.")
+                                        .foregroundStyle(NexusTheme.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
-                                LabeledContent("Squads joined") {
-                                    Text("\(model.snapshot.joinedIDs.count)").foregroundStyle(NexusTheme.gold)
+                            }
+                        } else {
+                            NexusCard {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Label("Matchmaking preferences", systemImage: "person.2").font(.headline)
+                                    Text("Used for suggestions on this device.").font(.footnote).foregroundStyle(NexusTheme.secondary)
+                                    LabeledContent("Gaming rank", value: model.profile.rank.rawValue)
+                                    LabeledContent("Language", value: model.profile.preferredLanguage.rawValue)
+                                    LabeledContent("Play style", value: model.profile.playStyle.rawValue)
+                                }
+                            }
+
+                            NexusCard {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Label("Local activity", systemImage: "chart.bar").font(.headline)
+                                    LabeledContent("Favourite games") {
+                                        Text("\(model.profile.favouriteGames.count)").foregroundStyle(NexusTheme.gold)
+                                    }
+                                    LabeledContent("Squads joined") {
+                                        Text("\(model.snapshot.joinedIDs.count)").foregroundStyle(NexusTheme.gold)
+                                    }
                                 }
                             }
                         }
                         if openSaved != nil || openAchievements != nil || openSettings != nil {
-                            VStack(alignment: .leading, spacing: 12) {
-                                if let openSaved { Button("Saved highlights", systemImage: "bookmark", action: openSaved) }
-                                if let openAchievements { Button("Achievements", systemImage: "medal", action: openAchievements) }
-                                if let openSettings { Button("Privacy and settings", systemImage: "slider.horizontal.3", action: openSettings) }
+                            VStack(spacing: 0) {
+                                if let openSaved {
+                                    profileLink("Saved highlights", icon: "bookmark", action: openSaved)
+                                        .accessibilityIdentifier("demo.profile.saved")
+                                }
+                                if let openAchievements {
+                                    if openSaved != nil { Divider() }
+                                    profileLink("Achievements", icon: "medal", action: openAchievements)
+                                }
+                                if let openSettings {
+                                    if openSaved != nil || openAchievements != nil { Divider() }
+                                    profileLink("Privacy and settings", icon: "slider.horizontal.3", action: openSettings)
+                                }
                             }
-                            .buttonStyle(.bordered)
+                            .padding(.horizontal, 16).nexusSurface()
                         }
                     }
                     .padding()
@@ -77,9 +125,53 @@ struct ProfileView: View {
                 .background(NexusTheme.background)
             }
         }
-        .navigationTitle("Gamer profile")
+        .navigationTitle(role.title + " profile")
         .onAppear(perform: model.refresh)
-        .sheet(isPresented: $editing) { ProfileEditor(model: model) }
+        .studioSheet(isPresented: $editing) { ProfileEditor(model: model) }
+    }
+
+    private func profileLink(_ name: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).frame(width: 24).foregroundStyle(NexusTheme.accent)
+                    .accessibilityHidden(true)
+                Text(name).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.forward").font(.footnote.bold())
+                    .foregroundStyle(NexusTheme.secondary).accessibilityHidden(true)
+            }
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(name)
+    }
+
+    private func reportsButton(_ open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            NexusCard {
+                HStack(spacing: 12) {
+                    Image(systemName: "flag.fill")
+                        .foregroundStyle(NexusTheme.accent)
+                        .frame(width: 36, height: 36)
+                        .background(NexusTheme.raised, in: Circle())
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("My Reports").font(.headline).foregroundStyle(NexusTheme.text)
+                        Text("Track reports and decisions").font(.subheadline).foregroundStyle(NexusTheme.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.forward").font(.footnote.bold())
+                        .foregroundStyle(NexusTheme.secondary).accessibilityHidden(true)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("My Reports")
+        .accessibilityHint("View your reports and decisions on this device")
+        .accessibilityIdentifier("demo.profile.myReports")
     }
 }
 
@@ -138,7 +230,7 @@ private struct ProfileEditor: View {
                     TextField("Biography", text: $draft.biography, axis: .vertical)
                         .lineLimit(2...5)
                     Text("\(draft.biography.count) / 180 characters").font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(NexusTheme.secondary)
                 }
                 Section("Favourite games") {
                     ForEach(CommunityGame.allCases, id: \.self) { game in

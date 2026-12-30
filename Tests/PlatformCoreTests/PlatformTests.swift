@@ -4,6 +4,44 @@ import Testing
 
 @Suite @MainActor
 struct PlatformTests {
+    @Test func copiedStoreHandlesReadTheSameValidatedBytesAndPreserveFailures() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let url = directory.appendingPathComponent("choice.json")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        struct Invalid: Error {}
+        let store = NexusJSONStore(fileURL: url, seed: { 2 }, validate: { value in
+            guard (1...4).contains(value) else { throw Invalid() }
+        })
+        let independent = store
+        #expect(try store.load() == 2)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        try independent.save(3)
+        #expect(try store.load() == 3)
+        let before = try Data(contentsOf: url)
+        #expect(throws: Invalid.self) { try store.save(5) }
+        #expect(try Data(contentsOf: url) == before)
+        try Data("9".utf8).write(to: url)
+        #expect(throws: Invalid.self) { _ = try independent.load() }
+        let corrupt = Data("{".utf8)
+        try corrupt.write(to: url)
+        #expect(throws: DecodingError.self) { _ = try store.load() }
+        #expect(try Data(contentsOf: url) == corrupt)
+    }
+
+    @Test func eachDemoRunKeepsItsOwnDefaultsAndFilesAcrossRelaunch() throws {
+        let run = UUID(), other = UUID()
+        let restored = try #require(UUID(uuidString: run.uuidString))
+        let root = FileManager.default.temporaryDirectory
+        #expect(NexusFiles.demoRoot(root, run: nil) == root)
+        #expect(NexusFiles.demoRoot(root, run: run) != NexusFiles.demoRoot(root, run: other))
+        #expect(NexusFiles.demoRoot(root, run: run) == NexusFiles.demoRoot(root, run: restored))
+        for key in ["session", "reactions"] {
+            #expect(NexusFiles.demoKey(key, run: nil) == key)
+            #expect(NexusFiles.demoKey(key, run: run) != NexusFiles.demoKey(key, run: other))
+            #expect(NexusFiles.demoKey(key, run: run) == NexusFiles.demoKey(key, run: restored))
+        }
+    }
+
     @Test func rankingRespectsConsentAndExplainsEveryPoint() {
         let scores = NexusPreferences(games: [" VALORANT "], rank: "Gold", language: "Arabic", style: "Casual", affinityGames: ["Valorant", "Valorant"])
         let match = scores.match(game: "valorant", language: "Arabic", rank: "Gold", style: "Casual")
@@ -49,5 +87,28 @@ struct PlatformTests {
         model.reset()
         #expect(!model.unavailable)
         #expect(try repo.read(.player) == .standard)
+    }
+}
+
+@Suite @MainActor
+struct StudioAppearanceTests {
+    @Test func cleanInstallAndExistingSystemChoiceAreDistinct() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let repo = DeviceSettingsRepository(directory: directory)
+        #expect(StudioAppearance.migrate(defaults: defaults, directory: directory) == .dark)
+        defaults.removeObject(forKey: StudioAppearance.key)
+        _ = try repo.update(.player, key: \.appearance, to: .system)
+        _ = try repo.update(.admin, key: \.appearance, to: .light)
+        #expect(StudioAppearance.migrate(defaults: defaults, active: .player, directory: directory) == .system)
+        #expect(StudioAppearance.migrate(defaults: defaults, active: .admin, directory: directory) == .system)
+        defaults.set(InterfaceAppearance.light.rawValue, forKey: StudioAppearance.key)
+        #expect(StudioAppearance.migrate(defaults: defaults, active: .coach, directory: directory) == .light)
+        #expect(try repo.read(.player).appearance == .system)
     }
 }

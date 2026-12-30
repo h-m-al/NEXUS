@@ -22,7 +22,7 @@ struct FutureReviewTests {
         vm.loadIfNeeded()
         let report = try #require(vm.reports.first { $0.subjectID == request.subjectID })
         #expect(report.submittedBy == "player")
-        #expect(vm.warnPlayer(withID: report.id))
+        #expect(vm.warnPlayer(withID: report.id, reason: "Evidence assessed in the test fixture"))
         #expect(try repository.loadReports().first { $0.id == report.id }?.reviewedBy == "admin")
         role = nil
         #expect(!vm.resetSampleData())
@@ -79,11 +79,11 @@ struct FutureReviewTests {
         let vm = CoachVerificationViewModel(repository: repo, allowsReview: { allowed })
         let directory = ApprovedCoachDirectory(repository: repo)
         let before = try directory.listings()
-        #expect(!vm.approveApplication(withID: "NXC-1001"))
+        #expect(!vm.approveApplication(withID: "NXC-1001", note: "Reviewed the submitted credentials"))
         #expect(try directory.listings() == before)
         allowed = true
         vm.loadIfNeeded()
-        #expect(vm.approveApplication(withID: "NXC-1001"))
+        #expect(vm.approveApplication(withID: "NXC-1001", note: "Reviewed the submitted credentials"))
         #expect(try directory.listings()["phantom"] == "Valorant")
         #expect(try repo.loadApplications().first { $0.id == "NXC-1001" }?.reviewedBy == "admin")
     }

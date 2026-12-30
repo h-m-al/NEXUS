@@ -1,5 +1,11 @@
-// Copy to Local.xcconfig for a team-authorized build. Replace only with public identifiers.
+// For a hosted build, copy to Local.xcconfig and set the project ID and public client key together.
+// For classroom emulators, omit Local.xcconfig. A blank copy disables the emulator fallback.
+NEXUS_ALLOW_LOCAL_EMULATORS = NO
 NEXUS_FIREBASE_PROJECT_ID =
 NEXUS_FIREBASE_WEB_API_KEY =
+// Write HTTPS URLs as https:/$()/ followed by the host to preserve both slashes in Xcode.
 NEXUS_FIREBASE_DATABASE_URL =
+// Optional trusted clip gateway. Leave blank for the project's highlightMedia function.
+// In xcconfig use https:/$()/media.example.org/highlightMedia to escape the double slash.
+NEXUS_HIGHLIGHT_MEDIA_URL =
 NEXUS_CLOUDINARY_CLOUD =

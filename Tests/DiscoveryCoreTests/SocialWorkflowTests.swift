@@ -11,6 +11,73 @@ private func withSocialArchive(_ body: (URL) throws -> Void) throws {
 
 @MainActor
 struct MailboxWorkflowTests {
+    @Test func senderSeesReadReceiptOnlyAfterRecipientOpensAndPreservesOriginalTimestamp() throws {
+        try withSocialArchive { file in
+            var clock = Date(timeIntervalSince1970: 1_765_500_000)
+            let player = LocalMailboxService(personaID: "player", fileURL: file, now: { clock })
+            let coach = LocalMailboxService(personaID: "coach", fileURL: file, now: { clock })
+
+            try player.send("Review clip 2?")
+            let beforeOpen = try #require(player.thread().messages.first)
+            #expect(!beforeOpen.isRead)
+            #expect(beforeOpen.readAt == nil)
+            #expect(beforeOpen.receiptLabel(for: "player") == "Sent")
+
+            clock = clock.addingTimeInterval(60)
+            try player.markReceivedMessagesRead()
+            #expect(try player.thread().messages.first?.readAt == nil)
+
+            let firstOpenTime = clock.addingTimeInterval(120)
+            clock = firstOpenTime
+            try coach.markReceivedMessagesRead()
+
+            let afterOpen = try #require(LocalMailboxService(personaID: "player", fileURL: file).thread().messages.first)
+            #expect(afterOpen.isRead)
+            #expect(afterOpen.readAt == firstOpenTime)
+            #expect(afterOpen.receiptLabel(for: "player") == "Read")
+
+            clock = firstOpenTime.addingTimeInterval(300)
+            try coach.markReceivedMessagesRead()
+            let afterRetry = try #require(player.thread().messages.first)
+            #expect(afterRetry.readAt == firstOpenTime)
+        }
+    }
+
+    @Test func thirdIdentityCannotReadOrAcknowledgeAndLegacyArchiveLoads() throws {
+        try withSocialArchive { file in
+            let player = LocalMailboxService(personaID: "player", fileURL: file)
+            let admin = LocalMailboxService(personaID: "admin", fileURL: file)
+            try player.send("Keep private")
+            #expect(throws: SocialError.invalidPersona) { _ = try admin.thread() }
+            #expect(throws: SocialError.invalidPersona) { try admin.markReceivedMessagesRead() }
+            #expect(try player.thread().messages.first?.readAt == nil)
+
+            let legacyJSON = #"{"version":1,"messages":[{"id":"11111111-1111-1111-1111-111111111111","sender":"player","recipient":"coach","sentAt":0,"text":"Legacy message","isRead":true}],"blockedBy":[]}"#
+            try Data(legacyJSON.utf8).write(to: file)
+            let loaded = try #require(player.thread().messages.first)
+            #expect(loaded.text == "Legacy message")
+            #expect(loaded.isRead)
+            #expect(loaded.readAt == nil)
+            #expect(loaded.receiptLabel(for: "player") == "Read")
+        }
+    }
+
+    @Test func visibleReceiptsDoNotAcknowledgeAnOffscreenMessageOrBlockedContact() throws {
+        try withSocialArchive { file in
+            let a = LocalMailboxService(personaID: "player", fileURL: file)
+            let b = LocalMailboxService(personaID: "coach", fileURL: file)
+            try a.send("Earlier")
+            try a.send("Visible")
+            let rows = try b.thread().messages
+            let visible = try #require(rows.last)
+            try b.markReceivedMessagesRead(visible: [visible.id])
+            #expect(try a.thread().messages.map(\.isRead) == [false, true])
+            try a.setBlocked(true)
+            try b.markReceivedMessagesRead(visible: Set(rows.map(\.id)))
+            #expect(try b.thread().unreadCount == 1)
+        }
+    }
+
     @Test func secondPersonaReceivesPersistedMessageAndReadStatus() throws {
         try withSocialArchive { file in
             let player = LocalMailboxService(personaID: "player", fileURL: file)
@@ -30,6 +97,47 @@ struct MailboxWorkflowTests {
             #expect(reopened.messages.map(\.sender) == [.player, .coach])
             #expect(reopened.messages.map(\.isRead) == [true, false])
             #expect(reopened.unreadCount == 1)
+        }
+    }
+
+    @Test func onlyTheRecipientCanAcknowledgeAndTheReceiptSurvivesRelaunch() throws {
+        try withSocialArchive { file in
+            let player = LocalMailboxService(personaID: "player", fileURL: file)
+            let opened = Date(timeIntervalSince1970: 1800000000)
+            let coach = LocalMailboxService(personaID: "coach", fileURL: file, now: { opened })
+            try player.send("Ready?")
+            try player.markReceivedMessagesRead()
+            let sent = try #require(player.thread().messages.first)
+            #expect(sent.receiptLabel(for: "player") == "Sent" && sent.readAt == nil)
+            #expect(sent.receiptLabel(for: "coach") == nil)
+            #expect(throws: SocialError.self) { try LocalMailboxService(personaID: "admin", fileURL: file).markReceivedMessagesRead() }
+            try coach.setBlocked(true)
+            try coach.markReceivedMessagesRead()
+            #expect(try player.thread().messages.first?.isRead == false)
+            try coach.setBlocked(false)
+            try coach.markReceivedMessagesRead()
+            try coach.send("Yes")
+            let reopened = LocalMailboxService(personaID: "player", fileURL: file)
+            let messages = try reopened.thread().messages
+            #expect(messages[0].receiptLabel(for: "player") == "Read" && messages[0].readAt == opened)
+            #expect(messages[1].receiptLabel(for: "player") == nil && !messages[1].isRead)
+            try LocalMailboxService(personaID: "coach", fileURL: file).markReceivedMessagesRead()
+            #expect(try reopened.thread().messages[0].readAt == opened)
+        }
+    }
+
+    @Test func legacyReadMessagesHaveNoInventedReadTime() throws {
+        try withSocialArchive { file in
+            let player = LocalMailboxService(personaID: "player", fileURL: file)
+            try player.send("Existing message")
+            var archive = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            var entries = try #require(archive["messages"] as? [[String: Any]])
+            entries[0]["isRead"] = true
+            entries[0].removeValue(forKey: "readAt")
+            archive["messages"] = entries
+            try JSONSerialization.data(withJSONObject: archive).write(to: file)
+            let preserved = try #require(player.thread().messages.first)
+            #expect(preserved.readAt == nil && preserved.receiptLabel(for: "player") == "Read")
         }
     }
 
@@ -95,57 +203,6 @@ struct MailboxWorkflowTests {
                 #expect(throws: (any Error).self) { try player.send("Keep history") }
                 #expect(try Data(contentsOf: file) == invalid)
             }
-        }
-    }
-
-    @Test func senderSeesReadReceiptOnlyAfterRecipientOpensAndPreservesOriginalTimestamp() throws {
-        try withSocialArchive { file in
-            var clock = Date(timeIntervalSince1970: 1_765_500_000)
-            let player = LocalMailboxService(personaID: "player", fileURL: file, now: { clock })
-            let coach = LocalMailboxService(personaID: "coach", fileURL: file, now: { clock })
-
-            try player.send("Review clip 2?")
-            let beforeOpen = try #require(player.thread().messages.first)
-            #expect(!beforeOpen.isRead)
-            #expect(beforeOpen.readAt == nil)
-            #expect(!beforeOpen.showsReadReceipt(to: .player))
-
-            clock = clock.addingTimeInterval(60)
-            try player.markReceivedMessagesRead()
-            #expect(try player.thread().messages.first?.readAt == nil)
-
-            let firstOpenTime = clock.addingTimeInterval(120)
-            clock = firstOpenTime
-            try coach.markReceivedMessagesRead()
-
-            let afterOpen = try #require(LocalMailboxService(personaID: "player", fileURL: file).thread().messages.first)
-            #expect(afterOpen.isRead)
-            #expect(afterOpen.readAt == firstOpenTime)
-            #expect(afterOpen.showsReadReceipt(to: .player))
-
-            clock = firstOpenTime.addingTimeInterval(300)
-            try coach.markReceivedMessagesRead()
-            let afterRetry = try #require(player.thread().messages.first)
-            #expect(afterRetry.readAt == firstOpenTime)
-        }
-    }
-
-    @Test func thirdIdentityCannotReadOrAcknowledgeAndLegacyArchiveLoads() throws {
-        try withSocialArchive { file in
-            let player = LocalMailboxService(personaID: "player", fileURL: file)
-            let admin = LocalMailboxService(personaID: "admin", fileURL: file)
-            try player.send("Keep private")
-            #expect(throws: SocialError.invalidPersona) { _ = try admin.thread() }
-            #expect(throws: SocialError.invalidPersona) { try admin.markReceivedMessagesRead() }
-            #expect(try player.thread().messages.first?.readAt == nil)
-
-            let legacyJSON = #"{"version":1,"messages":[{"id":"11111111-1111-1111-1111-111111111111","sender":"player","recipient":"coach","sentAt":0,"text":"Legacy message","isRead":true}],"blockedBy":[]}"#
-            try Data(legacyJSON.utf8).write(to: file)
-            let loaded = try #require(player.thread().messages.first)
-            #expect(loaded.text == "Legacy message")
-            #expect(loaded.isRead)
-            #expect(loaded.readAt == nil)
-            #expect(loaded.showsReadReceipt(to: .player))
         }
     }
 }

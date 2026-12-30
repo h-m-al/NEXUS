@@ -3,145 +3,236 @@ import Combine
 import Foundation
 import SwiftUI
 
+@MainActor
 struct LoungeDetailView: View {
     let model: CommunityViewModel
     let room: LoungeRoom
-    let startMuted: Bool
-    @State private var session: LoungeSession
+    @Environment(StudioLocalVoice.self) private var desk
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.verticalSizeClass) private var height
+    @Environment(\.dismiss) private var dismiss
     @State private var input = RoomInputMonitor()
     @State private var inputTask: Task<Void, Never>?
     @State private var problem: String?
-    @Environment(\.scenePhase) private var scenePhase
+    @State private var confirmingLeave = false
+    @State private var interrupted = false
 
-    init(model: CommunityViewModel, room: LoungeRoom, startMuted: Bool = true) {
-        self.model = model
-        self.room = room
-        self.startMuted = startMuted
-        _session = State(initialValue: LoungeSession(persona: model.personaID, roomID: room.id,
-                                                      service: LocalLoungeService.shared, state: model.readDirectory))
+    private var session: LoungeSession? {
+        guard desk.room?.id == room.id else { return nil }
+        return desk.session
     }
 
+    private var inline: Bool { type >= .xxLarge || height == .compact }
+
     var body: some View {
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    NexusBadge("Device-local lounge")
-                    Text(room.title).font(.title.bold())
-                    Text([room.game.rawValue, room.language.rawValue, room.access.rawValue].joined(separator: " · "))
-                        .foregroundStyle(.secondary)
-                }.padding(.vertical, 6)
-            } footer: {
-                Text("Attendance and controls are local. Microphone checks use this device. Audio is never sent to another participant.")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                StudioRoomHeading(name: room.title,
+                                  details: [room.game.rawValue, room.language.rawValue, room.access.rawValue].joined(separator: " · "),
+                                  bay: room.id == "voice-rl-doubles", local: true, identifier: "lounge.title." + room.id)
+                if let session, let seat = session.seat {
+                    joined(session, seat: seat)
+                    if inline { controls(session, seat: seat) }
+                } else if let active = desk.room, active.id != room.id, desk.session?.seat != nil {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("Already in a room", systemImage: "headphones").font(.headline)
+                        Text("Leave your current room before joining this one.")
+                            .foregroundStyle(NexusTheme.secondary)
+                        Button("Return to " + active.title) { desk.resume() }
+                            .buttonStyle(StudioAction())
+                            .accessibilityIdentifier("lounge.returnToActive")
+                    }
+                    .padding(16).nexusSurface()
+                } else {
+                    entry
+                }
+                if let problem { NexusFeedback(message: problem, problem: true) }
             }
-            if session.phase == .joined, let seat = session.seat {
-                Section("Room controls") {
-                    Button {
-                        if !seat.muted { stopInput() }
-                        session.setAudio(muted: !seat.muted, deafened: false)
-                    } label: { Label(seat.muted ? "Unmute local seat" : "Mute local seat",
-                                     systemImage: seat.muted ? "mic.slash" : "mic") }
-                    .disabled(seat.deafened)
-                    Toggle("Deafen local seat", isOn: Binding(
-                        get: { seat.deafened },
-                        set: { enabled in
-                            if enabled { stopInput() }
-                            session.setAudio(muted: seat.muted || enabled, deafened: enabled)
-                        }
-                    ))
-                }
-                Section("Microphone self-check") {
-                    if input.running {
-                        TimelineView(.periodic(from: .now, by: 0.2)) { _ in
-                            let level = input.peak.level()
-                            ProgressView(value: level) { Text("Input level") }
-                                .accessibilityValue(level > 0.2 ? "Input detected" : "Quiet")
-                        }
-                        Button("Stop microphone check") { stopInput() }
-                    } else {
-                        Button(input.requesting ? "Requesting access…" : "Check my microphone") {
-                            inputTask = Task { await input.start() }
-                        }
-                        .disabled(input.requesting || seat.muted || seat.deafened)
-                        if seat.muted { Text("Unmute your local seat to check input.").font(.footnote) }
-                    }
-                    if let message = input.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
-                }
-                Section {
-                    Button("Leave lounge", role: .destructive) { leave() }
-                }
-            } else {
-                Section {
-                    if session.phase == .interrupted {
-                        Label("Local connection paused", systemImage: "pause.circle")
-                            .foregroundStyle(NexusTheme.gold)
-                    }
-                    Button(session.phase == .interrupted ? "Reconnect locally" : "Join local room") {
-                        do {
-                            try session.join(muted: startMuted)
-                            problem = nil
-                        } catch { problem = error.localizedDescription }
-                    }
-                }
-            }
-            if let problem { Text(problem).foregroundStyle(NexusTheme.danger) }
-            if session.phase == .joined {
-                let members = session.participants
-                Section("Local seats · \(members.count)/\(room.capacity)") {
-                    ForEach(members) { member in
-                        let name = model.directory.snapshot(for: member.persona).profile.username
-                        LabeledContent {
-                            Text(member.deafened ? "Deafened" : (member.muted ? "Muted" : "Unmuted"))
-                                .foregroundStyle(.secondary)
-                        } label: {
-                            Label("@" + name, systemImage: "person.crop.circle")
-                        }
-                    }
-                }
-            } else {
-                Section("Participants") {
-                    LabeledContent("Room capacity", value: "\(room.capacity)")
-                    Text("Join to see local participants.").foregroundStyle(.secondary)
-                }
+            .padding(.horizontal, 18).padding(.vertical, 12)
+        }
+        .nexusReadingColumn()
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !inline, let session, let seat = session.seat {
+                controls(session, seat: seat)
+                    .padding(.horizontal, 12).padding(.bottom, 6)
+                    .frame(maxWidth: 720).background(NexusTheme.background)
             }
         }
         .navigationTitle("Lounge")
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { interrupt() }
+        .toolbar {
+            if session != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Minimise", systemImage: "arrow.down.right.and.arrow.up.left") {
+                        stopInput()
+                        let inSheet = desk.presenting
+                        desk.minimize()
+                        if !inSheet { dismiss() }
+                    }.accessibilityIdentifier("lounge.minimize")
+                }
+            }
         }
-        .onChange(of: session.participants.isEmpty) { _, empty in
-            if empty, session.phase == .joined { interrupt() }
+        .alert("Leave " + room.title + "?", isPresented: $confirmingLeave) {
+            Button("Leave lounge", role: .destructive) { leave() }
+            Button("Stay", role: .cancel) {}
+        } message: {
+            Text(room.squadID == nil ? "The local microphone check will stop." : "Voice will stop. You’ll keep your squad seat.")
         }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
+        .onAppear { if session != nil { desk.minimized = false } }
+        .onChange(of: phase) { _, next in
+            if next == .background { interrupt() }
+            else if next == .inactive && input.running { stopInput() }
+        }
+        .onChange(of: session?.participants.isEmpty) { _, empty in
+            if empty == true { interrupt() }
+            if empty == nil { stopInput() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+            .receive(on: RunLoop.main)) { note in
             if let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                AVAudioSession.InterruptionType(rawValue: raw) == .began { interrupt() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)) { _ in
-            inputTask?.cancel()
-            inputTask = nil
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)
+            .receive(on: RunLoop.main)) { _ in
             input.mediaServicesDidReset()
-            session.interrupt()
+            interrupt()
         }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+            .receive(on: RunLoop.main)) { note in
             if input.running, let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable { interrupt() }
         }
-        .onDisappear { leave() }
+        .onDisappear {
+            stopInput()
+            // Back and tab changes hide this view. Only a confirmed Leave,
+            // interruption, revoked seat or session teardown ends membership.
+            if !desk.minimized && session != nil { desk.minimize() }
+        }
+    }
+
+    private var entry: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if interrupted {
+                Label(LocalMicGuide.text(interrupted: true), systemImage: "pause.circle")
+                    .foregroundStyle(NexusTheme.gold)
+            }
+            StudioPair {
+                Label("Join muted", systemImage: "mic.slash.fill").font(.headline)
+                    .accessibilityIdentifier("lounge.entry." + room.id)
+            } second: {
+                Text("Capacity \(room.capacity)").font(.subheadline).foregroundStyle(NexusTheme.secondary)
+            }
+            Text("You’ll join muted. Unmute to test your mic locally. No audio is sent to other players.")
+                .font(.subheadline).foregroundStyle(NexusTheme.secondary)
+            Button(interrupted ? "Reconnect locally" : "Join local room") {
+                do {
+                    try desk.join(room, model: model)
+                    interrupted = false
+                    problem = nil
+                } catch { problem = error.localizedDescription }
+            }
+            .buttonStyle(StudioAction()).accessibilityIdentifier("lounge.join." + room.id)
+            if room.squadID != nil {
+                Button("Back to squad") { dismiss() }.frame(minHeight: 44)
+                    .accessibilityIdentifier("lounge.back." + room.id)
+            }
+        }
+        .padding(16).nexusSurface()
+    }
+
+    @ViewBuilder private func joined(_ current: LoungeSession, seat: LoungeSeat) -> some View {
+        let members = current.participants
+        let muted = seat.muted || !input.running
+        StudioPair {
+            Label(seat.deafened ? "You · Deafened" : muted ? "You · Mic off" : "You · Mic on",
+                  systemImage: seat.deafened ? "ear.slash.fill" : muted ? "mic.slash.fill" : "mic.fill")
+                .font(.headline).foregroundStyle(NexusTheme.accent)
+                .accessibilityIdentifier("lounge.audio." + room.id)
+                .accessibilityValue(seat.deafened ? "Deafened" : muted ? "Muted" : "Unmuted")
+        } second: {
+            Text("\(members.count) / \(room.capacity) in voice").font(.subheadline).monospacedDigit()
+        }
+        LazyVGrid(columns: type.isAccessibilitySize ? [GridItem(.flexible())] :
+                    [GridItem(.adaptive(minimum: 124), spacing: 12)], spacing: 12) {
+            ForEach(members) { member in
+                let mine = member.persona == current.persona
+                let name = model.directory.snapshot(for: member.persona).profile.username
+                let off = member.muted || (mine && !input.running)
+                VStack(spacing: 10) {
+                    Image(member.persona == "player" ? "BayPilot" : "BayFox")
+                        .resizable().scaledToFit().frame(width: 76, height: 76).clipShape(Circle())
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: member.deafened ? "ear.slash.fill" : off ? "mic.slash.fill" : "mic.fill")
+                                .font(.body.bold()).padding(6).background(NexusTheme.raised, in: Circle())
+                        }.accessibilityHidden(true)
+                    Text(mine ? "You" : "@" + name).font(.headline)
+                    Text(member.deafened ? "Deafened" : off ? "Muted" : "Local input")
+                        .font(.subheadline).foregroundStyle(NexusTheme.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 154).padding(10).nexusSurface()
+                .accessibilityElement(children: .combine)
+            }
+            if room.capacity == 2 && members.count == 1 {
+                Label("Open voice seat", systemImage: "person.crop.circle.badge.plus")
+                    .font(.subheadline).foregroundStyle(NexusTheme.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 154).padding(10).nexusSurface()
+            }
+        }
+        Text(LocalMicGuide.text(deafened: seat.deafened, requesting: input.requesting,
+                                unavailable: input.message != nil, active: !muted))
+            .accessibilityIdentifier("lounge.audioHelp")
+            .font(.footnote).foregroundStyle(NexusTheme.secondary)
+        if input.running {
+            TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                let level = input.peak.level()
+                ProgressView(value: level) { Text("Local input level") }
+                    .accessibilityValue(level > 0.2 ? "Input detected" : "Quiet")
+            }
+        }
+        if !seat.deafened, let message = input.message { NexusFeedback(message: message, problem: true) }
+    }
+
+    private func controls(_ current: LoungeSession, seat: LoungeSeat) -> some View {
+        StudioVoiceControls(muted: seat.muted || !input.running, deafened: seat.deafened,
+                            requesting: input.requesting) {
+            if !seat.muted { stopInput(); return }
+            guard !seat.deafened, inputTask == nil else { return }
+            inputTask = Task { @MainActor in
+                await input.start()
+                guard !Task.isCancelled else { return }
+                inputTask = nil
+                guard current.seat?.id == seat.id, current.seat?.deafened == false, !desk.minimized,
+                      !current.participants.isEmpty, input.running, phase != .background else {
+                    stopInput()
+                    return
+                }
+                current.setAudio(muted: false, deafened: false)
+            }
+        } deafen: {
+            stopInput()
+            current.setAudio(muted: true, deafened: !seat.deafened)
+        } leave: { confirmingLeave = true }
     }
 
     private func stopInput() {
         inputTask?.cancel()
         inputTask = nil
         input.stop()
+        if let session, let seat = session.seat {
+            session.setAudio(muted: true, deafened: seat.deafened)
+        }
     }
 
     private func interrupt() {
-        stopInput()
-        session.interrupt()
+        guard session != nil else { return }
+        interrupted = true
+        leave()
     }
 
     private func leave() {
         stopInput()
-        session.leave()
+        input.clearFeedback()
+        if session != nil { desk.close() }
     }
 }

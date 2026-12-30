@@ -76,8 +76,14 @@ struct AvatarPortrait: View {
                 }
             }
         }
-        .frame(width: size, height: size).clipShape(Circle())
-        .task(id: data) { portrait = data.flatMap(AvatarThumbnail.archived) }
+        .frame(width: min(84, size), height: min(84, size)).clipShape(Circle())
+        .overlay { Circle().strokeBorder(NexusTheme.accent.opacity(0.32), lineWidth: 1).allowsHitTesting(false) }
+        .task(id: data) {
+            portrait = nil
+            guard let data else { return }
+            let image = await Task.detached(priority: .userInitiated) { AvatarThumbnail.archived(data) }.value
+            if !Task.isCancelled { portrait = image }
+        }
         .accessibilityLabel("Profile photo for \(name)")
     }
 }

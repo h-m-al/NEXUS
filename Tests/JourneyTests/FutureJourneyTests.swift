@@ -47,12 +47,12 @@ struct FutureJourneyTests {
         try LocalReportIntake(repository: repo, currentPersona: { "player" }).submit(
             .init(kind: .comment, subjectID: comment.id.uuidString, reportedUser: comment.author.title,
                   reason: "Harassment", evidence: comment.body))
-        #expect(reviewer.dismissReport(withID: example.id))
+        #expect(reviewer.dismissReport(withID: example.id, reason: "Evidence assessed in the test fixture"))
         let reported = try #require(repo.loadReports().first { $0.subjectID == comment.id.uuidString })
         let second = ModerationViewModel(repository: repo, allowsReview: { true })
         second.loadIfNeeded()
-        #expect(reviewer.warnPlayer(withID: reported.id))
-        #expect(!second.banPlayer(withID: reported.id))
+        #expect(reviewer.warnPlayer(withID: reported.id, reason: "Evidence assessed in the test fixture"))
+        #expect(!second.banPlayer(withID: reported.id, reason: "Evidence assessed in the test fixture"))
         #expect(second.resetSampleData())
         let audit = try #require(repo.loadReports().first { $0.id == reported.id })
         #expect(audit.status == .warned && audit.reviewedBy == "admin")
@@ -74,6 +74,7 @@ struct FutureJourneyTests {
         let reviewer = ModerationViewModel(repository: repo, allowsReview: { true })
         reviewer.loadIfNeeded()
         reviewer.category = .messages
+        reviewer.filter = .pending
         let evidence = try #require(reviewer.visibleReports.first)
         #expect(reviewer.visibleReports.count == 1 && evidence.evidenceKind == .message)
         #expect(evidence.reportedPlayer == "coach" && evidence.contentPreview == String(repeating: "A", count: 400))
@@ -98,7 +99,7 @@ struct FutureJourneyTests {
         reviewer.loadIfNeeded()
         let stale = CoachVerificationViewModel(repository: repo, allowsReview: { true })
         stale.loadIfNeeded()
-        #expect(reviewer.approveApplication(withID: "NXC-1001"))
+        #expect(reviewer.approveApplication(withID: "NXC-1001", note: "Reviewed the submitted credentials"))
         #expect(!stale.rejectApplication(withID: "NXC-1001", reason: "Already reviewed"))
         let market = CoachingStudio(personaID: "player", fileURL: folder.appendingPathComponent("calendar.json"))
         let results = market.search("phantom", game: nil, preferences: .init(games: ["VALORANT"]), approved: try directory.listings())

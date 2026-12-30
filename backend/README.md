@@ -1,81 +1,86 @@
-# Sprint 2 backend
+# NEXUS backend
 
-The shared source supports local Firebase Authentication, Firestore and Realtime Database through the official Emulator Suite. Start here for a team demo. Each emulator account is disposable. A running emulator process retains its data when a client signs out or relaunches. A fresh default process starts empty.
+The app uses Firebase Authentication, Firestore and Realtime Database. The `demo-nexus` project is disposable. All classroom endpoints bind to loopback. Use the same Mac for the server and both Simulator clients. No Firebase CLI sign-in is needed for this path.
 
-## Run the local stack
+## Start or verify
 
-1. Install Node.js 22 or newer, npm and JDK 21 or newer. Confirm `node --version`, `npm --version` and `java -version`; select a modern JDK if Windows resolves an older Java installation. This delivery was tested with Node 24.20.0 and JDK 25.0.3.
-2. In a terminal open the extracted application source folder and change into `backend`. Run the following commands. The first install downloads the locked CLI dependencies. The first emulator run also downloads the official emulator binaries. A Firebase login, payment or real project is unnecessary.
+Follow the [project setup](../README.md) for the four-role classroom. For independent development use Node.js 22+, npm and JDK 21+. Start in this folder. Run one stack at a time.
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
 npm test
-npm start
+npm run test:restart
+npm run test:practice
+npm run test:operators
 ```
 
-On Windows use `npm.cmd` if PowerShell's script policy prevents the npm script from running. `npm test` opens the three loopback servers, runs the tests and shuts them down. `npm start` opens a new local session for the app. Run one stack at a time. If the ports are occupied, finish the first session with Ctrl+C before starting another. Run the emulators on the same Mac as the iOS Simulator when testing the app's loopback configuration.
+The first three test commands manage their own emulator processes. The operator tests exercise the hosted modules with controlled inputs. To add the real emulator media cycle, run the operator suite with `NEXUS_LOCAL_GATEWAY_TEST=1` and the local emulator variables below.
 
-| Service | Loopback port | Purpose |
-| --- | --- | --- |
-| Authentication | 9099 | Email/password registration, sign-in and identity tokens |
-| Firestore | 8080 | Reports, coach applications, reviewer decisions and private preferences |
-| Realtime Database | 9000 | Authorized presence reads, joins and leaves in a named lounge |
-| Emulator Hub | 4400 | Local service discovery |
+### Optional interactive regression pass
 
-The local project ID is `demo-nexus`. Its RTDB namespace is `demo-nexus-default-rtdb`. Keep the 127.0.0.1 bindings from `firebase.json`. Emulator tokens and the emulator-only owner fixture have no production authority.
-
-## Cold recovery check
-
-Stop any manual emulator session, then run `npm run test:restart`. The first process creates disposable identities, records a terminal moderation decision and joins a lounge, exports all three service stores, and shuts down. A fresh process imports them and signs in again to verify the original UID, reviewer UID, terminal status, two server timestamps and membership. The driver cleans its uniquely allocated `.runtime` subdirectory. Keep real user data out of this test.
-
-## Rehearse a two-account review
-
-1. Start the emulators and open the app's connected workspace. Register two different fictional email/password accounts. Keep credentials local. Use one as the applicant and one as the reviewer.
-2. In a second terminal, opened inside `backend`, run the following with the registered reviewer address. This helper connects only to the local Auth emulator, preserves other existing claims, and can be run twice.
-
-   ```sh
-   node tools/grant-demo-reviewer.mjs reviewer@example.test
-   ```
-
-3. Sign out of the reviewer account and sign back in to obtain its new ID token. The applicant submits a report with a reason and evidence, or a coach application with a display name, game and statement. The reviewer opens the queue and accepts a final decision. Sign in again as the applicant and check the result by document ID. A reviewer must use another authorized reviewer for their own submission.
-4. After the reviewer approves a coach application, use the applicant’s exact Firebase UID (the coach application’s document ID). In the trusted local terminal, run:
-
-   ```sh
-   node tools/fulfill-demo-coach.mjs <exact-applicant-UID>
-   ```
-
-   This helper rechecks the Firestore approval in a transaction, publishes only the display name, game and published flag, then grants the applicant the Boolean coach claim. Sign out and back in as the applicant to refresh the token. The coach remains unable to review other users’ reports unless an administrator separately and intentionally granted that account the moderator claim. If the Auth operation fails after publication, rerun the same command to complete it. Use one provisioning operator at a time to preserve unrelated custom claims. The tool refuses pending, rejected, missing, mismatched or self-reviewed applications.
-5. Keep the simulator product, device, OS, commit, date and outcome with actual screenshots. The Windows verification exercises services and data contracts. A native build is a separate check.
-
-## Connect the team's real project later
-
-The project owner performs the following after team approval. Use one team-owned Firebase project. Each member signs in to their own account. Keep admin console access separate from player, coach and reviewer identities inside the application.
-
-1. In Firebase Console select the agreed project, check its current plan and usage limits, and retain the zero-cost plan. If the console requires billing or requests an upgrade, pause that live operation and continue locally.
-2. Register the iOS app with the bundle identifier from the Xcode target. Enable the Email/Password sign-in provider. Create Firestore in Native mode and a Realtime Database instance in the approved region. Record the exact project ID and the full RTDB URL shown in the console. Region-specific database hostnames can differ. Deliver only public client configuration privately to authorized testers.
-3. Review the team's existing rules before replacement. This package grants access only to the documented collections and paths. Use `firestore.rules` for Firestore and `database.rules.json` for RTDB. First run `npm test`, use a team-owned development project to verify legitimate reads/writes and owner/reviewer separation, and obtain owner approval before publishing either ruleset. Publishing is an external operation.
-4. A named, authorized administrator provisions a real reviewer custom claim `moderator: true` with the Firebase Admin SDK in a trusted environment. Preserve any other claims, verify the account UID with the owner, then sign out and back in. The local grant script works only with the demo emulator. For coach fulfillment, an authorized maintainer must verify the real project, exact applicant UID and immutable approved application and its independent reviewer, whitelist the public listing fields, and grant only the coach claim through the Admin SDK. Serialize trusted claim changes and verify a refreshed token. Use a managed server identity where available. The provided CLI is confined to the emulator and cannot perform this live operation.
-5. The Firebase project owner invites named members using **Project settings → Users and permissions** or the corresponding Google Cloud IAM page. Start with read-only access for members who only inspect settings. Grant product-specific roles only when a task needs them. Limit IAM changes, production rules publication, custom-claim administration and secret handling to designated maintainers. Team members can work with the shared schema locally without project-admin access.
-6. Configure the real iOS client with `NEXUS_FIREBASE_PROJECT_ID` and `NEXUS_FIREBASE_WEB_API_KEY` together. Use the registered application’s client API key, never a server key. If required, set `NEXUS_FIREBASE_DATABASE_URL` to the exact HTTPS default-database URL from the console, such as `https://<project>-default-rtdb.<region>.firebasedatabase.app`. For local simulator development omit the live settings and select the emulator workspace. See the app setup guide for selecting the scheme. Sign in with test identities and run the same cross-account rehearsal on a test dataset. Document app version, project, rules revision and observed results. Never copy an admin JSON key into the app, the repository, a team ZIP or chat.
-7. If the owner enables Analytics, use the native app's consent and configuration flow. Confirm approved events in a test property with DebugView. Do not send email, UID, report text, chat content or voice-room membership as analytics parameters. Firebase Analytics has no Local Emulator Suite service; local rules tests cannot verify an Analytics event reached Google.
-
-[Firebase Emulator Suite](https://firebase.google.com/docs/emulator-suite/install_and_configure) · [Firebase project access](https://firebase.google.com/docs/projects/iam/roles) · [Custom claims](https://firebase.google.com/docs/auth/admin/custom-claims) · [Publishing rules](https://firebase.google.com/docs/rules/manage-deploy) · [Analytics for Apple platforms](https://firebase.google.com/docs/analytics/get-started?platform=ios)
-
-## Cloudinary storage and delivery
-
-The trusted-operator adapter in `media/upload-clip.mjs` signs and submits an MP4, verifies the returned asset ID, format, version and delivery type, and emits its versioned HTTPS CDN URL. The upload secret stays on the operator's machine. This version processes operator-approved media. It has no public upload endpoint.
-
-1. The account owner selects a team-owned Cloudinary environment and checks its current free allocation, permissions and plan. Only use media that the team owns or may publish. If team seats are unavailable within the budget, designate one uploader. Never share that person's password.
-2. Create a **signed** upload preset for video. Restrict formats to MP4 and enforce the agreed size limit in the provider preset where supported. Avoid incoming transformations that change the format or public ID. Keep inbound unsigned uploads disabled. The local adapter limits inputs to 8 MiB and rejects an unexpected container signature. Provider-side media validation and rights review are still required.
-3. On the designated trusted machine, copy `provider.env.example` to a local ignored file such as `.env.local`. Fill only the Cloudinary values. Keep the API secret and API key outside the iOS target. The public cloud name can be configured in the app for optional playback.
-4. After approval for an actual upload, run the command below from `backend`. The staged catalog includes `val-retake`, `apex-ring`, `rl-backboard` and `ow-peel`. For new material, coordinate a stable catalog ID with the feed owner. Overwrite is disabled; check the existing asset before changing a published catalog entry.
+Run `npm start` and wait for Auth, Firestore, RTDB, the room, moderation and coach workers and the media gateway. Keep them running. In a second Terminal, start in this folder and run the following. Use a disposable session. The test suite creates fictional accounts and records.
 
 ```sh
-node --env-file=.env.local media/upload-clip.mjs val-retake ../NEXUS/Features/Discovery/Media/val-retake.mp4
+export FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099
+export FIRESTORE_EMULATOR_HOST=127.0.0.1:8080
+export FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000
+export GCLOUD_PROJECT=demo-nexus
+npm run test:media
+NEXUS_LOCAL_GATEWAY_TEST=1 npm run test:operators
+node tools/test-practice-session.mjs
+cd ..
+NEXUS_TEST_EMULATORS=1 NEXUS_TEST_MEDIA=1 swift test --no-parallel
+python3 -B tools/verify_firebase_workspace.py --booking
+python3 -B tools/verify_firebase_workspace.py --messages
+python3 -B tools/verify_lounge_stream.py
 ```
 
-5. Verify that the printed public ID is `nexus/sprint2/val-retake`; compare the provider version and play the delivered file on a simulator or device. Retain the receipt and observed result privately. The standard public delivery path is `https://res.cloudinary.com/<cloud-name>/video/upload/nexus/sprint2/val-retake.mp4`. For reproducible evidence, use the returned versioned URL.
+The private plan test needs a dedicated fixture supplied by the separate practice command. The general Swift run can skip that case. For synthetic two-client audio, return to `backend`, set `NEXUS_TEST_BROWSER` to the installed Chromium-compatible browser executable and run `node tools/test-lounge-voice.mjs --exercise-teardown` and `node tools/test-lounge-voice.mjs --squad`. These tests include moderation in the emulator. Never point them at real accounts. Browser tones cannot measure iPhone microphone permissions, hardware routing or acoustics.
 
-`npm run test:media` exercises multipart signing, expected provider metadata, HTTPS output, validation and upstream failure using a substitute in-memory transport. No hosted account, upload, CDN playback or quota was exercised by those tests.
+Stop your own server with Control-C. If startup fails, check ports 9099, 8080, 9000, 8787, 4400, 4500 and 9150. The classroom helper verifies an anonymous protected read is denied before seeding. Do not relax rules to get past startup. If data stops refreshing, reconnect the clients and recheck the workers. The classroom's local data and local media are disposable.
 
-[Cloudinary upload signatures](https://cloudinary.com/documentation/authentication_signatures) · [Upload presets](https://cloudinary.com/documentation/upload_presets) · [Cloudinary plan information](https://cloudinary.com/pricing)
+## Boundaries
+
+| Component | Contract |
+| --- | --- |
+| [Firestore](firestore.rules) and [indexes](firestore.indexes.json) | Owner access, private receipts, separate moderator context, approval barriers, versioned decisions, published offers and atomic quarter-hour reservation locks. |
+| [Realtime Database](database.rules.json) | Restricts membership, room actions, signalling and presence to eligible identities. A room member can be outside a call. |
+| Squad sync | In [the emulator worker](tools/sync-squad-lounges.mjs), only seated players receive a short access grant. The hosted implementation uses server read times and conditional writes. If renewal stops, grants expire after 15 seconds. |
+| Moderation and coaches | [Local enforcement](tools/process-account-bans.mjs) and [coach fulfilment](tools/coach-fulfillment-worker.mjs) run within the emulator boundary. An independent moderator decision precedes a coach role. A local demo role never changes a Firebase token. |
+| [Media](media/highlight-gateway.mjs) | Local bytes under ignored runtime storage. The owner can upload an MP4 up to 8 MiB for a draft. Each read requires a current Firebase decision. Withdrawal revokes access and does not certify physical provider deletion. |
+
+See [SCHEMA.md](SCHEMA.md) for fields and access patterns. The lockfile pins Firebase CLI 15.39.0. Keep all service credentials, cache files, test account material, signed links and diagnostic logs private.
+
+## Hosted operation
+
+The private operator and the app have separate responsibilities. There is no deployment step in the classroom setup. Keep the team's existing approved project, rules, indexes and worker permissions unchanged. A successful local test cannot demonstrate cloud connectivity.
+
+1. The owner supplies a private `Hosted.xcconfig` outside the project. Use an owner-only directory and file with modes 700 and 600. Generate the base overlay from an approved Apple configuration using `python3 -B scripts/configure_hosted_simulator.py --plist "$HOME/NEXUS-Private/GoogleService-Info.plist" --output "$HOME/NEXUS-Private/Hosted.xcconfig"` from the project root only if a new file is needed. The overlay must match the approved project and bundle. The plist stays outside the source. The original overlay must keep the media and Cloudinary fields blank. The default endpoint is the project’s highlightMedia function. A default URL does not establish that a service is deployed.
+2. From the project root run `python3 -B classroom.py check-config "$HOME/NEXUS-Private/Hosted.xcconfig"` to validate inputs locally. Only with the operator ready, use `python3 -B classroom.py hosted "$HOME/NEXUS-Private/Hosted.xcconfig"` on the Mac for the separate hosted build. Keep that build and its logs private. Do not enable Analytics or bundle the client plist during this rehearsal. Email links, real delivery and role changes require separate authorization and testing.
+3. The operator keeps the approved policy and existing short-lived sign-in on the trusted machine. [Squad membership](hosted/HostedSquads/worker.mjs), [coach approval](hosted/HostedCoach/worker.mjs) and [achievements](hosted/HostedBooking/progress.mjs) use different checks. This distribution supplies an inert [policy](hosted/policy.mjs) with no hosted target or account allowlist. It cannot start a live worker. Keep privilege-granting tools on the trusted host. The local server must never be exposed on a classroom network.
+4. The [private media gateway](hosted/Gateway.mjs) validates Firebase tokens and reads Firestore under the caller's identity. The operator uses a restricted signed Cloudinary preset, authenticated MP4 delivery, a dedicated folder and overwrite protection. Keys, provider signatures and media URLs stay server-side. The Mac must reach the trusted gateway over validated HTTPS. If the classroom blocks peer traffic, use the same-Mac emulator rehearsal and label it accurately. Never disable certificate validation.
+5. The operator must check capacity, service readiness, actual approval, playback and denial on a fresh authorized client separately. No live accounts, API secrets, client settings or operator policy values are distributed.
+
+### Separate classroom HTTPS gateway
+
+For a team-authorized private gateway trial, use the supplied companion **instead of** editing the base overlay. Start at the project root. The first command performs local validation only. The second builds a dedicated hosted app using a temporary overlay. It changes only the media origin to the team's fixed `https://nexus-media.test:9443` endpoint. It does not start a server or authorize uploads.
+
+```sh
+python3 -B Build-Media.py
+python3 -B Build-Media.py --build
+```
+
+The operator must start the private listener on an approved network and allow only the testing Mac. Confirm name resolution from each simulator. Obtain the session's public certificate from the operator, compare its complete SHA-256 independently and use only dedicated disposable simulators. With lab permission, set `UDID` to one of their identifiers and repeat for the second. Never change trust on the host Mac.
+
+```sh
+xcrun simctl list devices booted
+CERT="$HOME/NEXUS-Private/Simulator.cer"
+shasum -a 256 "$CERT"
+# Stop here until the operator confirms the fingerprint.
+xcrun simctl keychain "$UDID" add-root-cert "$CERT"
+```
+
+Use the app revealed by the companion on both devices. A new listener certificate or IP address requires fresh verification. Check the hosted label and separate account identities. If name resolution, TLS or peer traffic fails, stop this path and rehearse with local emulators. Retire the temporary simulators after the trial. A prior withdrawn clip cannot be used to prove playback.
+
+Primary references include [Firebase emulators](https://firebase.google.com/docs/emulator-suite/install_and_configure), [custom claims](https://firebase.google.com/docs/auth/admin/custom-claims), [Firestore rules](https://firebase.google.com/docs/firestore/security/rules-fields) and [Cloudinary authentication signatures](https://cloudinary.com/documentation/authentication_signatures).
+

@@ -79,6 +79,7 @@ struct LocalHighlightDiscussion {
             throw SocialError.unknownHighlight
         }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        try SharingSafety.check(body)
         guard (1...500).contains(body.count) else { throw SocialError.commentLength }
         let store = try storage()
         var records = try store.load()

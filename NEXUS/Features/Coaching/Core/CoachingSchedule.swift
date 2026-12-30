@@ -27,6 +27,7 @@ nonisolated struct CoachingSchedule: Codable, Equatable {
 
     mutating func refresh(now: Date) {
         for index in bookings.indices where bookings[index].status == .requested && bookings[index].start <= now {
+            bookings[index].proposal = nil
             bookings[index].status = .expired
             bookings[index].updated = bookings[index].start
         }
@@ -87,6 +88,16 @@ nonisolated struct CoachingSchedule: Codable, Equatable {
                   booking.status != .expired || booking.updated == booking.start,
                   booking.status != .requested || booking.updated < booking.start
             else { throw CoachingIssue.invalidArchive }
+            guard (booking.status == .declined) == (booking.declineReason != nil),
+                  booking.declineReason.map(CoachingProposal.readable) ?? true else { throw CoachingIssue.invalidArchive }
+            if let offer = booking.proposal {
+                guard booking.status == .requested || booking.status == .confirmed,
+                      booking.coachID == CoachingListing.studioID, CoachingProposal.readable(offer.reason),
+                      let target = slots[offer.slotID], target.coachID == booking.coachID,
+                      CoachingBooking.durations.contains(offer.minutes), onQuarterHour(offer.start),
+                      offer.start >= target.start, offer.end <= target.end,
+                      offer.start != booking.start || offer.minutes != booking.minutes else { throw CoachingIssue.invalidArchive }
+            }
             if let plan = booking.practicePlan {
                 guard UUID(uuidString: plan.id)?.uuidString == plan.id,
                       (try? plan.normalized()) == plan else {

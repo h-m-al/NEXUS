@@ -38,20 +38,106 @@ struct CoachingHubView: View {
     }
 }
 
+/// Both directories share the same ranking-independent display. Only server-published
+/// profiles carry the verification mark. No synthetic reviews or portrait stand-ins.
+struct StudioCoachCard: View {
+    let name: String
+    let game: String
+    let specialty: String
+    let context: String
+    let hourlyFils: Int?
+    let opening: String
+    var featured = false
+    var verified = false
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        VStack(alignment: .leading, spacing: featured ? 14 : 9) {
+            layout {
+                if featured {
+                    Text(String(name.prefix(1)).uppercased()).font(.title2.bold())
+                        .foregroundStyle(NexusTheme.accent)
+                        .frame(width: 56, height: 56)
+                        .background(NexusTheme.accent.opacity(0.13), in: Circle())
+                        .overlay { Circle().strokeBorder(NexusTheme.accent.opacity(0.4), lineWidth: 1) }
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(game, systemImage: "gamecontroller.fill")
+                        .font(.caption.bold()).foregroundStyle(NexusTheme.accent)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(name).font(featured ? .title2.bold() : .headline)
+                        if verified {
+                            Image(systemName: "checkmark.seal.fill").foregroundStyle(NexusTheme.accent)
+                                .accessibilityLabel("Verified coach")
+                        }
+                    }
+                }
+            }
+            if !specialty.isEmpty { Text(specialty).font(featured ? .headline : .body) }
+            if !context.isEmpty { Text(context).font(.subheadline).foregroundStyle(NexusTheme.secondary) }
+            if featured { Divider() }
+            if let hourlyFils {
+                Text(CoachingListing.amount(hourlyFils) + " / hour").font(.headline.monospacedDigit())
+                Label(opening, systemImage: "calendar").font(.subheadline)
+                    .foregroundStyle(NexusTheme.secondary)
+            } else {
+                Label("Rate unavailable · Booking paused", systemImage: "pause.circle")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(NexusTheme.secondary)
+            }
+        }
+        .padding(.vertical, featured ? 10 : 5)
+        .foregroundStyle(NexusTheme.text).multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .contentShape(.rect).accessibilityElement(children: .combine)
+    }
+
+    static func next(_ start: Date, minutes: Int, in zone: TimeZone) -> String {
+        var style = Date.FormatStyle.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()
+        style.timeZone = zone
+        let offset = zone.secondsFromGMT(for: start)
+        let total = abs(offset) / 60
+        let suffix = total % 60 == 0 ? "" : String(format: ":%02d", total % 60)
+        let label = "GMT" + (offset < 0 ? "−" : "+") + String(total / 60) + suffix
+        return "Next · \(start.formatted(style)) · \(minutes) min · \(label)"
+    }
+}
+
+struct StudioPrice: View {
+    let hourly: Int
+    let minutes: Int
+    let total: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            StudioPair { Text("Hourly rate") } second: { Text(CoachingListing.amount(hourly)) }
+                .font(.subheadline).foregroundStyle(NexusTheme.secondary)
+            StudioPair { Text("\(minutes) min total") } second: { Text(CoachingListing.amount(total)) }
+                .font(.headline).foregroundStyle(NexusTheme.text)
+            Text("No payment is taken.").font(.footnote).foregroundStyle(NexusTheme.secondary)
+        }
+        .monospacedDigit().padding(.vertical, 4)
+    }
+}
+
 private struct CoachMarket: View {
     let studio: CoachingStudio
     let preferences: NexusPreferences
     let approved: [String: String]
     @State private var search = ""
     @State private var game: String?
+    @Environment(\.timeZone) private var zone
 
     var body: some View {
         let results = studio.search(search, game: game, preferences: preferences, approved: approved)
         List {
             Section {
                 NavigationLink { CoachingCalendar(studio: studio) } label: {
-                    Label("My sessions", systemImage: "calendar")
-                }
+                    Label("My sessions", systemImage: "calendar").frame(minHeight: 44)
+                }.accessibilityIdentifier("coach.sessions")
                 Picker("Game", selection: $game) {
                     Text("All games").tag(nil as String?)
                     ForEach(Set(CoachingListing.directory(approvedCoaches: approved).map(\.game)).sorted(), id: \.self) {
@@ -71,19 +157,17 @@ private struct CoachMarket: View {
                     NavigationLink {
                         CoachListingDetail(studio: studio, listing: result.listing, reasons: result.match.reasons)
                     } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(result.listing.game.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(NexusTheme.accent)
-                            Text(result.listing.name).font(.title3.weight(.semibold))
-                            Text(result.listing.specialty).foregroundStyle(.secondary)
-                            if let rate = result.listing.hourlyFils {
-                                Text(CoachingListing.amount(rate) + " / hour").font(.subheadline.monospacedDigit()).foregroundStyle(NexusTheme.gold)
-                            }
-                            if !result.match.reasons.isEmpty {
-                                Text(result.match.reasons.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.vertical, 5)
+                        let listing = result.listing
+                        let next = studio.starts(for: listing.id, minutes: 30).first
+                        StudioCoachCard(name: listing.name, game: listing.game, specialty: listing.specialty,
+                            context: [listing.language, listing.rank, listing.style].compactMap { $0 }.joined(separator: " · "),
+                            hourlyFils: listing.hourlyFils,
+                            opening: next.map { StudioCoachCard.next($0.date, minutes: 30, in: zone) } ?? "No upcoming openings",
+                            featured: result.id == results.first?.id)
                     }
+                    .accessibilityIdentifier("coach.profile." + result.id)
+                    .accessibilityHint("View experience, session prices and openings")
+                    .listRowBackground(NexusTheme.surface)
                 }
             } header: { Text("Coach directory") } footer: {
                 Text("Local demo listings. Prices are examples in Bahraini dinars. Booking never collects payment.")
@@ -99,32 +183,38 @@ private struct CoachListingDetail: View {
     let studio: CoachingStudio
     let listing: CoachingListing
     let reasons: [String]
+    @Environment(\.timeZone) private var zone
 
     var body: some View {
         List {
             Section {
-                Label(listing.reviewedApplication ? "Locally reviewed application" : "Verified demo listing", systemImage: "checkmark.seal")
-                    .foregroundStyle(NexusTheme.accent)
-                Text(listing.specialty).font(.title2.weight(.semibold))
-                Text(listing.experience)
+                StudioHeading(symbol: "gamecontroller.fill", eyebrow: listing.game + " · Local demo",
+                              title: listing.specialty, detail: listing.experience)
+                if listing.reviewedApplication {
+                    Label("Reviewed on this device", systemImage: "doc.text.magnifyingglass")
+                        .font(.subheadline).foregroundStyle(NexusTheme.secondary)
+                }
             }
             Section("Profile") {
                 LabeledContent("Game", value: listing.game)
                 if let language = listing.language { LabeledContent("Language", value: language) }
                 if let rank = listing.rank { LabeledContent("Player level", value: rank) }
-                if let rating = listing.sampleRating { LabeledContent("Rating", value: rating) }
                 if let price = listing.hourlyFils { LabeledContent("Hourly rate", value: CoachingListing.amount(price)) }
                 if !reasons.isEmpty { LabeledContent("Matched preferences", value: reasons.joined(separator: ", ")) }
             }
             Section("Availability") {
-                if let next = studio.starts(for: listing.id, minutes: 30).first {
-                    LabeledContent("Next opening", value: next.date.formatted(date: .abbreviated, time: .shortened))
+                if listing.hourlyFils == nil {
+                    Label("Rate unavailable. Booking opens when this coach publishes a price.", systemImage: "pause.circle")
+                } else if let next = studio.starts(for: listing.id, minutes: 30).first {
+                    Label(StudioCoachCard.next(next.date, minutes: 30, in: zone), systemImage: "calendar").font(.headline)
                     Text(listing.automaticConfirmation ? "Bookings on this sample schedule confirm instantly on this device." : "A booking request reserves your time. The Coach demo reviews requests on this device.")
                     NavigationLink {
                         BookingEditor(studio: studio, listing: listing, original: nil)
                     } label: { Label("Choose a session", systemImage: "calendar.badge.plus") }
+                    .buttonStyle(StudioAction()).accessibilityIdentifier("coach.choose")
                 } else {
-                    Text("No bookable times are currently available.").foregroundStyle(.secondary)
+                    Text("No bookable times are currently available.").foregroundStyle(NexusTheme.secondary)
+                    Button("Refresh openings") { studio.reload() }
                 }
             }
         }
@@ -138,12 +228,17 @@ struct CoachingSessionRow: View {
     let coachMode: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
+            if session.proposal != nil {
+                Label(coachMode ? "Waiting for player" : "New time proposed", systemImage: "calendar.badge.clock")
+                    .font(.subheadline.bold()).foregroundStyle(NexusTheme.accent)
+            }
+            Text(session.focus).font(.headline)
             Text(coachMode ? session.playerName : (CoachingListing.fixtures.first { $0.id == session.coachID }?.name ?? "Coach"))
-                .font(.headline)
+                .font(.subheadline).foregroundStyle(NexusTheme.secondary)
             Text(session.start, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
                 .font(.subheadline)
-            Text("\(session.minutes) min · \(session.statusText(at: Date()))").font(.caption).foregroundStyle(.secondary)
+            Text("\(session.minutes) min · \(session.statusText(at: Date()))").font(.caption).foregroundStyle(NexusTheme.secondary)
         }
         .padding(.vertical, 3)
     }
@@ -151,6 +246,6 @@ struct CoachingSessionRow: View {
 
 extension View {
     func coachingList() -> some View {
-        self.scrollContentBackground(.hidden).background(NexusTheme.background)
+        self.nexusReadingColumn().scrollDismissesKeyboard(.interactively)
     }
 }

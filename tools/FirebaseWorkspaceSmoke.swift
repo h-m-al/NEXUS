@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Real client exercise for the three loopback Firebase emulators. Secrets are ephemeral test fixtures.
 @main
@@ -68,5 +71,68 @@ struct FirebaseWorkspaceSmoke {
         let left = try await observer.membership(room: room)
         guard left.count == 0 else { throw CaseServiceIssue.invalidResponse }
         print("PASS Realtime Database join, cross-account read and leave")
+        let targetLounge = FirebaseLoungeService(account: outsider)
+        guard let target = outsider.identity?.userID else { throw IdentityIssue.signInAgain }
+        try await targetLounge.setJoined(true, room: room)
+        guard try await targetLounge.membership(room: room).joined else { throw CaseServiceIssue.invalidResponse }
+        try await targetLounge.setJoined(false, room: room)
+        print("PASS reported player could join and leave before the report")
+        let complaint = UUID()
+        try await memberAPI.submitReport(id: complaint, subject: room, reason: "Lounge abuse",
+                                         evidence: "Disposable player report.", reportedUID: target)
+        let pending = try await reviewAPI.reviewQueue(.reports, status: .pending)
+        guard let item = pending.records.first(where: { $0.id == complaint.uuidString }),
+              item.reportedUID == target, item.owner == user.userID,
+              item.decisions(for: mod.userID).contains("suspended") else { throw CaseServiceIssue.invalidResponse }
+        try await reviewAPI.review(item, decision: "suspended", note: "Suspend the reported player from lounges.")
+        let receipt = try await memberAPI.record(.reports, id: complaint.uuidString)
+        guard receipt.status == "suspended", receipt.reviewerUID == mod.userID, receipt.reportedUID == target,
+              let end = receipt.suspensionEndsAt, receipt.reviewedAt != nil else { throw CaseServiceIssue.invalidResponse }
+        print("PASS report from a separate player reached the moderator queue and the receipt recorded the seven-day suspension")
+        do {
+            try await targetLounge.setJoined(true, room: room)
+            throw CaseServiceIssue.invalidResponse
+        } catch let suspension as LoungeSuspension {
+            guard abs(suspension.endsAt.timeIntervalSince(end)) < 0.002 else { throw CaseServiceIssue.invalidResponse }
+        }
+        try await lounge.setJoined(true, room: room)
+        let after = try await targetLounge.membership(room: room)
+        guard after.count == 1, !after.joined else { throw CaseServiceIssue.invalidResponse }
+        print("PASS the same reported player was denied on rejoin with the recorded expiry, while the reporter could join")
+        try await checkInterruptedReview(reporter: memberAPI, reviewer: reviewAPI, targetAccount: outsider,
+                                         email: reviewerMail, password: password)
+    }
+
+    @MainActor static func checkInterruptedReview(reporter: FirebaseCaseService, reviewer: FirebaseCaseService,
+                                                   targetAccount: FirebaseIdentityService, email: String, password: String) async throws {
+        guard let target = targetAccount.identity?.userID else { throw IdentityIssue.signInAgain }
+        // Drop only the RTDB reply after the emulator has accepted the write.
+        let interruptedAccount = FirebaseIdentityService(configuration: .emulator) { request in
+            guard request.url?.host == "127.0.0.1" else { throw CaseServiceIssue.invalidResponse }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw CaseServiceIssue.invalidResponse }
+            if request.httpMethod == "PUT", request.url?.port == 9000, http.statusCode == 200 {
+                throw URLError(.networkConnectionLost)
+            }
+            return (data, http.statusCode)
+        }
+        _ = try await interruptedAccount.signIn(email: email, password: password)
+        let id = UUID()
+        try await reporter.submitReport(id: id, subject: "practice", reason: "Abuse", evidence: "Retry fixture", reportedUID: target)
+        let interrupted = FirebaseCaseService(account: interruptedAccount)
+        let item = try await interrupted.record(.reports, id: id.uuidString)
+        do {
+            try await interrupted.review(item, decision: "suspended", note: "Original decision")
+            throw CaseServiceIssue.invalidResponse
+        } catch IdentityIssue.unavailable {}
+        let open = try await reviewer.record(.reports, id: id.uuidString)
+        guard open.status == "pending", let deadline = open.suspensionEndsAt else { throw CaseServiceIssue.invalidResponse }
+        try await reviewer.review(open, decision: "suspended", note: "Original decision")
+        let saved = try await reporter.record(.reports, id: id.uuidString)
+        guard saved.status == "suspended", saved.suspensionEndsAt == deadline,
+              saved.reviewNote == "Original decision",
+              let enforced = try await targetAccount.activeLoungeSuspensionEnd(for: target),
+              abs(enforced.timeIntervalSince(deadline)) < 0.002 else { throw CaseServiceIssue.invalidResponse }
+        print("PASS after an interrupted write the review stayed pending and retry completed it with the original deadline")
     }
 }

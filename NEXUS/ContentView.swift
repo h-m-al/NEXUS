@@ -6,19 +6,36 @@ import SwiftUI
 struct ContentView: View {
     let services: NexusServices
 
+    private static let entry = WorkspaceLaunch.current()
+
     var body: some View {
-        if let role = services.session.role {
-            DemoWorkspace(role: role, services: services)
-                .id(role)
-        } else {
-            SprintAccessView(model: services.session)
+        switch Self.entry {
+        case .coursework:
+            if let role = services.session.role {
+                DemoWorkspace(role: role, services: services)
+                    .id(role)
+            } else {
+                SprintAccessView(model: services.session)
+            }
+        case .hosted(let configuration):
+            // A restored local persona is never a connected account.
+            FirebaseWorkspaceView(configuration: configuration, demoSession: nil)
+        case .unavailable:
+            ContentUnavailableView {
+                Label("Account setup unavailable", systemImage: "lock.shield")
+            } description: {
+                Text("The connection settings don’t match this build. Ask the team for the configured version.")
+            }
+            .background(NexusTheme.background)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("launch.configurationUnavailable")
         }
     }
 }
 
 private enum WorkspaceTab: Hashable { case feed, play, coaching, inbox, profile, reports, verify }
 private enum ProfileDestination: String, Identifiable {
-    case saved, progress, settings
+    case saved, progress, myReports, settings, demoRole
     var id: Self { self }
 }
 
@@ -31,7 +48,14 @@ private struct DemoWorkspace: View {
     @State private var community: CommunityViewModel
     @State private var settings: DeviceSettingsModel
     @State private var selectedTab: WorkspaceTab
+    @State private var playRoute = UUID()
     @State private var profileDestination: ProfileDestination?
+    @State private var pendingRole: DemoRole?
+    @State private var pendingGame: CommunityGame?
+    // Both ways into Saved belong to this role. Closing a profile sheet for
+    // the trip to Play must not destroy the user's clip or playback time.
+    @State private var savedAnchor: String?
+    @State private var reelPositions = ReelPositions()
     @State private var inboxPeer: String?
     @State private var inboxRequest = UUID()
     @State private var affinity: [String] = []
@@ -49,15 +73,15 @@ private struct DemoWorkspace: View {
         _selectedTab = State(initialValue: role == .admin ? .reports : role == .coach ? .coaching : .feed)
     }
 
+    private var personalReports: PersonalReports {
+        PersonalReports(intake: services.intake, owner: role.rawValue)
+    }
+
     private var preferences: NexusPreferences {
         let base = community.preferences
         return NexusPreferences(enabled: settings.values.personalized && !settings.unavailable && community.hasLoaded && community.loadError == nil,
                                 games: base.games, rank: base.rank, language: base.language, style: base.style,
                                 affinityGames: affinity)
-    }
-
-    private var scheme: ColorScheme? {
-        switch settings.values.appearance { case .system: nil; case .light: .light; case .dark: .dark }
     }
 
     var body: some View {
@@ -73,18 +97,11 @@ private struct DemoWorkspace: View {
                 Tab("Reels", systemImage: "play.rectangle.on.rectangle", value: WorkspaceTab.feed) {
                     NavigationStack { highlights(saved: false) }
                 }
-                Tab("Play", systemImage: "person.3", value: WorkspaceTab.play) {
+                Tab("Play", systemImage: "person.3.fill", value: WorkspaceTab.play) {
                     NavigationStack {
                         LobbyListView(model: community, preferences: preferences, isDiscoverable: { $0 == discoverablePeer },
-                                      startMuted: settings.values.joinMuted, openConversation: openConversation)
-                            .toolbar {
-                                ToolbarItem(placement: .topBarTrailing) {
-                                    NavigationLink {
-                                        LoungeListView(model: community, preferences: preferences, startMuted: settings.values.joinMuted)
-                                    } label: { Label("Voice lounges", systemImage: "waveform") }
-                                }
-                            }
-                    }
+                                      openConversation: openConversation)
+                    }.id(playRoute)
                 }
                 Tab(role == .coach ? "Studio" : "Coaches", systemImage: "calendar", value: WorkspaceTab.coaching) {
                     NavigationStack {
@@ -92,7 +109,8 @@ private struct DemoWorkspace: View {
                             .safeAreaInset(edge: .bottom) {
                                 if directoryFailed && role == .player {
                                     Button("Verified directory unavailable · Retry", action: refreshDirectory)
-                                        .padding(8).background(.regularMaterial)
+                                        .padding(.horizontal, 16).frame(minHeight: 48)
+                                    .background(NexusTheme.raised, in: Capsule())
                                 }
                             }
                             .onAppear(perform: refreshDirectory)
@@ -101,16 +119,21 @@ private struct DemoWorkspace: View {
                 Tab("Inbox", systemImage: "bubble.left.and.bubble.right", value: WorkspaceTab.inbox) {
                     NavigationStack {
                         InboxView(personaID: role.rawValue, initialPeer: inboxPeer,
-                                  acceptsMessages: settings.canReceive, onReport: services.intake.submit)
+                                  acceptsMessages: settings.canReceive, onReport: personalReports.submit)
                     }.id(inboxRequest)
                 }.badge(!settings.unavailable && settings.values.unreadBadge ? unread : 0)
             }
             Tab("Profile", systemImage: "person.crop.circle", value: WorkspaceTab.profile) {
                 NavigationStack {
-                    ProfileView(model: community, openSaved: role == .admin ? nil : { profileDestination = .saved },
+                    ProfileView(model: community, role: role, openSaved: role == .admin ? nil : { profileDestination = .saved },
                                 openAchievements: role == .coach ? { profileDestination = .progress } : nil,
+                                openReports: role == .admin ? nil : { profileDestination = .myReports },
                                 openSettings: { profileDestination = .settings })
                         .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button("Switch role") { profileDestination = .demoRole }
+                                    .accessibilityIdentifier("demo.switchRole")
+                            }
                             if community.loadError != nil {
                                 ToolbarItem(placement: .topBarTrailing) {
                                     Button("Settings", systemImage: "gearshape") { profileDestination = .settings }
@@ -120,22 +143,50 @@ private struct DemoWorkspace: View {
                 }
             }
         }
-        .sheet(item: $profileDestination) { destination in
+        .modifier(LocalVoiceDock(model: community))
+        .studioSheet(item: $profileDestination, onDismiss: {
+            // Consume exactly once, after the sheet has finished dismissing.
+            let game = pendingGame
+            pendingGame = nil
+            if let next = pendingRole {
+                pendingRole = nil
+                services.switchDemoRole(to: next)
+            } else if let game {
+                openSquads(game)
+            }
+        }) { destination in
             NavigationStack {
                 Group {
                     switch destination {
                     case .saved: highlights(saved: true)
                     case .progress: CoachingProgressView(personaID: role.rawValue)
+                    case .myReports: PersonalReportsView(history: personalReports)
                     case .settings: NexusSettingsView(model: settings, signOut: services.endSession)
+                    case .demoRole:
+                        ScrollView {
+                            DemoRoleChoices(selection: role) { next in
+                                pendingRole = next
+                                profileDestination = nil
+                            }
+                            .padding()
+                            .frame(maxWidth: 560)
+                            .frame(maxWidth: .infinity)
+                        }
+                        .background(NexusTheme.background)
+                        .navigationTitle("Switch demo role")
+                        .navigationBarTitleDisplayMode(.inline)
                     }
                 }
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Done") { profileDestination = nil } }
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { profileDestination = nil }
+                            .accessibilityIdentifier("demo.profile.done")
+                    }
                 }
-            }.preferredColorScheme(scheme)
+            }
         }
-        .preferredColorScheme(scheme)
         .tint(NexusTheme.accent)
+        .environment(\.nexusQuietMotion, systemReduceMotion || settings.values.reduceEffects)
         .transaction { if systemReduceMotion || settings.values.reduceEffects { $0.animation = nil; $0.disablesAnimations = true } }
         .onAppear(perform: refresh)
         .onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
@@ -149,7 +200,21 @@ private struct DemoWorkspace: View {
 
     private func highlights(saved: Bool) -> some View {
         FeedView(personaID: role.rawValue, favouriteGames: community.favouriteGameNames, preferences: preferences,
-                 initiallySaved: saved, defaultMuted: settings.values.muteVideo, onReport: services.intake.submit)
+                 initiallySaved: saved, defaultMuted: settings.values.muteVideo, onReport: personalReports.submit,
+                 findTeam: saved ? handOffSavedGame : openSquads,
+                 savedAnchor: $savedAnchor, positions: reelPositions)
+    }
+
+    private func handOffSavedGame(_ game: CommunityGame) {
+        guard profileDestination == .saved, pendingGame == nil else { return }
+        pendingGame = game
+        profileDestination = nil
+    }
+
+    private func openSquads(_ game: CommunityGame) {
+        community.filters = LobbyFilters(game: game)
+        playRoute = UUID()
+        selectedTab = .play
     }
 
     private func openConversation(_ peer: String) {

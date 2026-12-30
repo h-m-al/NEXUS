@@ -24,6 +24,8 @@ struct ReviewIntegrityTests {
         #expect(model.visibleReports.isEmpty)
         #expect(model.resetSampleData())
         #expect(model.category == .all)
+        #expect(model.filter == .all && model.visibleReports.count == 5)
+        model.filter = .pending
         #expect(model.visibleReports.count == 4)
         model.category = .users
         #expect(model.visibleReports.map(\.id) == ["NXR-1044"])
@@ -38,7 +40,7 @@ struct ReviewIntegrityTests {
         let model = ModerationViewModel(repository: repo, now: { Date(timeIntervalSince1970: 1) })
         model.loadIfNeeded()
         let before = try Data(contentsOf: url)
-        #expect(!model.warnPlayer(withID: "NXR-1042"))
+        #expect(!model.warnPlayer(withID: "NXR-1042", reason: "Evidence assessed in the test fixture"))
         #expect(model.report(withID: "NXR-1042")?.status == .pending)
         #expect(try Data(contentsOf: url) == before)
     }

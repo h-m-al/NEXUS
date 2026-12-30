@@ -17,12 +17,18 @@
 	<false/>
 	<key>GOOGLE_ANALYTICS_DEFAULT_ALLOW_AD_PERSONALIZATION_SIGNALS</key>
 	<false/>
+	<key>NexusAllowLocalEmulators</key>
+	<string>$(NEXUS_ALLOW_LOCAL_EMULATORS)</string>
 	<key>NexusFirebaseProjectID</key>
 	<string>$(NEXUS_FIREBASE_PROJECT_ID)</string>
 	<key>NexusFirebaseWebAPIKey</key>
 	<string>$(NEXUS_FIREBASE_WEB_API_KEY)</string>
+	<key>NexusHighlightMediaURL</key>
+	<string>$(NEXUS_HIGHLIGHT_MEDIA_URL)</string>
 	<key>NexusCloudinaryCloud</key>
 	<string>$(NEXUS_CLOUDINARY_CLOUD)</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Connect directly to another lounge member on your Wi-Fi for two-way voice.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

@@ -1,0 +1,2 @@
+# Preserve the exact verified bytes when checking out on Windows and macOS.
+* -text

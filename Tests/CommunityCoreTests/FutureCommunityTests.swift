@@ -39,6 +39,40 @@ struct FutureCommunityTests {
         CommunityViewModel(personaID: persona, repository: LocalCommunityRepository(personaID: persona, directory: directory))
     }
 
+    @Test func practiceCommonsHasOnePreviewAndReopensMutedWithoutRetainingSeats() throws {
+        try inDirectory { directory in
+            let service = LocalLoungeService()
+            let player = model("player", in: directory)
+            let coach = model("coach", in: directory)
+            let admin = model("admin", in: directory)
+            #expect(admin.availableRooms(using: admin.preferences).isEmpty)
+            for person in [player, coach, model("player", in: directory)] {
+                let previews = person.availableRooms(using: person.preferences).filter { $0.id == "commons" }
+                #expect(previews.count == 1)
+                let room = try #require(previews.first?.room)
+                #expect(room.title == "Practice commons" && room.access == .open)
+                let session = LoungeSession(persona: person.personaID, roomID: room.id,
+                                            service: service, state: person.readDirectory)
+                #expect(session.phase == .idle && session.seat == nil)
+                try session.join(muted: false)
+                let seat = try #require(session.seat)
+                #expect(seat.muted && !seat.deafened)
+                try session.join(muted: false)
+                #expect(session.seat?.id == seat.id && session.participants.count == 1)
+                session.setAudio(muted: false, deafened: true)
+                #expect(session.seat?.muted == true && session.seat?.deafened == true)
+                session.setAudio(muted: false, deafened: false)
+                #expect(session.seat?.muted == true && session.seat?.deafened == false)
+                session.leave()
+                #expect(session.seat == nil && service.attendees(for: seat).isEmpty)
+                try session.join(muted: false)
+                #expect(session.seat?.id != seat.id && session.seat?.muted == true)
+                session.interrupt()
+                #expect(session.phase == .interrupted && session.participants.isEmpty)
+            }
+        }
+    }
+
     @Test func lastSeatIsSharedAndUpdatesAfterLeave() throws {
         try inDirectory { dir in
             let player = model("player", in: dir)
@@ -357,6 +391,13 @@ struct FutureLoungeTests {
         let service = LocalLoungeService()
         let session = LoungeSession(persona: "player", roomID: roomID, service: service) { state }
         try session.join(muted: false)
+        #expect(session.seat?.muted == true)
+        session.setAudio(muted: false, deafened: false)
+        #expect(session.seat?.muted == false)
+        session.setAudio(muted: false, deafened: true)
+        #expect(session.seat?.muted == true && session.seat?.deafened == true)
+        session.setAudio(muted: false, deafened: false)
+        #expect(session.seat?.muted == true && session.seat?.deafened == false)
         session.setAudio(muted: false, deafened: true)
         #expect(session.participants.first?.muted == true)
         #expect(session.seat?.deafened == true)
@@ -385,4 +426,14 @@ struct FutureLoungeTests {
         #expect(throws: CommunityError.invalidArchive) { try repo.createRoom(privateRoom) }
         #expect(try repo.directoryState().voiceRooms == [privateRoom])
     }
+}
+
+@Test func localMicHelpReflectsCaptureAndOverridesStaleInput() {
+    #expect(LocalMicGuide.text().hasPrefix("Unmute"))
+    #expect(LocalMicGuide.text(active: true).hasPrefix("Checking"))
+    #expect(!LocalMicGuide.text(active: true).contains("Unmute"))
+    #expect(LocalMicGuide.text(unavailable: true).hasPrefix("Microphone off"))
+    #expect(LocalMicGuide.text(requesting: true).hasPrefix("Waiting"))
+    #expect(LocalMicGuide.text(deafened: true, active: true).hasPrefix("Deafened"))
+    #expect(LocalMicGuide.text(interrupted: true, deafened: true, active: true).contains("Reconnect muted"))
 }
