@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { before, test } from 'node:test'
+import { checkEnvironment, erase, list, read, user, write } from './client.mjs'
+
+const project = 'demo-nexus'
+const database = 'projects/' + project + '/databases/(default)'
+const commitURL = 'http://127.0.0.1:8080/v1/' + database + '/documents:commit'
+
+let playerA, playerB, outsider, coach
+before(async () => {
+  checkEnvironment()
+  ;[playerA, playerB, outsider, coach] = await Promise.all([user(), user(), user(), user()])
+})
+
+function futureQuarterHour(hoursAhead = 24) {
+  const nowSec = Math.floor(Date.now() / 1000)
+  return Math.ceil((nowSec + hoursAhead * 3600) / 900) * 900
+}
+
+function nextUtcMidnightBeforeQuarterHour() {
+  const day = 86400
+  const nextMidnight = (Math.floor(Date.now() / 1000 / day) + 2) * day
+  return nextMidnight - 900 // 23:45 UTC
+}
+
+function firestoreValue(value) {
+  if (typeof value === 'boolean') return { booleanValue: value }
+  if (typeof value === 'number') return { integerValue: String(value) }
+  return { stringValue: value }
+}
+
+function createOp(path, fields) {
+  return {
+    update: {
+      name: database + '/documents/' + path,
+      fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, firestoreValue(v)]))
+    },
+    currentDocument: { exists: false },
+    updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }]
+  }
+}
+
+async function commitBatch(actor, writes) {
+  const headers = { 'Content-Type': 'application/json' }
+  if (actor?.token) headers.Authorization = 'Bearer ' + actor.token
+  const response = await fetch(commitURL, {
+    method: 'POST',
+    headers,
+    redirect: 'error',
+    signal: AbortSignal.timeout(12000),
+    body: JSON.stringify({ writes })
+  })
+  return { status: response.status, body: await response.json() }
+}
+
+function reservationWrites({ requestID, coachUID, playerUID, slotID, startEpoch, minutes, focus, status = 'requested' }) {
+  const bookingOp = createOp('bookings/' + requestID, {
+    requestID, coachUID, playerUID, slotID, startEpoch, minutes, focus, status
+  })
+  const bucketCount = Math.max(2, Math.floor(minutes / 15))
+  const lockOps = []
+  for (let i = 0; i < bucketCount; i++) {
+    const bucketEpoch = startEpoch + i * 900
+    lockOps.push(createOp(`slotLocks/${coachUID}__${bucketEpoch}`, {
+      bookingID: requestID, coachUID, playerUID, startEpoch, bucketEpoch
+    }))
+  }
+  return [bookingOp, ...lockOps]
+}
+
+async function reserveIdempotent(actor, params) {
+  const res = await commitBatch(actor, reservationWrites(params))
+  if (res.status === 200) {
+    const saved = await read('bookings/' + params.requestID, actor)
+    assert.equal(saved.status, 200)
+    return { status: 200, replayed: false, booking: saved.body }
+  }
+  // Idempotent retry recovery: if the same requestID was already committed by this player with identical fields, return it.
+  if ([400, 403, 409, 412].includes(res.status)) {
+    const existing = await read('bookings/' + params.requestID, actor)
+    if (existing.status === 200) {
+      const f = existing.body.fields
+      const same = f.requestID?.stringValue === params.requestID
+        && f.playerUID?.stringValue === actor.uid
+        && f.coachUID?.stringValue === params.coachUID
+        && f.slotID?.stringValue === params.slotID
+        && Number(f.startEpoch?.integerValue) === params.startEpoch
+        && Number(f.minutes?.integerValue) === params.minutes
+        && f.focus?.stringValue === params.focus
+      if (same) return { status: 200, replayed: true, booking: existing.body }
+      return { status: 409, replayed: false, error: 'REQUEST_ID_MISMATCH' }
+    }
+  }
+  return { status: res.status, replayed: false, body: res.body }
+}
+
+test('first request persists an authenticated booking readable only by player and coach', async () => {
+  const requestID = randomUUID()
+  const startEpoch = futureQuarterHour(24)
+  const result = await reserveIdempotent(playerA, {
+    requestID, coachUID: coach.uid, playerUID: playerA.uid,
+    slotID: 'studio-initial-1', startEpoch, minutes: 45, focus: 'Post-plant retake timing'
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.replayed, false)
+  assert.equal(result.booking.fields.playerUID.stringValue, playerA.uid)
+  assert.equal(result.booking.fields.coachUID.stringValue, coach.uid)
+  assert.equal(Number(result.booking.fields.minutes.integerValue), 45)
+  assert.equal(result.booking.fields.status.stringValue, 'requested')
+  assert.ok(result.booking.fields.createdAt.timestampValue)
+
+  // Coach can read; third account and anonymous cannot read, list, modify or delete.
+  assert.equal((await read('bookings/' + requestID, coach)).status, 200)
+  assert.equal((await read('bookings/' + requestID, outsider)).status, 403)
+  assert.equal((await read('bookings/' + requestID)).status, 403)
+  assert.equal((await list('bookings', playerA)).status, 403)
+  assert.equal((await list('slotLocks', playerA)).status, 403)
+  assert.equal((await erase('bookings/' + requestID, outsider)).status, 403)
+  assert.equal((await erase('bookings/' + requestID, playerA)).status, 403)
+  assert.equal((await write('bookings/' + requestID, outsider, { status: 'cancelled' }, { mask: ['status'] })).status, 403)
+})
+
+test('client retry with the same request ID returns the original booking with no duplicate', async () => {
+  const requestID = randomUUID()
+  const params = {
+    requestID, coachUID: coach.uid, playerUID: playerA.uid,
+    slotID: 'studio-initial-2', startEpoch: futureQuarterHour(30), minutes: 30, focus: 'Crosshair placement'
+  }
+  const first = await reserveIdempotent(playerA, params)
+  const retry = await reserveIdempotent(playerA, params)
+  assert.equal(first.status, 200)
+  assert.equal(first.replayed, false)
+  assert.equal(retry.status, 200)
+  assert.equal(retry.replayed, true)
+  assert.equal(retry.booking.name, first.booking.name)
+  assert.equal(retry.booking.fields.createdAt.timestampValue, first.booking.fields.createdAt.timestampValue)
+
+  // Reusing the same requestID with altered parameters or by another player is rejected.
+  const altered = await reserveIdempotent(playerA, { ...params, focus: 'Different focus' })
+  assert.equal(altered.status, 409)
+  const hijacked = await reserveIdempotent(playerB, { ...params, playerUID: playerB.uid })
+  assert.notEqual(hijacked.status, 200)
+})
+
+test('concurrent requests for the same or overlapping slot leave strictly one winner and allow recovery', async () => {
+  const contestedStart = futureQuarterHour(40)
+  const reqA = randomUUID(), reqB = randomUUID()
+  const [resA, resB] = await Promise.all([
+    reserveIdempotent(playerA, {
+      requestID: reqA, coachUID: coach.uid, playerUID: playerA.uid,
+      slotID: 'studio-race', startEpoch: contestedStart, minutes: 60, focus: 'Player A race'
+    }),
+    reserveIdempotent(playerB, {
+      requestID: reqB, coachUID: coach.uid, playerUID: playerB.uid,
+      slotID: 'studio-race', startEpoch: contestedStart, minutes: 60, focus: 'Player B race'
+    })
+  ])
+  const winners = [resA, resB].filter(r => r.status === 200)
+  const losers = [resA, resB].filter(r => r.status !== 200)
+  assert.equal(winners.length, 1)
+  assert.equal(losers.length, 1)
+  assert.ok([400, 403, 409, 412].includes(losers[0].status))
+
+  // Verify loser's booking document was rolled back and never created.
+  const loserID = resA.status === 200 ? reqB : reqA
+  const loserActor = resA.status === 200 ? playerB : playerA
+  const loserCheck = await read('bookings/' + loserID, loserActor)
+  assert.ok([403, 404].includes(loserCheck.status))
+
+  // Recoverable conflict: loser selects the next free hour and succeeds.
+  const recovery = await reserveIdempotent(loserActor, {
+    requestID: randomUUID(), coachUID: coach.uid, playerUID: loserActor.uid,
+    slotID: 'studio-race', startEpoch: contestedStart + 3600, minutes: 30, focus: 'Recovered next opening'
+  })
+  assert.equal(recovery.status, 200)
+
+  // Overlapping concurrent race: 60m at T vs 30m at T+30m share buckets T+1800 and T+2700.
+  const overlapStart = futureQuarterHour(50)
+  const [ovA, ovB] = await Promise.all([
+    reserveIdempotent(playerA, {
+      requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
+      slotID: 'studio-overlap', startEpoch: overlapStart, minutes: 60, focus: '60m slot'
+    }),
+    reserveIdempotent(playerB, {
+      requestID: randomUUID(), coachUID: coach.uid, playerUID: playerB.uid,
+      slotID: 'studio-overlap', startEpoch: overlapStart + 1800, minutes: 30, focus: '30m overlapping slot'
+    })
+  ])
+  assert.equal([ovA, ovB].filter(r => r.status === 200).length, 1)
+})
+
+test('wrong owner, orphan writes, invalid/expired slots and midnight date-boundary overlaps are refused', async () => {
+  const validStart = futureQuarterHour(60)
+
+  // Wrong owner impersonation and self-booking.
+  assert.equal((await commitBatch(playerB, reservationWrites({
+    requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
+    slotID: 'slot-1', startEpoch: validStart, minutes: 30, focus: 'Impersonated'
+  }))).status, 403)
+  assert.equal((await commitBatch(coach, reservationWrites({
+    requestID: randomUUID(), coachUID: coach.uid, playerUID: coach.uid,
+    slotID: 'slot-1', startEpoch: validStart, minutes: 30, focus: 'Self book'
+  }))).status, 403)
+  assert.equal((await commitBatch(undefined, reservationWrites({
+    requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
+    slotID: 'slot-1', startEpoch: validStart, minutes: 30, focus: 'Anonymous'
+  }))).status, 403)
+
+  // Orphan booking without slotLocks, or orphan lock without booking.
+  const orphanOps = reservationWrites({
+    requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
+    slotID: 'slot-1', startEpoch: validStart, minutes: 30, focus: 'Orphan test'
+  })
+  assert.equal((await commitBatch(playerA, [orphanOps[0]])).status, 403)
+  assert.equal((await commitBatch(playerA, [orphanOps[1]])).status, 403)
+
+  // Expired/past slot, off-quarter-hour start, unsupported duration, blank focus.
+  const pastStart = Math.floor((Date.now() / 1000 - 3600) / 900) * 900
+  assert.equal((await commitBatch(playerA, reservationWrites({
+    requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
+    slotID: 'slot-1', startEpoch: pastStart, minutes: 30, focus: 'Expired'
+  }))).status, 403)
+  assert.equal((await commitBatch(playerA, reservationWrites({
+    requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
+    slotID: 'slot-1', startEpoch: validStart + 60, minutes: 30, focus: 'Off quarter hour'
+  }))).status, 403)
+  assert.equal((await commitBatch(playerA, reservationWrites({
+    requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
+    slotID: 'slot-1', startEpoch: validStart, minutes: 15, focus: 'Bad duration'
+  }))).status, 403)
+  assert.equal((await commitBatch(playerA, reservationWrites({
+    requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
+    slotID: 'slot-1', startEpoch: validStart, minutes: 30, focus: '   '
+  }))).status, 403)
+
+  // Midnight UTC boundary overlap: 23:45 (30m -> ends 00:15 next day) blocks 00:00 next day.
+  const midnightMinus15 = nextUtcMidnightBeforeQuarterHour()
+  const beforeMidnight = await reserveIdempotent(playerA, {
+    requestID: randomUUID(), coachUID: coach.uid, playerUID: playerA.uid,
+    slotID: 'midnight-slot', startEpoch: midnightMinus15, minutes: 30, focus: 'Cross-midnight session'
+  })
+  assert.equal(beforeMidnight.status, 200)
+  const afterMidnight = await reserveIdempotent(playerB, {
+    requestID: randomUUID(), coachUID: coach.uid, playerUID: playerB.uid,
+    slotID: 'midnight-slot', startEpoch: midnightMinus15 + 900, minutes: 30, focus: 'Conflicting 00:00 session'
+  })
+  assert.notEqual(afterMidnight.status, 200)
+})

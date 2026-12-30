@@ -109,4 +109,16 @@ nonisolated struct CoachingSchedule: Codable, Equatable {
                 && Self.overlap(start, end, other.start, other.end)
         }
     }
+
+    static func reservationBucketEpochs(start: Date, minutes: Int) throws -> [Int] {
+        guard onQuarterHour(start), CoachingBooking.durations.contains(minutes) else {
+            throw CoachingIssue.invalidTime
+        }
+        let base = Int(start.timeIntervalSince1970)
+        return (0..<(minutes / 15)).map { base + $0 * 900 }
+    }
+
+    static func slotLockID(coachUID: String, bucketEpoch: Int) -> String {
+        "\(coachUID)__\(bucketEpoch)"
+    }
 }

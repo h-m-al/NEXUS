@@ -296,4 +296,20 @@ struct CoachingFlowTests {
         endStyle.timeZone = calendar.timeZone
         #expect(CoachingDates.windowLabel(start: start, end: end, calendar: calendar).contains(end.formatted(endStyle)))
     }
+
+    @Test func reservationBucketsCoverDurationAndCrossMidnightBoundary() throws {
+        let midnightMinus15 = Date(timeIntervalSince1970: 1_800_056_700)
+        let crossMidnight = try CoachingSchedule.reservationBucketEpochs(start: midnightMinus15, minutes: 30)
+        let nextDayStart = try CoachingSchedule.reservationBucketEpochs(start: midnightMinus15.addingTimeInterval(900), minutes: 30)
+        #expect(crossMidnight.count == 2)
+        #expect(!Set(crossMidnight).isDisjoint(with: Set(nextDayStart)))
+        #expect(CoachingSchedule.slotLockID(coachUID: "coach-1", bucketEpoch: crossMidnight[1])
+            == CoachingSchedule.slotLockID(coachUID: "coach-1", bucketEpoch: nextDayStart[0]))
+        #expect(throws: CoachingIssue.invalidTime) {
+            _ = try CoachingSchedule.reservationBucketEpochs(start: midnightMinus15.addingTimeInterval(60), minutes: 30)
+        }
+        #expect(throws: CoachingIssue.invalidTime) {
+            _ = try CoachingSchedule.reservationBucketEpochs(start: midnightMinus15, minutes: 15)
+        }
+    }
 }
