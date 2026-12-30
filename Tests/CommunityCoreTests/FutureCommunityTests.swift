@@ -3,6 +3,30 @@ import Testing
 @testable import NexusCommunityCore
 
 @MainActor
+private final class FailingDirectoryRepository: SquadDirectoryRepository {
+    let wrapped: LocalCommunityRepository
+    var failWrites = false
+    enum Failure: Error { case writeFailed }
+    init(_ wrapped: LocalCommunityRepository) { self.wrapped = wrapped }
+    func load() throws -> CommunitySnapshot { try wrapped.load() }
+    func directoryState() throws -> LocalSquadDirectory { try wrapped.directoryState() }
+    func create(_ draft: SquadDraft) throws -> GameLobby { try wrapped.create(draft) }
+    func createRoom(_ room: LoungeRoom) throws { try wrapped.createRoom(room) }
+    func save(_ snapshot: CommunitySnapshot) throws {
+        if failWrites { throw Failure.writeFailed }
+        try wrapped.save(snapshot)
+    }
+    func joinWaitlist(lobbyID: String, at date: Date) throws -> Int {
+        if failWrites { throw Failure.writeFailed }
+        return try wrapped.joinWaitlist(lobbyID: lobbyID, at: date)
+    }
+    func leaveWaitlist(lobbyID: String) throws {
+        if failWrites { throw Failure.writeFailed }
+        try wrapped.leaveWaitlist(lobbyID: lobbyID)
+    }
+}
+
+@MainActor
 struct FutureCommunityTests {
     private func inDirectory(_ body: (URL) throws -> Void) throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("NEXUS-future-squads-\(UUID().uuidString)")
@@ -136,7 +160,147 @@ struct FutureCommunityTests {
             #expect(model("player", in: dir).profile.avatarJPEG == nil)
         }
     }
+    @Test func waitlistQueuesTwoProfilesAndPromotesExactlyOneOnLeave() throws {
+        try inDirectory { dir in
+            let player = model("player", in: dir)
+            let coach = model("coach", in: dir)
+            let admin = model("admin", in: dir)
+            try player.setJoined(true, lobbyID: "rl-rotations")
+            let lobby = try #require(player.directory.lobbies.first { $0.id == "rl-rotations" })
+            #expect(player.occupiedSeats(in: lobby) == lobby.capacity)
+
+            let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+            let coachPos = try coach.joinWaitlist(lobbyID: "rl-rotations", at: t0)
+            let adminPos = try admin.joinWaitlist(lobbyID: "rl-rotations", at: t0.addingTimeInterval(5))
+            #expect(coachPos == 1)
+            #expect(adminPos == 2)
+
+            try player.setJoined(false, lobbyID: "rl-rotations")
+
+            let reopenedCoach = model("coach", in: dir)
+            let reopenedAdmin = model("admin", in: dir)
+            let reopenedPlayer = model("player", in: dir)
+            #expect(reopenedCoach.snapshot.joinedIDs.contains("rl-rotations"))
+            #expect(!reopenedAdmin.snapshot.joinedIDs.contains("rl-rotations"))
+            #expect(!reopenedPlayer.snapshot.joinedIDs.contains("rl-rotations"))
+            #expect(reopenedCoach.occupiedSeats(in: lobby) == lobby.capacity)
+            #expect(reopenedCoach.waitlistPosition(for: "rl-rotations") == nil)
+            #expect(reopenedAdmin.waitlistPosition(for: "rl-rotations") == 1)
+        }
+    }
+
+    @Test func duplicateWaitlistRequestsAreIdempotentAndSeatedOrOpenSquadsReject() throws {
+        try inDirectory { dir in
+            let player = model("player", in: dir)
+            let coach = model("coach", in: dir)
+            let admin = model("admin", in: dir)
+            #expect(throws: CommunityError.lobbyNotFull) {
+                try coach.joinWaitlist(lobbyID: "rl-rotations")
+            }
+
+            try player.setJoined(true, lobbyID: "rl-rotations")
+            #expect(throws: CommunityError.alreadyJoined) {
+                try player.joinWaitlist(lobbyID: "rl-rotations")
+            }
+
+            let t0 = Date(timeIntervalSince1970: 1_700_000_100)
+            #expect(try coach.joinWaitlist(lobbyID: "rl-rotations", at: t0) == 1)
+            #expect(try admin.joinWaitlist(lobbyID: "rl-rotations", at: t0.addingTimeInterval(10)) == 2)
+            #expect(try coach.joinWaitlist(lobbyID: "rl-rotations", at: t0.addingTimeInterval(20)) == 1)
+
+            let reopened = model("coach", in: dir)
+            #expect(reopened.waitlist(for: "rl-rotations").map(\.personaID) == ["coach", "admin"])
+        }
+    }
+
+    @Test func waitlistOrderingBreaksTiesDeterministicallyAndSurvivesReopen() throws {
+        try inDirectory { dir in
+            let player = model("player", in: dir)
+            let coach = model("coach", in: dir)
+            let admin = model("admin", in: dir)
+            try player.setJoined(true, lobbyID: "rl-rotations")
+
+            let sameTimestamp = Date(timeIntervalSince1970: 1_700_000_200)
+            #expect(try coach.joinWaitlist(lobbyID: "rl-rotations", at: sameTimestamp) == 1)
+            #expect(try admin.joinWaitlist(lobbyID: "rl-rotations", at: sameTimestamp) == 2)
+
+            let reopened = model("admin", in: dir)
+            #expect(reopened.waitlist(for: "rl-rotations").map(\.personaID) == ["coach", "admin"])
+            #expect(reopened.waitlistPosition(for: "rl-rotations") == 2)
+
+            let equalEntries = [
+                SquadWaitlistEntry(personaID: "coach", requestedAt: sameTimestamp, sequence: 0),
+                SquadWaitlistEntry(personaID: "admin", requestedAt: sameTimestamp, sequence: 0)
+            ]
+            #expect(SquadWaitlistEntry.ordered(equalEntries).map(\.personaID) == ["admin", "coach"])
+        }
+    }
+
+    @Test func leavingWaitlistPromotesNextEligibleProfile() throws {
+        try inDirectory { dir in
+            let player = model("player", in: dir)
+            let coach = model("coach", in: dir)
+            let admin = model("admin", in: dir)
+            try player.setJoined(true, lobbyID: "rl-rotations")
+
+            let t0 = Date(timeIntervalSince1970: 1_700_000_300)
+            try coach.joinWaitlist(lobbyID: "rl-rotations", at: t0)
+            try admin.joinWaitlist(lobbyID: "rl-rotations", at: t0.addingTimeInterval(5))
+            try coach.leaveWaitlist(lobbyID: "rl-rotations")
+            #expect(throws: CommunityError.notWaitlisted) {
+                try coach.leaveWaitlist(lobbyID: "rl-rotations")
+            }
+
+            admin.refresh()
+            #expect(admin.waitlistPosition(for: "rl-rotations") == 1)
+
+            try player.setJoined(false, lobbyID: "rl-rotations")
+            #expect(model("admin", in: dir).snapshot.joinedIDs.contains("rl-rotations"))
+            #expect(!model("coach", in: dir).snapshot.joinedIDs.contains("rl-rotations"))
+            #expect(model("admin", in: dir).waitlist(for: "rl-rotations").isEmpty)
+        }
+    }
+
+    @Test func legacySquadsV2ArchiveWithoutWaitlistDecodesCleanly() throws {
+        try inDirectory { dir in
+            let legacyJSON = """
+            {
+              "version": 2,
+              "personas": {},
+              "customSquads": [],
+              "voiceRooms": [],
+              "legacyOverflow": {}
+            }
+            """
+            try Data(legacyJSON.utf8).write(to: dir.appendingPathComponent("squads-v2.json"))
+            let player = model("player", in: dir)
+            #expect(player.hasLoaded)
+            #expect(player.loadError == nil)
+            #expect(player.waitlist(for: "rl-rotations").isEmpty)
+        }
+    }
+
+    @Test func failedWaitlistSavePreservesOrderAndMembership() throws {
+        try inDirectory { dir in
+            let player = model("player", in: dir)
+            let coach = model("coach", in: dir)
+            let failingRepo = FailingDirectoryRepository(LocalCommunityRepository(personaID: "admin", directory: dir))
+            let admin = CommunityViewModel(personaID: "admin", repository: failingRepo)
+
+            try player.setJoined(true, lobbyID: "rl-rotations")
+            try coach.joinWaitlist(lobbyID: "rl-rotations", at: Date(timeIntervalSince1970: 1_700_000_400))
+
+            failingRepo.failWrites = true
+            #expect(throws: FailingDirectoryRepository.Failure.writeFailed) {
+                try admin.joinWaitlist(lobbyID: "rl-rotations", at: Date(timeIntervalSince1970: 1_700_000_410))
+            }
+            #expect(admin.waitlist(for: "rl-rotations").map(\.personaID) == ["coach"])
+            #expect(model("coach", in: dir).waitlist(for: "rl-rotations").map(\.personaID) == ["coach"])
+            #expect(model("player", in: dir).directory.members(of: "rl-rotations") == ["player"])
+        }
+    }
 }
+
 
 @MainActor
 struct FutureLoungeTests {

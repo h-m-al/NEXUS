@@ -17,8 +17,14 @@ nonisolated struct LocalMessage: Identifiable, Codable, Equatable {
     let sentAt: Date
     let text: String
     var isRead: Bool
+    var readAt: Date? = nil
 
     var reportExcerpt: String { String(text.prefix(400)) }
+    var isAcknowledged: Bool { isRead || readAt != nil }
+
+    func showsReadReceipt(to viewer: MailPersona) -> Bool {
+        sender == viewer && isAcknowledged
+    }
 
     func reportRequest(reason: String) -> NexusReportRequest {
         .init(kind: .message, subjectID: "dm-" + id.uuidString, reportedUser: sender.rawValue,
@@ -67,10 +73,14 @@ nonisolated struct MailArchive: Codable {
 
     func validate() throws {
         guard version == 1, Set(messages.map(\.id)).count == messages.count,
-              messages.allSatisfy({
-                  $0.sender.peer == $0.recipient && (1...2000).contains($0.text.count)
-                  && $0.text == $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                  && $0.sentAt.timeIntervalSinceReferenceDate.isFinite
+              messages.allSatisfy({ message in
+                  let validReceipt = message.readAt.map {
+                      $0.timeIntervalSinceReferenceDate.isFinite && message.isRead
+                  } ?? true
+                  return message.sender.peer == message.recipient && (1...2000).contains(message.text.count)
+                      && message.text == message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                      && message.sentAt.timeIntervalSinceReferenceDate.isFinite
+                      && validReceipt
               }) else { throw SocialError.corruptRecords }
     }
 }
@@ -138,7 +148,13 @@ struct LocalMailboxService: MailboxService {
             records.messages[$0].recipient == actor && !records.messages[$0].isRead
         }
         guard !unread.isEmpty else { return }
-        for index in unread { records.messages[index].isRead = true }
+        let acknowledgedAt = now()
+        for index in unread {
+            records.messages[index].isRead = true
+            if records.messages[index].readAt == nil {
+                records.messages[index].readAt = acknowledgedAt
+            }
+        }
         try store.save(records)
         NotificationCenter.default.post(name: .nexusMailboxChanged, object: nil)
     }

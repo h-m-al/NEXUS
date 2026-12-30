@@ -64,6 +64,9 @@ nonisolated enum CoachingStatus: String, Codable {
 
 nonisolated struct CoachingBooking: Identifiable, Codable, Equatable {
     static let durations = [30, 45, 60]
+    var updated: Date
+    var status: CoachingStatus
+    var practicePlan: PracticePlan? = nil
     let id: String
     let coachID: String
     let playerID: String

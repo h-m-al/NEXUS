@@ -209,7 +209,9 @@ private struct MailConversationView: View {
                 .background(own ? NexusTheme.accent : NexusTheme.surface, in: RoundedRectangle(cornerRadius: 15))
             HStack(spacing: 8) {
                 Text(message.sentAt, format: .dateTime.month().day().hour().minute())
-                if !own, onReport != nil {
+                if own {
+                    receiptLabel(for: message)
+                } else if onReport != nil {
                     Button("Report", systemImage: "flag") { report = message }
                         .accessibilityLabel("Report this message")
                 }
@@ -217,5 +219,29 @@ private struct MailConversationView: View {
             .font(.caption).foregroundStyle(NexusTheme.secondary)
         }
         .frame(maxWidth: .infinity, alignment: own ? .trailing : .leading)
+    }
+
+    @ViewBuilder
+    private func receiptLabel(for message: LocalMessage) -> some View {
+        if let readAt = message.readAt {
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark.circle.fill")
+                Text("Read \(readAt.formatted(date: .omitted, time: .shortened))")
+            }
+            .foregroundStyle(NexusTheme.accent)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Read by \(message.recipient.title) at \(readAt.formatted(date: .omitted, time: .shortened))")
+        } else if message.isRead {
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark.circle.fill")
+                Text("Read")
+            }
+            .foregroundStyle(NexusTheme.accent)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Read by \(message.recipient.title)")
+        } else {
+            Text("Sent")
+                .accessibilityLabel("Sent, unread by \(message.recipient.title)")
+        }
     }
 }

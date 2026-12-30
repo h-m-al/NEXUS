@@ -113,7 +113,27 @@ struct LobbyListView: View {
                         .foregroundStyle(NexusTheme.onAccent)
                         .accessibilityLabel("Join \(lobby.title)")
                 } else {
+                    let position = model.waitlistPosition(for: lobby.id)
+                    let waitingCount = model.waitlist(for: lobby.id).count
                     Label("Squad full", systemImage: "person.2.fill").font(.subheadline)
+                    if let position {
+                        Label("Waitlist position #\(position) of \(waitingCount)", systemImage: "clock.badge.checkmark")
+                            .font(.subheadline)
+                            .foregroundStyle(NexusTheme.secondary)
+                        Button("Leave waitlist") { updateWaitlist(join: false, lobby: lobby) }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Leave waitlist for \(lobby.title)")
+                    } else {
+                        if waitingCount > 0 {
+                            Text("\(waitingCount) waiting on this device")
+                                .font(.footnote)
+                                .foregroundStyle(NexusTheme.secondary)
+                        }
+                        Button("Join waitlist") { updateWaitlist(join: true, lobby: lobby) }
+                            .buttonStyle(.borderedProminent)
+                            .foregroundStyle(NexusTheme.onAccent)
+                            .accessibilityLabel("Join waitlist for \(lobby.title)")
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -123,6 +143,18 @@ struct LobbyListView: View {
     private func changeMembership(_ joined: Bool, lobby: GameLobby) {
         do { try model.setJoined(joined, lobbyID: lobby.id) }
         catch { problem = error.localizedDescription }
+    }
+
+    private func updateWaitlist(join: Bool, lobby: GameLobby) {
+        do {
+            if join {
+                try model.joinWaitlist(lobbyID: lobby.id)
+            } else {
+                try model.leaveWaitlist(lobbyID: lobby.id)
+            }
+        } catch {
+            problem = error.localizedDescription
+        }
     }
 }
 
