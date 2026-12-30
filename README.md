@@ -1,28 +1,58 @@
-# NEXUS
+<p align="center">
+  <img src="NEXUS/Assets.xcassets/NexusLaunchLogo.imageset/logo-3x.png" width="76" alt="NEXUS logo">
+</p>
 
-**Find a squad, practise together and learn from a replay.** NEXUS is a SwiftUI app for iPhone and iPad. A player can save a clip, find teammates for that game and join voice without losing a squad seat. Coaching, private messages and moderation share the same account boundaries.
+<h1 align="center">NEXUS</h1>
+<p align="center"><strong>Good company. Better games.</strong><br>
+A SwiftUI app for finding teammates, talking through a play and practising with a coach.</p>
 
-IT8108 Mobile Programming · Section 4 · Group 4
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#connected-rehearsal">Connected rehearsal</a> ·
+  <a href="#feature-guide">Feature guide</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#verification">Verification</a> ·
+  <a href="#team">Team</a>
+</p>
 
-## Choose a first run
+<p align="center">
+  <img src="docs/screenshots/welcome.png" width="204" alt="Welcome screen with the option to explore the local demo">
+  &nbsp;
+  <img src="docs/screenshots/reels.png" width="204" alt="The second touch playing in Reels with a shortcut to Rocket League teammates">
+  &nbsp;
+  <img src="docs/screenshots/voice.png" width="204" alt="Practice commons with the local microphone muted">
+</p>
 
-| Goal | Open in Xcode | What to expect |
+<p align="center"><sub>Welcome · Highlight Reels · Practice commons</sub></p>
+
+Save a Rocket League clip and open **Play** to find squads for that game. Claim a seat, join the lounge muted, then leave voice without giving up the seat. For a longer practice session, compare coaches and agree on a time. The coach can attach a private checklist that stays with the booking.
+
+All six screenshots come from the native iPhone Simulator running the offline build `remote-f841e0c1`. They show fictional data. The connected checks below use separate authenticated accounts.
+
+## Quick start
+
+Use an **Apple silicon Mac with Xcode 27** and an iPhone or iPad Simulator running iOS or iPadOS 26 or later. The projects use object version 110. Xcode 26 compatibility is unverified.
+
+| Choose a run | Project and scheme | What it exercises |
 | --- | --- | --- |
-| Explore offline | `NEXUS-Class.xcodeproj` | Local sample content, three demo roles and an on-device microphone check. No SDK download, cloud login or two-way call. |
-| Rehearse together | `NEXUS.xcodeproj` | Debug Simulator plus the local stack below. Independent sign-ins, real emulator rules, shared records, local media and two-client WebRTC. |
-| Check hosting | Full project with the team's external client configuration | Requires owner-operated services. No live credentials or operator access ship here. |
+| Offline tour | `NEXUS-Class.xcodeproj` → **NEXUS** | Bundled video, local roles, saved state and a microphone check. No server or Firebase SDK download required. |
+| Connected rehearsal | `NEXUS.xcodeproj` → **NEXUS**, Debug | Independent users, Firebase emulators, local media, security rules and two-person voice on the same Mac. |
+| Hosted integration | Full project with a private client configuration | Real providers and trusted workers. The operator supplies access separately. |
 
-Use **one project at a time**. Both share the same app sources, bundle ID and **NEXUS** scheme. Give offline and connected runs separate, fresh simulators so a saved role or Keychain session cannot confuse the demonstration. For the offline route, choose **Explore the local demo → Player → Fill sample details → Sign in to demo**.
+### Try the app offline
 
-### Mac prerequisites
+1. Open `NEXUS-Class.xcodeproj`, select **NEXUS**, choose a simulator and press **⌘R**.
+2. Select **Explore the local demo → Player → Fill sample details → Sign in to demo**.
+3. In **Reels**, play *The second touch*. Tap **Save**, open **Saved**, then choose **Find Rocket League teammates**. Clear the game filter to return to the full catalogue.
+4. Sign out in **Profile**. Repeat the login with **Coach** to open Studio or **Admin** to review fictional reports.
 
-- Apple silicon Mac, full Xcode 27, command-line tools selected and a standard iPhone and iPad simulator on iOS/iPadOS 26 or later. The project format is 110. The native runner checks Xcode 27 or later. Xcode 26 compatibility is unverified.
-- Python 3.10+, Swift 6.2+, Node.js 22+ (24 used for Windows testing), npm and JDK 21+. Allow first-run downloads for Swift packages, npm and the official emulator binaries. Use the supplied lockfile. The emulator tooling is pinned to Firebase CLI 15.39.0. Java 21 works with this version. The CLI warns about a future Java 25 requirement.
-- The full project pins Firebase Apple SDK **12.6.0** with FirebaseCore and FirebaseAnalyticsCore. The app's shared services use Firebase REST APIs. Firebase CLI **15.39.0** is local to the backend. Analytics registration and event delivery remain pending. Collection must remain disabled for rehearsal.
+The projects share a bundle identifier. Use separate, fresh simulators for offline and connected runs to avoid restoring a previous role.
 
-### Connected classroom setup
+## Connected rehearsal
 
-Extract the entire folder to local storage. For the assessed rehearsal, keep the separately supplied private `README.txt` **beside** this folder. Do not open it in a shared window. Start Terminal in the folder containing this file and the Xcode projects.
+Install Python 3.10+, Swift 6.2+, Node.js 22+ with npm, and JDK 21 or later. Select the full Xcode installation in **Xcode → Settings → Locations → Command Line Tools**. Allow time for the first dependency and emulator downloads. The lockfile pins Firebase CLI 15.39.0.
+
+**Start in the repository root.** Run one line at a time and stop on any error. No Firebase account or billing setup is needed for these local checks.
 
 ```sh
 umask 077
@@ -31,46 +61,101 @@ python3 -B review_mac.py verify
 python3 -B classroom.py check
 cd backend
 npm ci --ignore-scripts --no-audit --no-fund
-node tools/class-stack.mjs verify "../../README.txt"
-node tools/class-stack.mjs start "../../README.txt"
 ```
 
-Run one line at a time. The checksum list applies to the untouched ZIP extraction. Stop if a check fails. **verify** uses disposable test data and exits. **start** seeds a fresh session. Wait for **NEXUS ready on this computer** and keep Terminal open. If you have no private handout, create your own local emulator-only file with `node tools/classroom.mjs create "$HOME/NEXUS-local-accounts.txt"` from `backend`. Use that absolute path in place of `../../README.txt` in both commands. The tool refuses to overwrite an existing file.
+Choose **one** source of disposable logins. If the team supplied a private handout, keep it outside Git and run `ACCOUNTS="$HOME/NEXUS-Private/README.txt"` with its actual path. Otherwise, generate four emulator logins once. Keep that file off screen during the demonstration.
 
-1. In Xcode open **NEXUS.xcodeproj**, select **NEXUS**, choose a fresh iPhone and press **⌘R** using Debug. Check for **Local Firebase emulator** on the sign-in screen. Use the Player login from the private file.
-2. Select a fresh iPad on the same Mac and run again. Sign in as Teammate, Coach or Admin as needed. For voice, each participant opens **Play → Lounges** and joins the same room muted. Select the other participant to start voice on both clients. Test listen-only before giving microphone permission.
-3. For moderation, use **Reels → ••• More → Report highlight** on a clip you did not publish. Note its reference. Admin opens **Reports** and records a decision. The reporter checks **Profile → Profile section → My reports**. Private staff context must stay hidden.
-4. For bookings, compare Dune Coach with Orbit Coach. Use **Dune Coach** for interactive acceptance. Orbit is a comparison listing. A session can only be completed after its real end. Keep the stack running throughout the booking and review.
+```sh
+ACCOUNTS="$HOME/NEXUS-local-accounts.txt"
+node tools/classroom.mjs create "$ACCOUNTS"
+```
 
-**Stop** with Control-C in the server terminal. Signing out or restarting an app preserves server records during that session. Restarting the default stack creates fresh records. If a port is busy, stop your own earlier stack before retrying. Keep the emulators on the simulator's Mac. A phone cannot reach another machine through its own loopback address.
+For an existing file, skip `create`. From `backend`, validate the accounts, then start a fresh session.
 
-## Feature map
+```sh
+node tools/class-stack.mjs verify "$ACCOUNTS"
+node tools/class-stack.mjs start "$ACCOUNTS"
+```
 
-| Area | Where to begin | Important behaviour |
+Wait for **NEXUS ready on this computer**. Keep Terminal open. Run `NEXUS.xcodeproj` in Debug on two simulators. Confirm **Local Firebase emulator** before entering the private logins. Use **Log in** for each identity.
+
+| Try this with two clients | What to check |
+| --- | --- |
+| **Player + Teammate** · Play → Lounges | Join the same room, select each other and start voice on both clients. Test listen-only first. Check audible speech in both directions with separate audio routes. Use **Leave lounge** to remove membership. |
+| **Player + Admin** · Reels → More → Report highlight | Report someone else's clip. Match the reference in **Admin → Reports**. Record a decision and check **Player → Profile → My reports** for the explanation. Staff notes must remain private. |
+| **Player + Coach** · Coaches → My sessions | Compare Dune and Orbit. Request a Dune Coach opening and confirm it in Studio. Attach a practice plan. Orbit is for comparison. Complete a booking only after its scheduled end. |
+
+**Stop** with Control-C in the server terminal. Relaunching the app preserves server records while the stack runs. Restarting the default stack resets the classroom session. If a port is busy, stop your earlier stack before retrying. Both simulators must use the same Mac because the servers bind to loopback.
+
+## Feature guide
+
+<p align="center">
+  <img src="docs/screenshots/coaches.png" width="204" alt="The coaching marketplace with games and hourly rates">
+  &nbsp;
+  <img src="docs/screenshots/studio.png" width="204" alt="Coach Studio with a practice session">
+  &nbsp;
+  <img src="docs/screenshots/reports.png" width="204" alt="Admin workspace with reports and queue filters">
+</p>
+
+<p align="center"><sub>Browse coaches · Coach Studio · Moderation</sub></p>
+
+| Feature | Where to start | What to try |
 | --- | --- | --- |
-| F01 · Highlight Reels | Reels | Watch, open a creator, discuss, save, tag and preview. Retry failed submissions. Only approved user uploads reach other players. |
-| F02 · Squad matchmaking | Play → Squad finder | Filter by game, region and language, create a squad, fill seats, queue and promote the next eligible member. |
-| F03 · Live voice | Play → Lounges | Join muted, listen, deafen or leave. Hosts manage access. A call connects two members. Leaving voice preserves the squad seat. |
-| F04 · Gamer profile | Profile | Edit the handle, bio, game, language and self-reported rank. Public activity follows the viewer's permissions. |
-| F05 · Coaching | Coaches → Browse coaches | Compare game, price and openings. Manage the booking in My sessions. Quotes use integer fils. No payments are processed. |
-| F06 · Coach dashboard | Studio | Publish openings, decide requests, propose alternatives and record completed sessions. Achievements use completed activity. |
-| F07 · Messaging | Inbox | Manage invitations, chat, view receipts, clear only your copy, block and report selected evidence. |
-| F08 · Moderation | Reports and Verify | Review reports, choose reasons, handle content and account restrictions and decide written coach applications. Approval grants coaching access. Ranks remain self-reported. |
-| F09 · Settings | Profile | Choose appearance, motion, clip sound, profile visibility, contact permissions and blocked accounts. |
-| F10 · Authentication | Account entry and Account security | Register, verify email, reset a password, restore a session and sign out. Local role choices never assign Firebase claims. |
-| X1 · Find teammates | Saved highlight | Open squad search with the clip's game selected and clear the filter. |
-| X2 · Practice plan | Confirmed session | The assigned coach edits ordered drills. Only the two participants can read them, including after completion. |
+| F01 · Highlight Reels | Reels | Preview and tag a clip, submit it for review, then comment and save. Other viewers only see approved uploads. |
+| F02 · Squad matchmaking | Play → Squad finder | Filter by game, language and region. Fill the last seat, join the waitlist and free a seat to see promotion. |
+| F03 · Live voice | Play → Lounges | Create a room, lock it or remove a member. Join muted, listen without capture, deafen and reconnect. |
+| F04 · Gamer profile | Profile | Edit a handle, game, language and self-reported rank. View another player's permitted activity. |
+| F05 · Marketplace | Coaches | Compare quotes, request a slot and review an alternative. The original reservation stays in place until acceptance. |
+| F06 · Coach dashboard | Studio | Publish openings, review requests, propose times and inspect achievements earned from completed sessions. |
+| F07 · Direct messages | Inbox | Manage invitations, check read receipts, clear your own history, block a contact or report one message. |
+| F08 · Moderation | Reports · Verify | Review evidence, explain a decision and check the reporter's receipt. Approve or reject written coaching applications. |
+| F09 · Settings | Profile | Choose System, Light or Dark, adjust motion and clip sound, manage privacy and retry failed saves. |
+| F10 · Authentication | Log in · Account security | Register, request email verification or recovery, restore a session and sign out. |
+| X1 · Find teammates | Reels → Saved | Carry the selected game's filter into Play and clear it to browse all squads. |
+| X2 · Practice plan | Confirmed booking | Assign ordered drills as the coach. Only the two participants can open the plan, including after completion. |
 
-## Architecture and privacy
+## Architecture
 
-- [App entry](NEXUS/ContentView.swift) chooses the workspace. SwiftUI navigation, observable state and feature-specific services separate screens from business rules. [Shared components](NEXUS/Shared) implement colours, text styles, layout, motion and playback behaviour.
-- [Discovery services](NEXUS/Features/Discovery/Core) handle authenticated requests, session restoration, pagination and versioned writes. Firestore stores structured records. Realtime Database carries room membership, presence and signalling. WebRTC handles the audio. Server claims and rules enforce access.
-- [Backend guide](backend/README.md) and [data contracts](backend/SCHEMA.md) cover emulator ports, service workers, gateway controls and hosted prerequisites. Hosted playback requires a trusted HTTPS gateway and authenticated Cloudinary delivery. A local MP4 exchange provides no evidence of a hosted transfer.
-- Do not add client overlays, account files, Apple client plists, API secrets, signing material or real test evidence to Git. Verified configuration is supplied outside the project. Use only fictional identities in classroom tests.
+The [app entry](NEXUS/NEXUSApp.swift) and [workspace](NEXUS/ContentView.swift) route each session to the appropriate SwiftUI screens. Feature models own navigation and pending edits. Services handle authentication, version checks and persistence. [Shared components](NEXUS/Shared) provide styling, motion and media controls.
 
-## Verify before demonstrating
+| Responsibility | Implementation |
+| --- | --- |
+| Interface | SwiftUI navigation, lists, grids and forms adapt to iPhone and iPad. AVFoundation handles local media. |
+| Accounts and data | [Swift services](NEXUS/Features/Discovery/Core) call Firebase REST APIs. Authentication identifies the user. Firestore stores profiles, clips, messages, reports and bookings. |
+| Voice | Realtime Database controls lounge membership and signalling. The [WebKit client](NEXUS/Features/Discovery/Views/lounge-voice.html) connects two participants using WebRTC. Audio requires a network that allows direct peer connections. |
+| Safety | [Firestore](backend/firestore.rules) and [Realtime Database](backend/database.rules.json) enforce access. Trusted workers handle privileged operations. A coach claim does not grant moderation access. |
+| Media | The [gateway](backend/media/highlight-gateway.mjs) checks identity and approval before serving private media. Hosted uploads use signed, authenticated Cloudinary delivery, MP4 only, up to 8 MiB. |
+| Scheduling | Quotes use integer fils. Calendar reservations use versioned writes. A quote never charges a payment method. |
 
-Stop the interactive stack. From the project root, run each check separately. The full SDK check builds Debug and Release and reports warnings. The four native suites run in disposable copies without the Analytics SDK. Neither source verification nor a successful build proves that a UI scenario ran.
+### Hosted configuration
+
+Follow the [backend guide](backend/README.md) and [data contracts](backend/SCHEMA.md) before connecting to a real project. Keep the private client overlay outside the checkout. Only the trusted operator holds Cloudinary credentials and the approved worker policy. The public policy rejects hosted startup by design. A hosted media gateway requires validated HTTPS.
+
+The full project pins Firebase Apple SDK **12.6.0**. Analytics stays off during rehearsal. Hosted event delivery, real email delivery and two-device microphone behaviour require independent checks. The local role selector never grants Firebase privileges.
+
+## Verification
+
+The Windows checks for the reviewed application inputs (`c6fff42164c9`) included 355 Swift tests with emulator fixtures, 67 backend tests and two independent synthetic-audio runs. The iPhone screenshots show the offline app. The full SDK build and connected iPhone and iPad tests require Xcode.
+
+The Windows booking probe intermittently failed on cold emulator starts. One diagnostic recorded a timeout while reading availability. If availability is uncertain, use **Refresh** and check both calendars before submitting another change. Local response-loss tests recovered the confirmed opening without repeating the write.
+
+Stop the interactive stack before running automated checks. Start in the repository root.
+
+```sh
+swift test --no-parallel
+python3 -B -m unittest test_analytics
+python3 -B -m unittest discover -s scripts
+cd backend
+npm test
+npm run test:restart
+npm run test:practice
+npm run test:operators
+cd ..
+```
+
+The default Swift run skips tests that need live local fixtures. See the [connected test instructions](backend/README.md#optional-interactive-regression-pass) to exercise those paths. The [native checklist](docs/NATIVE-CHECKS.md) covers device setup, role changes, accessibility and diagnostic evidence. Drag [NEXUS Motion](Samples/NEXUS-Motion.mp4) onto a simulator to import a sample into Photos.
+
+On the Mac, run the following after the connected setup has cached the emulator binaries. Check both build logs for warnings. The four UI suites run in disposable projects that exclude Analytics. The first command below builds the full SDK project in Debug and Release.
 
 ```sh
 python3 -B mac_full_build.py
@@ -80,9 +165,20 @@ python3 -B review_mac.py connected --device both
 python3 -B review_mac.py enforcement --device both
 ```
 
-For portable logic and security tests use `swift test --no-parallel`, `python3 -B -m unittest test_analytics` and `python3 -B -m unittest discover -s scripts`. In `backend`, use `npm test`, `npm run test:restart`, `npm run test:practice` and `npm run test:operators`. Follow the [native checklist](docs/NATIVE-CHECKS.md) for test isolation, the twelve live checks and accessibility. The import sample is [NEXUS Motion](Samples/NEXUS-Motion.mp4). Drag it onto the simulator to import it into Photos. Use it only in a permitted test environment.
+## Team
+
+**Bahrain Polytechnic · IT8108 Mobile Programming · Section 4 · Group 4**
+
+| Contributor | Feature responsibility | Independent testing |
+| --- | --- | --- |
+| Hussain | Reels, coach dashboard, saved-clip search and practice plans | Voice and moderation |
+| Hasan | Gamer profiles and messaging | Reels and settings |
+| Raed | Matchmaking and settings | Profiles and coach dashboard |
+| Sayed | Marketplace and authentication | Matchmaking and messaging |
+| Mohammed Almeshari | Voice lounges and moderation | Marketplace and authentication |
+
+The [contribution record](docs/CONTRIBUTIONS.md) links responsibilities to examples from the team's original commits and describes asset provenance and AI-assisted development. Git history preserves individual authorship.
 
 ## Credits and references
 
-See [contributions and assisted development](docs/CONTRIBUTIONS.md) for team responsibilities, retained contributions and attribution. Primary dependencies and interfaces include [Apple SwiftUI](https://developer.apple.com/documentation/swiftui), [AVFoundation](https://developer.apple.com/av-foundation/), [Firebase Apple SDK](https://github.com/firebase/firebase-ios-sdk/tree/12.6.0), [Firebase Emulator Suite](https://firebase.google.com/docs/emulator-suite), [Cloudinary](https://cloudinary.com/documentation/upload_images), and [WebRTC](https://webrtc.org/).
-
+The team supplied the NEXUS identity and sample media. The separate import clip is synthetic. See the [Apple SwiftUI documentation](https://developer.apple.com/documentation/swiftui), [Firebase Apple SDK](https://github.com/firebase/firebase-ios-sdk/tree/12.6.0), [Firebase Emulator Suite](https://firebase.google.com/docs/emulator-suite), [WebRTC](https://webrtc.org/) and [Cloudinary](https://cloudinary.com/documentation/upload_images).
