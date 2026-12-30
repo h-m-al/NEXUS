@@ -144,7 +144,7 @@ private struct PracticePlanDetail: View {
     }
 }
 
-private struct PracticePlanEditor: View {
+struct PracticePlanEditor: View {
     @Environment(\.dismiss) private var dismiss
     let library: CoachPracticeLibrary
     let initial: PracticePlan

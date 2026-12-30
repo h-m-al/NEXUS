@@ -33,6 +33,19 @@ struct LobbyListView: View {
                         Text("Squad directory").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         Text("Squad seats are shared by demo personas on this device.")
                             .font(.subheadline).foregroundStyle(NexusTheme.secondary)
+                        if model.filters != LobbyFilters() && !matches.isEmpty {
+                            NexusCard {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Matching squads: \(matches.count)")
+                                        .font(.subheadline.bold())
+                                    Button("Clear active filters") {
+                                        model.filters = LobbyFilters()
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityLabel("Clear active filters")
+                                }
+                            }
+                        }
                         if matches.isEmpty {
                             ContentUnavailableView {
                                 Label("No matching squads", systemImage: "person.2.slash")

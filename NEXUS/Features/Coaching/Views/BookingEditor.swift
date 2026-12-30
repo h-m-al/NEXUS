@@ -74,6 +74,22 @@ struct BookingEditor: View {
                             Text("\(goal.trimmingCharacters(in: .whitespacesAndNewlines).count) / 160").font(.caption).foregroundStyle(.secondary)
                         } else { Text(goal) }
                     }
+                    if original == nil && !times.isEmpty {
+                        let focusLength = goal.trimmingCharacters(in: .whitespacesAndNewlines).count
+                        if current == nil {
+                            Text("Choose a start time to enable Review booking.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        } else if focusLength == 0 {
+                            Text("Enter a training focus (1–160 characters) to continue.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        } else if focusLength > 160 {
+                            Text("Training focus is \(focusLength - 160) character(s) over the 160-character limit.")
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
+                    }
                     Section {
                         Button(original == nil ? "Review booking" : "Review new time") { confirming = true }
                             .disabled(current == nil || !(1...160).contains(goal.trimmingCharacters(in: .whitespacesAndNewlines).count)

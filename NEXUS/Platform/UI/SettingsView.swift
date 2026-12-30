@@ -46,7 +46,13 @@ struct NexusSettingsView: View {
                         Toggle("Join lounges muted", isOn: binding(\.joinMuted))
                     }
                 }
-                if let error = model.error { Text(error).foregroundStyle(NexusTheme.danger) }
+                if let error = model.error {
+                    Text(error).foregroundStyle(NexusTheme.danger)
+                } else if let status = model.statusMessage {
+                    Label(status, systemImage: "checkmark.circle")
+                        .font(.footnote)
+                        .foregroundStyle(NexusTheme.secondary)
+                }
             }
             Section {
                 NavigationLink("Usage data") { AnalyticsPrivacyView() }
@@ -58,6 +64,7 @@ struct NexusSettingsView: View {
                     }.navigationTitle("About NEXUS")
                 }
                 Button("Restore default preferences", role: .destructive) { confirmation = .reset }
+                    .disabled(!model.unavailable && model.values.isDefault)
                 Button("Sign out", role: .destructive) { confirmation = .signOut }
             }
         }

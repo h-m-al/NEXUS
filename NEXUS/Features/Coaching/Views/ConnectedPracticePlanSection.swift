@@ -157,7 +157,7 @@ private struct ConnectedPracticePlanSection: View {
                                 Text(error).foregroundStyle(NexusTheme.danger)
                                 Button("Try again", action: library.refresh)
                             } else if library.plans.isEmpty {
-                                Text("Create a plan or adapt a sample in your practice library.").foregroundStyle(.secondary)
+                                Text("No saved plans yet. Choose a sample drill below or create one in your practice library.").foregroundStyle(.secondary)
                             }
                             ForEach(library.plans) { plan in
                                 Button {
@@ -174,11 +174,34 @@ private struct ConnectedPracticePlanSection: View {
                                 }
                             }
                         }
+                        Section("Sample drills") {
+                            ForEach(PracticePlan.samples) { sample in
+                                Button {
+                                    choosing = false
+                                    let data = ConnectedPracticePlan(title: sample.title, game: sample.game,
+                                        objective: sample.objective, steps: sample.steps, debrief: sample.debrief)
+                                    let version = snapshot?.version
+                                    Task { await change { try await service.save(data, bookingID: booking.id, replacing: version) } }
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(sample.title)
+                                        Text("\(sample.game) · Sample drill").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
                         NavigationLink("Practice library") { CoachPracticeView(library: library) }
                     }
+                    .coachingList()
                     .onAppear(perform: library.refresh)
                     .navigationTitle("Choose a plan")
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosing = false } } }
+                }
+            } else {
+                NavigationStack {
+                    ContentUnavailableView("Practice library unavailable", systemImage: "book.closed")
+                        .navigationTitle("Choose a plan")
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosing = false } } }
                 }
             }
         }

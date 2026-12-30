@@ -50,4 +50,19 @@ struct PlatformTests {
         #expect(!model.unavailable)
         #expect(try repo.read(.player) == .standard)
     }
+
+    @Test func settingsTrackDefaultStateAndSaveStatus() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let repo = DeviceSettingsRepository(directory: folder)
+        let model = DeviceSettingsModel(persona: .player, repository: repo)
+        #expect(model.values.isDefault)
+        #expect(model.statusMessage == nil)
+        model.set(\.appearance, .dark)
+        #expect(!model.values.isDefault)
+        #expect(model.statusMessage == "Preference saved.")
+        model.reset()
+        #expect(model.values.isDefault)
+        #expect(model.statusMessage == "Default preferences restored.")
+    }
 }
