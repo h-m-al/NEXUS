@@ -17,12 +17,7 @@ enum NexusTheme {
 /// The outer surface continues to the window edges in compact split view.
 extension View {
     func nexusReadingColumn(maximum: CGFloat = 720) -> some View {
-        scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 50)
-            .listSectionSpacing(16)
-            .frame(maxWidth: maximum)
-            .frame(maxWidth: .infinity)
-            .background(NexusTheme.background)
+        modifier(NexusReadingColumn(maximum: maximum))
     }
 
     func nexusSelection() -> some View { modifier(AdaptiveSelection()) }
@@ -105,5 +100,22 @@ struct NexusFeedback: View {
         }
         .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+
+private struct NexusReadingColumn: ViewModifier {
+    let maximum: CGFloat
+    @Environment(\.horizontalSizeClass) private var widthClass
+
+    func body(content: Content) -> some View {
+        let regular = widthClass == .regular
+        return content
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, regular ? 54 : 50)
+            .listSectionSpacing(16)
+            .frame(maxWidth: regular ? min(maximum + 84, 840) : maximum, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, alignment: .top)
+            .background(NexusTheme.background)
     }
 }

@@ -1,3 +1,4 @@
+import CoreGraphics
 import SwiftUI
 
 /// Keep every filter visible. Measure each chip at its natural width and wrap
@@ -16,13 +17,19 @@ private struct ReviewFlow: Layout {
     }
 
     private func arrange(_ width: CGFloat?, _ subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
-        let limit = width ?? .infinity
+        let limit = LayoutDimensions.proposedWidth(width)
         var x: CGFloat = 0, y: CGFloat = 0, height: CGFloat = 0, longest: CGFloat = 0
         var frames: [CGRect] = []
         for view in subviews {
-            let ideal = view.sizeThatFits(.unspecified)
-            let size = ideal.width > limit ? view.sizeThatFits(.init(width: limit, height: nil)) : ideal
-            if x > 0 && x + size.width > limit {
+            let ideal = LayoutDimensions.measured(view.sizeThatFits(.unspecified))
+            let size: CGSize
+            if let limit, ideal.width > limit {
+                let constrained = view.sizeThatFits(.init(width: limit, height: nil))
+                size = LayoutDimensions.measured(constrained, fallback: ideal)
+            } else {
+                size = ideal
+            }
+            if let limit, x > 0 && x + size.width > limit {
                 x = 0
                 y += height + 2
                 height = 0
@@ -32,7 +39,7 @@ private struct ReviewFlow: Layout {
             longest = max(longest, x + size.width)
             x += size.width + 6
         }
-        return (CGSize(width: limit.isFinite ? limit : longest, height: y + height), frames)
+        return (LayoutDimensions.measured(CGSize(width: limit ?? longest, height: y + height)), frames)
     }
 }
 

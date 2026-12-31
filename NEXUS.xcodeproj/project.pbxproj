@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 110;
+	objectVersion = 77;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -30,7 +30,8 @@
 /* End PBXTargetDependency section */
 
 /* Begin PBXFileReference section */
-        471000000000000000000001 /* Sprint2.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Configuration/Sprint2.xcconfig; sourceTree = "<group>"; };
+		F19000000000000000000001 /* LocalTests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Configuration/LocalTests.xcconfig; sourceTree = "<group>"; };
+        471000000000000000000001 /* HostedDefaults.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Configuration/HostedDefaults.xcconfig; sourceTree = "<group>"; };
 		37026F4930B95D6B00F4AD67 /* NEXUS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NEXUS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A11000000000000000000002 /* NEXUSUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NEXUSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -69,6 +70,7 @@
 			isa = PBXGroup;
 			children = (
 				471000000000000000000001,
+				F19000000000000000000001,
 				37026F4B30B95D6B00F4AD67 /* NEXUS */,
 				A11000000000000000000001 /* NEXUSUITests */,
 				37026F4A30B95D6B00F4AD67 /* Products */,
@@ -128,8 +130,8 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
-				LastSwiftUpdateCheck = 2700;
-				LastUpgradeCheck = 2700;
+				LastSwiftUpdateCheck = 2660;
+				LastUpgradeCheck = 2660;
 				TargetAttributes = {
 					A11000000000000000000003 = {
 						CreatedOnToolsVersion = 27.0;
@@ -408,12 +410,126 @@
 			};
 			name = Release;
 		};
+		F19000000000000000000002 /* LocalTests configuration for PBXProject "NEXUS" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphonesimulator;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = LocalTests;
+		};
+		F19000000000000000000003 /* LocalTests configuration for PBXNativeTarget "NEXUS" */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F19000000000000000000001;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "NEXUS";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Unmute to send your voice from this device to the lounge member you selected, or check your microphone locally.";
+				INFOPLIST_FILE = Configuration/Info.plist;
+				OTHER_LDFLAGS = ("$(inherited)", "-ObjC",);
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = BP.NEXUS.Sprint2.LocalTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = LocalTests;
+		};
+		F19000000000000000000004 /* LocalTests NEXUSUITests */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F19000000000000000000001;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = BP.NEXUS.Sprint2.LocalTests.UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = NEXUS;
+			};
+			name = LocalTests;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
 		37026F4430B95D6B00F4AD67 /* Build configuration list for PBXProject "NEXUS" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
+				F19000000000000000000002 /* LocalTests */,
 				37026F5230B95D6D00F4AD67 /* Debug configuration for PBXProject "NEXUS" */,
 				37026F5330B95D6D00F4AD67 /* Release configuration for PBXProject "NEXUS" */,
 			);
@@ -422,6 +538,7 @@
 		37026F5430B95D6D00F4AD67 /* Build configuration list for PBXNativeTarget "NEXUS" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
+				F19000000000000000000003 /* LocalTests */,
 				37026F5530B95D6D00F4AD67 /* Debug configuration for PBXNativeTarget "NEXUS" */,
 				37026F5630B95D6D00F4AD67 /* Release configuration for PBXNativeTarget "NEXUS" */,
 			);
@@ -429,12 +546,11 @@
 		};
 		A11000000000000000000008 /* NEXUSUITests configurations */ = {
 			isa = XCConfigurationList;
-			buildConfigurations = (A11000000000000000000009 /* Debug */, A1100000000000000000000A /* Release */,);
+			buildConfigurations = (F19000000000000000000004 /* LocalTests */, A11000000000000000000009 /* Debug */, A1100000000000000000000A /* Release */,);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
 	};
 	rootObject = 37026F4130B95D6B00F4AD67 /* Project object */;
-	validationLevel = 1;
 }

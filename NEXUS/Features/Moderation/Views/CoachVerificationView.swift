@@ -242,9 +242,12 @@ private struct CoachApplicationDetailView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .tint(NexusTheme.accent)
         .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") { editingReason = false }.accessibilityIdentifier("coach.keyboardDone")
+            if editingReason {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { editingReason = false }
+                        .accessibilityIdentifier("coach.keyboardDone")
+                        .accessibilityHint("Dismiss the keyboard")
+                }
             }
         }
         .sheet(item: $draft.confirmation) { request in

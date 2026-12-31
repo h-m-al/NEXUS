@@ -6,6 +6,18 @@
 <p align="center"><strong>Good company. Better games.</strong><br>
 A SwiftUI app for finding teammates, talking through a play and practising with a coach.</p>
 
+**[Instructor setup · Firebase-connected app](START-HERE.md)** · [Twelve feature checks](docs/READINESS.md#final-feature-list) · [Service status](docs/HOSTING.md)
+
+## Run the assessed application
+
+**Section 4 · Group 4 · Release 21 connected candidate · Folder 12** for IT8108 Mobile Programming. Use the same source for both devices. Only the team-supplied client overlay and approved fictional logins are separate.
+
+1. Verify the ZIP and extract it locally. In Finder put the private `Hosted.xcconfig` beside `Configuration/HostedDefaults.xcconfig`. Keep the configured folder outside Git.
+2. Open **NEXUS.xcodeproj → NEXUS** in Xcode 26.6 or 27, let Swift packages resolve, select an iOS 26+ simulator and press **⌘R**. Check the Firebase project against the private sheet. Missing settings block entry.
+3. Sign in as Player on iPhone and Teammate on iPad. Confirm both identities in Profile and verify an approved two-way Inbox exchange. See the [instructor walkthrough](START-HERE.md#walkthrough) for both coaches and Admin.
+
+**Assessment boundary.** Run uses Firebase Authentication, Firestore and Realtime Database. The local test action (⌘U) and the separate offline project are rehearsal paths. Protected Cloudinary delivery and privileged worker actions still require an independently verified service. See [what requires a live retest](docs/READINESS.md#release-21-retest).
+
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#connected-rehearsal">Connected rehearsal</a> ·
@@ -29,15 +41,36 @@ Save a Rocket League clip and open **Play** to find squads for that game. Claim 
 
 All six screenshots come from the native iPhone Simulator running the offline build `remote-f841e0c1`. They show fictional data. The connected checks below use separate authenticated accounts.
 
+## Hosted test status
+
+[Retest the three classroom failures and six runtime warnings](docs/NATIVE-CHECKS.md#release-21-regressions) on both devices before acceptance. The prior Xcode 26.6 run passed seven of ten local methods. This corrected archive has no native result yet. It keeps all 17 native methods and the same Xcode 26.6 and 27 project files. Windows checks do not establish a native pass.
+
+**Run and Test use different configurations.** ⌘R opens the hosted app in a configured project. ⌘U uses an isolated simulator app with ten local tests and no client overlay. The seven remaining methods use disposable Firebase emulators. From the unmodified extraction, use [the Mac verification procedure](docs/NATIVE-CHECKS.md#release-21-fast-path). Existing screenshots illustrate an earlier offline build. They cannot establish live access.
+
+Private lounge entry requires a current seat **and** a current trusted grant. A failed service check preserves the seat and offers a retry. No public room replaces a private lounge. The server waits briefly for a simultaneous renewal and independently checks the next caller.
+
+A missing squad write response now triggers one authenticated comparison with the saved membership and waitlist. A failed check, a changed sign-in or an explicit denial cannot confirm a new seat. The server checks trusted operations separately from protected media access. [Run the two-device retest](docs/READINESS.md#release-21-retest) and record the actual result before assessment.
+
+**This archive awaits native validation.** The full app uses live Firebase for accounts, shared records, lounge membership and signalling. Render media was last recorded as disabled and its capacity through semester end remains unverified. Independent workers for private squad access, coach publication, achievement summaries and account enforcement are pending. Record each blocked flow separately. Earlier test clips are unavailable. The [combined service](docs/HOSTING.md#one-service-for-the-remaining-trusted-operations) is prepared locally. Activation is paused.
+
+**[Mac walkthrough](docs/MAC-CLOUD.md)** · [Feature checks](docs/READINESS.md) · [Service operators](docs/ASUS-HOSTED.md) · [Physical voice](docs/VOICE-DEVICE.md)
+
 ## Quick start
 
-Use an **Apple silicon Mac with Xcode 27** and an iPhone or iPad Simulator running iOS or iPadOS 26 or later. The projects use object version 110. Xcode 26 compatibility is unverified.
+Use an **Apple silicon Mac with Xcode 26.6 or 27** and an iPhone or iPad Simulator running iOS or iPadOS 26 or later. Both projects use the synchronized-folder format (77), Swift 5 language mode and iOS 26.0 deployment. Keep this format when Xcode offers to upgrade it. Run the native checks on each Xcode version before claiming a pass.
 
 | Choose a run | Project and scheme | What it exercises |
 | --- | --- | --- |
+| **Hosted assessment** | `NEXUS.xcodeproj` → **NEXUS** | Same live Firebase configuration in Debug and Release. The separate client file is required. |
 | Offline tour | `NEXUS-Class.xcodeproj` → **NEXUS** | Bundled video, local roles, saved state and a microphone check. No server or Firebase SDK download required. |
-| Connected rehearsal | `NEXUS.xcodeproj` → **NEXUS**, Debug | Independent users, Firebase emulators, local media, security rules and two-person voice on the same Mac. |
-| Hosted integration | Full project with a private client configuration | Real providers and trusted workers. The operator supplies access separately. |
+| Connected rehearsal | `NEXUS-Class.xcodeproj` → **NEXUS-Emulator**, Debug | Separate users, local Firebase emulators, simulated media storage, security rules and pairwise voice on the same Mac. |
+
+### Test the hosted build
+
+1. Verify [the clean archive](docs/MAC-CLOUD.md#check-the-archive) and use a fresh private extraction. Place the approved six-line client file at `Configuration/Hosted.xcconfig`, next to `HostedDefaults.xcconfig`. Keep it out of Git, the source ZIP and every Xcode target.
+2. Open `NEXUS.xcodeproj`, choose **NEXUS** and an iPhone simulator. Allow the Firebase SDK download and press **⌘R**. Verify the **Firebase** label followed by the exact project ID in the private handout on the sign-in screen. If the setup message appears, [check the client file and rebuild](docs/MAC-CLOUD.md#recover-from-a-failed-launch).
+3. Use the privately supplied fictional **Player** login. Repeat as **Teammate** on an iPad simulator with the developer laptop off. Compare the same authorized record on both. **Echo Rain** and **Nova Reed** are coach roles for comparison. **Admin** reviews reports and applications. Check account access privately before class.
+4. Use an approved controlled inbox for new-account and password recovery checks. A fresh registration starts with ordinary privileges. Follow the [hosted walkthrough](docs/MAC-CLOUD.md) to test audio with a signed physical device. The evaluator needs no CLI login, server key, separate certificate or developer laptop to sign in.
 
 ### Try the app offline
 
@@ -50,7 +83,7 @@ The projects share a bundle identifier. Use separate, fresh simulators for offli
 
 ## Connected rehearsal
 
-Install Python 3.10+, Swift 6.2+, Node.js 22+ with npm, and JDK 21 or later. Select the full Xcode installation in **Xcode → Settings → Locations → Command Line Tools**. Allow time for the first dependency and emulator downloads. The lockfile pins Firebase CLI 15.39.0.
+Install Python 3.10+, Swift 6.2+, Node.js 24 with npm, and JDK 21 or later. Select the full Xcode installation in **Xcode → Settings → Locations → Command Line Tools**. Allow time for the first dependency and emulator downloads. The lockfile pins Firebase CLI 15.39.0.
 
 **Start in the repository root.** Run one line at a time and stop on any error. No Firebase account or billing setup is needed for these local checks.
 
@@ -63,21 +96,21 @@ cd backend
 npm ci --ignore-scripts --no-audit --no-fund
 ```
 
-Choose **one** source of disposable logins. If the team supplied a private handout, keep it outside Git and run `ACCOUNTS="$HOME/NEXUS-Private/README.txt"` with its actual path. Otherwise, generate four emulator logins once. Keep that file off screen during the demonstration.
+Generate four disposable emulator logins once. Keep the output file outside the project and off screen. Never pass the hosted account handout to these scripts.
 
 ```sh
 ACCOUNTS="$HOME/NEXUS-local-accounts.txt"
 node tools/classroom.mjs create "$ACCOUNTS"
 ```
 
-For an existing file, skip `create`. From `backend`, validate the accounts, then start a fresh session.
+For a previously generated emulator file, skip `create`. From `backend`, validate the accounts, then start a fresh session.
 
 ```sh
 node tools/class-stack.mjs verify "$ACCOUNTS"
 node tools/class-stack.mjs start "$ACCOUNTS"
 ```
 
-Wait for **NEXUS ready on this computer**. Keep Terminal open. Run `NEXUS.xcodeproj` in Debug on two simulators. Confirm **Local Firebase emulator** before entering the private logins. Use **Log in** for each identity.
+Wait for **NEXUS ready on this computer**. Keep Terminal open. Run the **NEXUS-Emulator** scheme in `NEXUS-Class.xcodeproj` in Debug from Xcode on both simulators. Use Xcode Run again after termination so the opt-in stays explicit. Confirm **Local Firebase emulator** before entering the disposable emulator logins. Use **Log in** for each identity.
 
 | Try this with two clients | What to check |
 | --- | --- |
@@ -124,26 +157,27 @@ The [app entry](NEXUS/NEXUSApp.swift) and [workspace](NEXUS/ContentView.swift) r
 | Accounts and data | [Swift services](NEXUS/Features/Discovery/Core) call Firebase REST APIs. Authentication identifies the user. Firestore stores profiles, clips, messages, reports and bookings. |
 | Voice | Realtime Database controls lounge membership and signalling. The [WebKit client](NEXUS/Features/Discovery/Views/lounge-voice.html) connects two participants using WebRTC. Audio requires a network that allows direct peer connections. |
 | Safety | [Firestore](backend/firestore.rules) and [Realtime Database](backend/database.rules.json) enforce access. Trusted workers handle privileged operations. A coach claim does not grant moderation access. |
-| Media | The [gateway](backend/media/highlight-gateway.mjs) checks identity and approval before serving private media. Hosted uploads use signed, authenticated Cloudinary delivery, MP4 only, up to 8 MiB. |
+| Media | The [gateway](backend/hosted/Gateway.mjs) checks identity and approval. The Cloudinary adapter supports signed, authenticated MP4 delivery up to 8 MiB. The [local gateway](backend/media/highlight-gateway.mjs) uses disposable storage. |
 | Scheduling | Quotes use integer fils. Calendar reservations use versioned writes. A quote never charges a payment method. |
 
 ### Hosted configuration
 
-Follow the [backend guide](backend/README.md) and [data contracts](backend/SCHEMA.md) before connecting to a real project. Keep the private client overlay outside the checkout. Only the trusted operator holds Cloudinary credentials and the approved worker policy. The public policy rejects hosted startup by design. A hosted media gateway requires validated HTTPS.
+The [backend guide](backend/README.md) and [data contracts](backend/SCHEMA.md) describe authorization and storage. Firebase Authentication, Firestore and Realtime Database use direct HTTPS requests. The app sends media requests only to the gateway selected in [hosted defaults](Configuration/HostedDefaults.xcconfig), which the setup checks compare with the [server destination](backend/hosted/media-origin.json). Keep provider signing credentials and trusted operator access server-side. No evaluator should run an operator command.
 
-The full project pins Firebase Apple SDK **12.6.0**. Analytics stays off during rehearsal. Hosted event delivery, real email delivery and two-device microphone behaviour require independent checks. The local role selector never grants Firebase privileges.
+The full project pins Firebase Apple SDK **12.6.0**. Google Analytics collection stays off. **Admin → Reports → Community analytics** uses existing timestamped Firestore records for 24-hour and seven-day totals. Clip drafts can include failed uploads. A report decision can still be awaiting enforcement. Check counters, access and refresh behaviour on the hosted build.
 
 ## Verification
 
-The Windows checks for the reviewed application inputs (`c6fff42164c9`) included 355 Swift tests with emulator fixtures, 67 backend tests and two independent synthetic-audio runs. The iPhone screenshots show the offline app. The full SDK build and connected iPhone and iPad tests require Xcode.
+Use a separate clean extraction for automated tests. The [native inventory](docs/NATIVE-CHECKS.md#native-test-inventory) lists 17 distinct UI methods. These tests use offline or emulator fixtures. Verify genuine hosted sign-in, email delivery, two-client changes, Cloudinary video and physical audio separately. Historical measurements are in the [evidence matrix](docs/READINESS.md).
 
-The Windows booking probe intermittently failed on cold emulator starts. One diagnostic recorded a timeout while reading availability. If availability is uncertain, use **Refresh** and check both calendars before submitting another change. Local response-loss tests recovered the confirmed opening without repeating the write.
+The earlier Windows booking probe intermittently failed on cold emulator starts. One diagnostic recorded a timeout while reading availability. If availability is uncertain, use **Refresh** and check both calendars before submitting another change. Local response-loss tests recovered the confirmed opening without repeating the write.
 
-Stop the interactive stack before running automated checks. Start in the repository root.
+Install the locked backend dependencies as described under [Connected rehearsal](#connected-rehearsal). Stop the interactive stack before running automated checks. Start in the project root.
 
 ```sh
 swift test --no-parallel
-python3 -B -m unittest test_analytics
+python3 -B -m unittest test_analytics test_cloud_preparation
+node --test backend/tests/voice-recovery.test.mjs
 python3 -B -m unittest discover -s scripts
 cd backend
 npm test
@@ -155,7 +189,7 @@ cd ..
 
 The default Swift run skips tests that need live local fixtures. See the [connected test instructions](backend/README.md#optional-interactive-regression-pass) to exercise those paths. The [native checklist](docs/NATIVE-CHECKS.md) covers device setup, role changes, accessibility and diagnostic evidence. Drag [NEXUS Motion](Samples/NEXUS-Motion.mp4) onto a simulator to import a sample into Photos.
 
-On the Mac, run the following after the connected setup has cached the emulator binaries. Check both build logs for warnings. The four UI suites run in disposable projects that exclude Analytics. The first command below builds the full SDK project in Debug and Release.
+On the Mac, run the following after the connected setup has cached the emulator binaries. Check both build logs for warnings. The four UI suites run in disposable projects that exclude Analytics. The first command below builds the unconfigured full SDK project in Debug and Release. For compiled private settings, follow [the hosted build checks](docs/MAC-CLOUD.md#optional-verified-build-route).
 
 ```sh
 python3 -B mac_full_build.py
@@ -177,7 +211,7 @@ python3 -B review_mac.py enforcement --device both
 | Sayed | Marketplace and authentication | Matchmaking and messaging |
 | Mohammed Almeshari | Voice lounges and moderation | Marketplace and authentication |
 
-The [contribution record](docs/CONTRIBUTIONS.md) links responsibilities to examples from the team's original commits and describes asset provenance and AI-assisted development. Git history preserves individual authorship.
+The [contribution record](docs/CONTRIBUTIONS.md) links responsibilities to examples from the team's original commits and describes asset provenance and AI-assisted development. The original Git repository preserves individual authorship. This archive contains source only. Compare the tested source against the repository before sharing a revision.
 
 ## Credits and references
 

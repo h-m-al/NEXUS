@@ -146,9 +146,10 @@ struct BookingEditor: View {
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
             if editing {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { editing = false }.accessibilityIdentifier("booking.keyboardDone")
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { editing = false }
+                        .accessibilityIdentifier("booking.keyboardDone")
+                        .accessibilityHint("Dismiss the keyboard")
                 }
             }
         }

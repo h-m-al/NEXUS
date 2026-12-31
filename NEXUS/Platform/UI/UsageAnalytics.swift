@@ -72,7 +72,7 @@ struct AnalyticsPrivacyView: View {
             } footer: {
                 Text(analytics.isAvailable
                      ? "Optional for this installation. Firebase records app usage and clip play requests. NEXUS does not attach account names, messages or report contents. You can turn this off here."
-                     : "Analytics is off. This build has no matching Firebase Analytics configuration.")
+                     : "Optional Google Analytics is off. On connected accounts, moderators can count service timestamps for submissions and decisions without reading message or voice content in the analytics view.")
             }
         }
         .nexusReadingColumn(maximum: 600)

@@ -35,6 +35,7 @@ struct FirebaseLoungeForm: View {
     @State private var removing: Partner?
     @State private var closing: ManagedLounge?
     @State private var confirmSwitch = false
+    @State private var priorRoom: String?
     @State private var subscription: Subscription?
     @State private var status = LoungeSubscriptionState.connecting
     @State private var failure: String?
@@ -67,6 +68,15 @@ struct FirebaseLoungeForm: View {
     var body: some View {
         if let watching = subscription {
             roomSummary(watching)
+                .modifier(WorkspaceDetailBack(
+                    title: "Back to lounges", identifier: "lounge.navigationBack",
+                    visible: canReturnFromPreview, enabled: !model.busy,
+                    action: {
+                        guard subscription == watching, canReturnFromPreview else { return }
+                        clear()
+                        room = ""
+                    }
+                ))
             if let managed, managed.ownerUID == model.account.identity?.userID, failure == nil {
                 hostControls(managed)
             }
@@ -74,6 +84,12 @@ struct FirebaseLoungeForm: View {
         } else {
             LoungeDirectorySections(account: model.account, code: $room, open: preview)
         }
+    }
+
+    // Once seated, use the existing explicit switch/leave confirmation.
+    private var canReturnFromPreview: Bool {
+        guard case .live(let roster) = status else { return false }
+        return !roster.joined && partner == nil && failure == nil && !confirmSwitch && priorRoom == nil
     }
 
     private func roomSummary(_ watching: Subscription) -> some View {
@@ -100,10 +116,11 @@ struct FirebaseLoungeForm: View {
                 else { clear(); room = "" }
             }
             .confirmationDialog("Switch lounges?", isPresented: $confirmSwitch, titleVisibility: .visible) {
-                Button("Switch and keep membership") { clear(); room = "" }
-                Button("Leave lounge", role: .destructive) { changeMembership(false, watching: watching, returnToList: true) }
+                Button("Leave and choose another lounge", role: .destructive) {
+                    changeMembership(false, watching: watching, returnToList: true)
+                }
                 Button("Stay in lounge", role: .cancel) { }
-            } message: { Text("Switching alone keeps your name in the room. Leaving removes it. Your squad seat is safe.") }
+            } message: { Text("Leaving ends voice and frees this room’s place. Your squad seat stays yours.") }
         }
     }
 
@@ -138,6 +155,16 @@ struct FirebaseLoungeForm: View {
                 Button("Leave lounge", role: .destructive) { changeMembership(false, watching: watching) }
                 Button("Stay in lounge", role: .cancel) {}
             } message: { _ in Text("If you joined through a squad, you’ll keep your seat.") }
+        .confirmationDialog("Move to this lounge?", isPresented: Binding(
+            get: { priorRoom != nil }, set: { if !$0 { priorRoom = nil } }),
+            titleVisibility: .visible, presenting: priorRoom) { previous in
+                Button("Leave previous lounge and join muted") {
+                    changeMembership(true, watching: current, leaving: previous)
+                }
+                Button("Stay in previous lounge", role: .cancel) {}
+            } message: { _ in
+                Text("This ends the previous voice connection and frees its room seat first. Your squad seat stays yours.")
+            }
         .onChange(of: call.suspensionEnd) { _, end in
             if end != nil { suspensionEnd = end }
         }
@@ -158,6 +185,22 @@ struct FirebaseLoungeForm: View {
             }
         }
         .task(id: active) {
+            guard let watching = active, let squad = FirebaseSquadCatalog.squad(forRoom: watching.room),
+                  !model.account.configuration.isEmulator else { return }
+            do {
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .seconds(1))
+                    guard case .live = status, failure == nil else { continue }
+                    _ = try await model.account.maintainLease(squad)
+                }
+            } catch is CancellationError { return }
+            catch {
+                guard !Task.isCancelled, active == watching else { return }
+                endHere()
+                failure = "Private room access could not be renewed. Check your squad seat and reconnect."
+            }
+        }
+        .task(id: active) {
             guard let watching = active else { return }
             do {
                 try await checkManaged(watching)
@@ -169,6 +212,8 @@ struct FirebaseLoungeForm: View {
                     }
                     status = change
                     if case .live(let roster) = change {
+                        FirebaseLoungeService(account: model.account).observeSeat(
+                            roster.joined, room: watching.room, owner: roster.currentUser)
                         updateLabels(roster)
                         if let partner, !roster.joined || !roster.members.contains(partner.id) {
                             roomNotice = roster.joined ? "\(partner.label) left the room. You’re still a member." : "You’re no longer in this lounge."
@@ -248,7 +293,12 @@ struct FirebaseLoungeForm: View {
                     if lockedOut { Text("The host has locked this room. Wait for it to reopen.").font(.callout) }
                     Button(roster.joined ? "Leave lounge" : "Join lounge", role: roster.joined ? .destructive : nil) {
                         if roster.joined { leaveRequest = watching }
-                        else { changeMembership(true, watching: watching) }
+                        else {
+                            let previous = call.connection?.person.room ??
+                                FirebaseLoungeService(account: model.account).rememberedRoom()
+                            if let previous, previous != watching.room { priorRoom = previous }
+                            else { changeMembership(true, watching: watching) }
+                        }
                     }
                         .disabled(lockedOut)
                         .buttonStyle(StudioAction())
@@ -386,13 +436,23 @@ struct FirebaseLoungeForm: View {
         }
     }
 
-    private func changeMembership(_ joined: Bool, watching: Subscription, returnToList: Bool = false) {
-        guard subscription == watching, !model.busy else { return }
+    private func changeMembership(_ joined: Bool, watching: Subscription, returnToList: Bool = false,
+                                  leaving prior: String? = nil) {
+        guard subscription == watching, !model.busy, let owner = model.account.identity?.userID else { return }
         if !joined { endHere() }
         model.perform {
             roomNotice = nil
             do {
-                try await FirebaseLoungeService(account: model.account).setJoined(joined, room: watching.room)
+                let service = FirebaseLoungeService(account: model.account)
+                if let prior, joined, prior != watching.room {
+                    if call.connection?.person.room == prior { call.stop() }
+                    // A failed leave must not be followed by a join.
+                    try await service.setJoined(false, room: prior)
+                    guard subscription == watching, model.account.identity?.userID == owner else { return nil }
+                    try Task.checkCancellation()
+                    roomNotice = "Previous lounge left. Joining this one muted…"
+                }
+                try await service.setJoined(joined, room: watching.room)
                 guard subscription == watching else { return nil }
                 membershipFeedback += 1
                 if !joined && returnToList {
@@ -403,7 +463,10 @@ struct FirebaseLoungeForm: View {
                 if joined { suspensionEnd = nil } else { endHere() }
                 roomNotice = joined ? "You joined this room. Your microphone is off." : "You’re no longer in this lounge."
             } catch let restriction as LoungeSuspension {
-                if subscription == watching { suspensionEnd = restriction.endsAt }
+                if subscription == watching { roomNotice = nil; suspensionEnd = restriction.endsAt }
+            } catch {
+                if subscription == watching { roomNotice = nil }
+                throw error
             }
             return nil
         }
@@ -419,6 +482,7 @@ struct FirebaseLoungeForm: View {
         removing = nil
         closing = nil
         confirmSwitch = false
+        priorRoom = nil
         leaveRequest = nil
         roomNotice = nil
         suspensionEnd = nil

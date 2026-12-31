@@ -5,12 +5,15 @@ struct CoachPracticeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var library: CoachPracticeLibrary
     @State private var creating: PracticePlan?
+    private let inSession: Bool
 
     init(personaID: String) {
+        inSession = false
         _library = State(initialValue: CoachPracticeLibrary(personaID: personaID))
     }
 
-    init(library: CoachPracticeLibrary) {
+    init(library: CoachPracticeLibrary, inSession: Bool = false) {
+        self.inSession = inSession
         _library = State(initialValue: library)
     }
 
@@ -30,7 +33,7 @@ struct CoachPracticeView: View {
                         } else {
                             ForEach(library.plans) { plan in
                                 NavigationLink {
-                                    PracticePlanDetail(library: library, source: plan, template: false)
+                                    PracticePlanDetail(library: library, source: plan, template: false, inSession: inSession)
                                 } label: { planLabel(plan) }
                                 .accessibilityIdentifier("practice.plan." + plan.id)
                             }
@@ -39,7 +42,7 @@ struct CoachPracticeView: View {
                     Section("Sample drills") {
                         ForEach(PracticePlan.samples) { plan in
                             NavigationLink {
-                                PracticePlanDetail(library: library, source: plan, template: true)
+                                PracticePlanDetail(library: library, source: plan, template: true, inSession: inSession)
                             } label: { planLabel(plan) }
                         }
                     }
@@ -60,8 +63,9 @@ struct CoachPracticeView: View {
             }
         }
         .navigationTitle("Practice library")
-        .studioSheet(item: $creating) { draft in
-            PracticePlanEditor(library: library, initial: draft, original: nil)
+        .practiceEditor(item: $creating, inSession: inSession) { draft in
+            PracticePlanEditor(library: library, initial: draft, original: nil,
+                               sessionSelection: inSession ? $creating : nil)
         }
     }
 
@@ -76,6 +80,7 @@ private struct PracticePlanDetail: View {
     let library: CoachPracticeLibrary
     let source: PracticePlan
     let template: Bool
+    let inSession: Bool
     @State private var editor: PracticePlan?
     @State private var deleting: PracticePlan?
     @State private var issue: String?
@@ -109,6 +114,7 @@ private struct PracticePlanDetail: View {
                             savedCopy = nil
                             editor = template ? .new(from: plan) : plan
                         }
+                        .accessibilityIdentifier("practice.edit")
                         .disabled(library.loadError != nil)
                         if let savedCopy { Label("Saved to My plans · " + savedCopy, systemImage: "checkmark") }
                         if !template {
@@ -125,8 +131,9 @@ private struct PracticePlanDetail: View {
         .navigationTitle(template ? "Sample drill" : "Practice plan")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: library.refresh)
-        .studioSheet(item: $editor) { initial in
-            PracticePlanEditor(library: library, initial: initial, original: template ? nil : initial) { title in
+        .practiceEditor(item: $editor, inSession: inSession) { initial in
+            PracticePlanEditor(library: library, initial: initial, original: template ? nil : initial,
+                               sessionSelection: inSession ? $editor : nil) { title in
                 if template { savedCopy = title }
             }
         }
@@ -144,11 +151,31 @@ private struct PracticePlanDetail: View {
     }
 }
 
+// Session details already owns a modal NavigationStack. In that flow,
+// push the editor into the same stack, keeping standalone libraries unchanged.
+private extension View {
+    @MainActor @ViewBuilder
+    func practiceEditor<Panel: View>(item: Binding<PracticePlan?>, inSession: Bool,
+                                     @ViewBuilder editor: @escaping (PracticePlan) -> Panel) -> some View {
+        if inSession {
+            navigationDestination(isPresented: Binding(
+                get: { item.wrappedValue != nil },
+                set: { if !$0 { item.wrappedValue = nil } }
+            )) {
+                if let draft = item.wrappedValue { editor(draft) }
+            }
+        } else {
+            studioSheet(item: item, content: editor)
+        }
+    }
+}
+
 private struct PracticePlanEditor: View {
     @Environment(\.dismiss) private var dismiss
     let library: CoachPracticeLibrary
     let initial: PracticePlan
     let original: PracticePlan?
+    let sessionSelection: Binding<PracticePlan?>?
     let didSave: (String) -> Void
     @State private var draft: PracticePlan
     @State private var issue: String?
@@ -156,59 +183,80 @@ private struct PracticePlanEditor: View {
     @State private var discarding = false
 
     init(library: CoachPracticeLibrary, initial: PracticePlan, original: PracticePlan?,
+         sessionSelection: Binding<PracticePlan?>?,
          didSave: @escaping (String) -> Void = { _ in }) {
         self.library = library
         self.initial = initial
+        self.sessionSelection = sessionSelection
         self.original = original
         self.didSave = didSave
         _draft = State(initialValue: initial)
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Plan details") {
-                    TextField("Plan title", text: $draft.title)
-                    TextField("Game", text: $draft.game)
-                }
-                Section("Learning objective") {
-                    TextField("What should the player learn?", text: $draft.objective, axis: .vertical).lineLimit(2...5)
-                }
-                Section {
-                    TextField("Steps", text: Binding(get: { draft.steps.joined(separator: "\n") },
-                                                     set: { draft.steps = $0.components(separatedBy: "\n") }), axis: .vertical)
-                        .lineLimit(3...12)
-                } header: { Text("Run the drill") } footer: { Text("Write one step per line. Include up to 12 steps.") }
-                Section("Ask the player") {
-                    TextField("Debrief question", text: $draft.debrief, axis: .vertical).lineLimit(2...5)
-                }
-            }
-            .nexusReadingColumn(maximum: 620).scrollDismissesKeyboard(.interactively)
-            .navigationTitle(original == nil ? "New practice plan" : "Edit practice plan")
-            .navigationBarTitleDisplayMode(.inline)
-            .interactiveDismissDisabled(initial != draft)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { if initial == draft { dismiss() } else { discarding = true } }
-                }
-                ToolbarItem(placement: .confirmationAction) { Button("Save", action: save) }
-            }
-            .confirmationDialog("Discard your edits?", isPresented: $discarding, titleVisibility: .visible) {
-                Button("Discard", role: .destructive) { dismiss() }
-                Button("Keep editing", role: .cancel) {}
-            }
-            .alert("Could not save plan", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
-                if changedElsewhere { Button("Review saved version") { dismiss() } }
-                Button("OK", role: .cancel) {}
-            } message: { Text(issue ?? "") }
+        if sessionSelection != nil {
+            fields.navigationBarBackButtonHidden(true)
+        } else {
+            NavigationStack { fields }
         }
+    }
+
+    private var fields: some View {
+        Form {
+            Section("Plan details") {
+                TextField("Plan title", text: $draft.title)
+                    .accessibilityIdentifier("practice.field.title")
+                TextField("Game", text: $draft.game)
+                    .accessibilityIdentifier("practice.field.game")
+            }
+            Section("Learning objective") {
+                TextField("What should the player learn?", text: $draft.objective, axis: .vertical).lineLimit(2...5)
+                    .accessibilityIdentifier("practice.field.objective")
+            }
+            Section {
+                TextField("Steps", text: Binding(get: { draft.steps.joined(separator: "\n") },
+                                                 set: { draft.steps = $0.components(separatedBy: "\n") }), axis: .vertical)
+                    .lineLimit(3...12)
+                    .accessibilityIdentifier("practice.field.steps")
+            } header: { Text("Run the drill") } footer: { Text("Write one step per line. Include up to 12 steps.") }
+            Section("Ask the player") {
+                TextField("Debrief question", text: $draft.debrief, axis: .vertical).lineLimit(2...5)
+                    .accessibilityIdentifier("practice.field.debrief")
+            }
+        }
+        .nexusReadingColumn(maximum: 620).scrollDismissesKeyboard(.interactively)
+        .navigationTitle(original == nil ? "New practice plan" : "Edit practice plan")
+        .navigationBarTitleDisplayMode(.inline)
+        .interactiveDismissDisabled(initial != draft)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { if initial == draft { closeEditor() } else { discarding = true } }
+                    .accessibilityIdentifier("practice.cancel")
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save", action: save).accessibilityIdentifier("practice.save")
+            }
+        }
+        .confirmationDialog("Discard your edits?", isPresented: $discarding, titleVisibility: .visible) {
+            Button("Discard", role: .destructive) { closeEditor() }
+            Button("Keep editing", role: .cancel) {}
+        }
+        .alert("Could not save plan", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+            if changedElsewhere { Button("Review saved version") { closeEditor() } }
+            Button("OK", role: .cancel) {}
+        } message: { Text(issue ?? "") }
+    }
+
+    private func closeEditor() {
+        if let sessionSelection { sessionSelection.wrappedValue = nil }
+        else { dismiss() }
     }
 
     private func save() {
         do {
             try library.save(draft, replacing: original)
             didSave(draft.title.trimmingCharacters(in: .whitespacesAndNewlines))
-            dismiss()
+            closeEditor()
         } catch {
             changedElsewhere = (error as? PracticeIssue) == .changed
             issue = error.localizedDescription

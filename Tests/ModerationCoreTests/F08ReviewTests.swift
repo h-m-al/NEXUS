@@ -18,6 +18,33 @@ private final class ApplicationStore: CoachVerificationRepository {
 
 @MainActor
 struct F08ReviewTests {
+    @Test func phantomRejectionSurvivesConfirmationCancelAndReload() throws {
+        let store = ApplicationStore()
+        let model = CoachVerificationViewModel(repository: store)
+        model.loadIfNeeded()
+        let item = try #require(model.application(withID: "NXC-1001"))
+        #expect(item.displayName == "Phantom" && item.status == .pending)
+        var draft = CoachReviewDraft(text: "Bad")
+        draft.prepare(item, decision: .rejected)
+        #expect(draft.confirmation == nil && store.writes == 0)
+        let explanation = "Describe how you teach the skills in your coaching plan."
+        draft.text = explanation
+        draft.prepare(item, decision: .rejected)
+        let first = try #require(draft.confirmation)
+        #expect(first.reason == explanation && first.application.id == item.id)
+        draft.confirmation = nil
+        #expect(draft.text == explanation && store.writes == 0)
+        draft.prepare(item, decision: .rejected)
+        let next = try #require(draft.confirmation)
+        #expect(first.id != next.id && next.reason == explanation)
+        let saved = draft.submit(next, to: model)
+        #expect(saved && store.writes == 1)
+        let reopened = CoachVerificationViewModel(repository: store)
+        reopened.loadIfNeeded()
+        let recorded = try #require(reopened.application(withID: item.id))
+        #expect(recorded.reviewNote == explanation && recorded.status == .rejected)
+    }
+
     @Test func trimmedReasonMatchesSubmissionAndLimits() {
         let full = String(repeating: "ab", count: 250)
         for value in ["", " \n\t ", "Bad", "abcdefg", " 1234567 ", full + "x", "........", "aaaaaaaa",

@@ -34,15 +34,25 @@ import EmulatorTestSupport
         try await cases.submitReport(id: reportID, subject: "account-case", reason: "Repeated abuse", evidence: "Confirmed incidents", reportedUID: uid)
         let item = try await review.record(.reports, id: reportID.uuidString)
         await #expect(throws: CaseServiceIssue.denied) { try await cases.review(item, decision: "banned", note: "Not a reviewer") }
-        #expect(try await review.review(item, decision: "banned", note: "Confirmed repeated abuse.") == "banRequested")
+        let explanation = "Confirmed repeated abuse."
+        let context = "Matched separate incident references in the staff review."
+        await #expect(throws: CaseServiceIssue.invalidInput("Write a separate staff note that differs from the explanation.")) {
+            _ = try await review.review(item, decision: "banned", note: explanation, staffContext: explanation)
+        }
+        #expect(try await review.record(.reports, id: reportID.uuidString) == item)
+        #expect(try await review.review(item, decision: "banned", note: explanation, staffContext: context) == "banRequested")
         let receipt = try await ModerationLoopback.settled(cases, id: reportID, pending: "banRequested")
         try #require(receipt.status == "banned" && receipt.banAppliedAt != nil, "Start the local account ban worker.")
+        #expect(receipt.reviewNote == explanation)
+        #expect(try await review.staffContext(for: receipt) == context)
+        await #expect(throws: CaseServiceIssue.denied) { _ = try await cases.staffContext(for: receipt) }
         let promoted = try await FirebaseSquadMembership(account: peer).roster(squad)
         #expect(promoted.joined && promoted.count == 2)
         let temporaryID = UUID()
         try await cases.submitReport(id: temporaryID, subject: "separate-case", reason: "Abuse", evidence: "Separate issue", reportedUID: uid)
         let next = try await review.record(.reports, id: temporaryID.uuidString)
-        _ = try await review.review(next, decision: "accountSuspended", note: "Independent request.")
+        _ = try await review.review(next, decision: "accountSuspended", note: "Independent request.",
+                                    staffContext: "Reviewed an independent incident in the follow-up case.")
         #expect(try await ModerationLoopback.settled(cases, id: temporaryID, pending: "accountSuspensionRequested").status == "accountSuspensionUnavailable")
         #expect(try await status(firestore, token: token.idToken) == 403)
         #expect([401, 403].contains(try await status(rtdb)))

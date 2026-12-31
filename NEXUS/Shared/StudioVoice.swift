@@ -48,7 +48,7 @@ struct StudioVoiceControls: View {
                 .accessibilityLabel(muted ? "Unmute local seat" : "Mute local seat")
                 .accessibilityHint("Local microphone check only. No sound is sent.")
                 .disabled(deafened || requesting)
-            control(deafened ? "Undeafen" : "Deafen", deafened ? "ear.slash.fill" : "headphones",
+            control(deafened ? "Undeafen" : "Deafen", deafened ? "speaker.slash.fill" : "headphones",
                     deafened ? NexusTheme.gold : NexusTheme.text, deafen)
                 .accessibilityIdentifier("lounge.deafen")
             control("Leave lounge", "phone.down.fill", NexusTheme.danger, leave)
@@ -71,6 +71,23 @@ struct StudioVoiceControls: View {
             .frame(maxWidth: .infinity, minHeight: 48, alignment: type >= .xxLarge ? .leading : .center)
             .contentShape(.rect)
         }.accessibilityLabel(name)
+    }
+}
+
+// Keep the tab view mounted across every mute, reconnect and tab change.
+// Use the native accessory above the tab bar. Older runtimes and large text
+// use a top inset so the call never competes with the bottom navigation.
+extension View {
+    @ViewBuilder func nexusVoiceAccessory<Bar: View>(
+        visible: Bool, largeText: Bool, @ViewBuilder bar: () -> Bar
+    ) -> some View {
+        if #available(iOS 26.1, *), !largeText {
+            self.tabViewBottomAccessory(isEnabled: visible) { bar() }
+        } else {
+            self.safeAreaInset(edge: .top, spacing: 0) {
+                if visible { bar() }
+            }
+        }
     }
 }
 
@@ -101,8 +118,8 @@ struct StudioMicBar: View {
                         .contentTransition(reduced || quiet ? .identity : .symbolEffect(.replace))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(title).font(.headline).lineLimit(type.isAccessibilitySize ? 2 : 1)
-                        Text(status).font(.subheadline.weight(.medium))
+                        Text(title).font(.subheadline.weight(.semibold)).lineLimit(type.isAccessibilitySize ? 2 : 1)
+                        Text(status).font(.caption.weight(.medium))
                             .foregroundStyle(sending ? NexusTheme.gold : NexusTheme.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -131,9 +148,9 @@ struct StudioMicBar: View {
                 .accessibilityIdentifier("lounge.quickMute")
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 6)
+        .padding(.horizontal, 12)
         .frame(maxWidth: 720).background(NexusTheme.raised, in: RoundedRectangle(cornerRadius: 18))
-        .padding(.horizontal, 12).padding(.vertical, 4)
+        .padding(.horizontal, 6)
         .animation(NexusMotion.response(reduced: reduced || quiet), value: state)
     }
 }
@@ -189,12 +206,14 @@ final class StudioLocalVoice {
 struct LocalVoiceDock: ViewModifier {
     let model: CommunityViewModel
     @State private var desk = StudioLocalVoice()
+    @Environment(\.dynamicTypeSize) private var dockSize
     @Environment(\.scenePhase) private var phase
 
     func body(content: Content) -> some View {
         content
             .environment(desk)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .nexusVoiceAccessory(visible: desk.minimized && desk.session?.seat != nil,
+                                  largeText: dockSize.isAccessibilitySize) {
                 if desk.minimized, let room = desk.room, let session = desk.session, let seat = session.seat {
                     StudioMicBar(title: room.title, state: seat.deafened ? .deafened : seat.muted ? .muted : .sending,
                                  local: true, show: { desk.resume() }, mute: { session.setAudio(muted: true, deafened: seat.deafened) })

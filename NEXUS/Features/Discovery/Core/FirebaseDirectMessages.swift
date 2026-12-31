@@ -121,6 +121,29 @@ struct ConnectedMessageHistory {
         return threads
     }
 
+    /// A normal refresh only rereads the newest page. For older messages in
+    /// view, check the sender's outstanding receipts without replaying every page.
+    @MainActor
+    func checkingReceipts(viewer: String, peer: String, visible: Set<String>,
+                          fetch: (String) async throws -> ConnectedMessage) async throws -> Self {
+        guard !visible.isEmpty, messages.count > Self.pageSize else { return self }
+        var next = self
+        for index in messages.indices.dropFirst(Self.pageSize) {
+            let old = messages[index]
+            guard old.sender == viewer, old.recipient == peer, old.readAt == nil,
+                  visible.contains(old.id) else { continue }
+            try Task.checkCancellation()
+            let fresh = try await fetch(old.id)
+            try Task.checkCancellation()
+            guard fresh.id == old.id, fresh.sender == viewer, fresh.recipient == peer,
+                  fresh.serverTimestamp == old.serverTimestamp, fresh.body == old.body else {
+                throw CaseServiceIssue.invalidResponse
+            }
+            if fresh.readAt != nil { next.messages[index] = fresh }
+        }
+        return next
+    }
+
     @MainActor
     func loading(more: Bool, recheckReceipts: Bool = false,
                  fetch: (ConnectedMessage?) async throws -> [ConnectedMessage]) async throws -> Self {
@@ -349,7 +372,10 @@ struct FirebaseDirectMessages {
     }
 
     private func request(_ input: URLRequest) async throws -> Data {
-        guard viewer == account.identity?.userID else { throw IdentityIssue.signInAgain }
+        guard let current = account.identity?.userID else { throw IdentityIssue.signInAgain }
+        // A queued action from a dismissed conversation belongs to its original
+        // viewer. Cancel it without signing the newly selected account out.
+        guard viewer == current else { throw CancellationError() }
         let (data, status) = try await account.authorized(input)
         guard (200..<300).contains(status) else {
             struct Failure: Decodable { struct Detail: Decodable { let status: String }; let error: Detail }

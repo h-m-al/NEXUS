@@ -1,8 +1,8 @@
-// Only public application identifiers belong here. Use Local.xcconfig for a team build.
-NEXUS_ALLOW_LOCAL_EMULATORS = YES
+// Isolated simulator rehearsals never load the private client overlay.
+NEXUS_ALLOW_LOCAL_EMULATORS = NO
 NEXUS_FIREBASE_PROJECT_ID =
 NEXUS_FIREBASE_WEB_API_KEY =
 NEXUS_FIREBASE_DATABASE_URL =
 NEXUS_HIGHLIGHT_MEDIA_URL =
 NEXUS_CLOUDINARY_CLOUD =
-#include? "Local.xcconfig"
+NEXUS_APPROVED_MEDIA_URL =

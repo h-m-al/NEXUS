@@ -1,4 +1,5 @@
 #if NEXUS_CONNECTED_QA && targetEnvironment(simulator)
+import CoreGraphics
 import Foundation
 import XCTest
 
@@ -64,8 +65,20 @@ final class ConnectedPracticeTests: XCTestCase {
         print("NEXUS_STAGE REPORT_LOGIN")
         try login(scenario.player, destination: "Reels")
         tab("Play")
-        tap(app.segmentedControls.buttons["Lounges"])
+        let squad = prefixed("squad.detail.")
+        tap(squad)
+        let backToSquads = element("squad.navigationBack")
+        XCTAssertTrue(backToSquads.waitForExistence(timeout: 12))
+        XCTAssertEqual(app.navigationBars.buttons.matching(identifier: "squad.navigationBack").count, 1)
+        tap(backToSquads)
+        reveal(squad)
+        tap(app.segmentedControls.buttons["Lounges"], reverse: true)
         XCTAssertEqual(scenario.room, "commons")
+        tap(element("lounge.commons"))
+        let previewBack = element("lounge.navigationBack")
+        XCTAssertTrue(previewBack.waitForExistence(timeout: 12))
+        XCTAssertEqual(app.navigationBars.buttons.matching(identifier: "lounge.navigationBack").count, 1)
+        tap(previewBack)
         tap(element("lounge.commons"))
         tap(element("lounge.join"))
         print("NEXUS_STAGE ROOM")
@@ -83,6 +96,7 @@ final class ConnectedPracticeTests: XCTestCase {
         XCTAssertTrue(leave.waitForNonExistence(timeout: 8))
         XCTAssertTrue(stay.waitForNonExistence(timeout: 8))
         XCTAssertTrue(element("lounge.leave").exists, "Cancellation must preserve membership")
+        XCTAssertFalse(previewBack.exists, "A joined lounge must keep its explicit leave confirmation")
 
         print("NEXUS_STAGE REPORT")
         tap(options)
@@ -233,7 +247,8 @@ final class ConnectedPracticeTests: XCTestCase {
 
         print("NEXUS_STAGE ELIGIBLE")
         try login(scenario.player, destination: "Reels")
-        tryJoinPublicRoom(secondRoom)
+        XCTAssertEqual(scenario.room, "commons")
+        tryJoinPublicRoom(secondRoom, leavingCommons: true)
         reveal(element("lounge.leave"))
         let ownState = element("lounge.personalState")
         reveal(ownState)
@@ -245,9 +260,20 @@ final class ConnectedPracticeTests: XCTestCase {
     }
 
     @MainActor
-    private func tryJoinPublicRoom(_ id: String) {
+    private func tryJoinPublicRoom(_ id: String, leavingCommons: Bool = false) {
         tab("Play")
         tap(app.segmentedControls.buttons["Lounges"])
+        if leavingCommons {
+            // The reporter cancelled Leave during the first test. Explicitly
+            // release that verified seat before attempting the second join.
+            tap(element("lounge.commons"))
+            let leave = element("lounge.leave")
+            reveal(leave)
+            tap(app.buttons["Change lounge"], reverse: true)
+            tap(app.buttons["Leave and choose another lounge"])
+            XCTAssertTrue(leave.waitForNonExistence(timeout: 15))
+            XCTAssertTrue(element("lounge.code").waitForExistence(timeout: 15))
+        }
         enter(id, into: "lounge.code")
         tap(element("lounge.preview"))
         let join = element("lounge.join")
@@ -341,6 +367,14 @@ final class ConnectedPracticeTests: XCTestCase {
         reveal(profile)
         XCTAssertTrue(profile.label.contains("Dune Coach"))
         tap(profile)
+        let backToCoaches = element("coaches.navigationBack")
+        XCTAssertTrue(backToCoaches.waitForExistence(timeout: 12))
+        XCTAssertEqual(app.navigationBars.buttons.matching(identifier: "coaches.navigationBack").count, 1)
+        tap(backToCoaches)
+        tap(profile)
+        XCTAssertTrue(backToCoaches.waitForExistence(timeout: 12))
+        XCTAssertEqual(app.navigationBars.buttons.matching(identifier: "coaches.navigationBack").count, 1)
+        XCTAssertTrue(element("coaches.back").waitForExistence(timeout: 12))
         let first = prefixed("booking.slot.")
         reveal(first)
         let slot = first.identifier
@@ -349,6 +383,19 @@ final class ConnectedPracticeTests: XCTestCase {
         let focus = element("booking.focus")
         enter("Retake timing", into: "booking.focus")
         finishEditing("booking.keyboardDone")
+        tab("Coaches")
+        XCTAssertTrue(backToCoaches.waitForExistence(timeout: 12))
+        XCTAssertEqual(app.navigationBars.buttons.matching(identifier: "coaches.navigationBack").count, 1)
+        tap(backToCoaches)
+        let discardRequest = app.alerts["Discard this request?"]
+        visible(discardRequest)
+        tap(discardRequest.buttons["Keep editing"])
+        XCTAssertTrue(discardRequest.waitForNonExistence(timeout: 8))
+        reveal(focus)
+        XCTAssertEqual(focus.value as? String, "Retake timing")
+        let retainedSlot = element(slot)
+        reveal(retainedSlot, reverse: true)
+        XCTAssertTrue(retainedSlot.wait(for: \.isSelected, toEqual: true, timeout: 8))
         let review = element("booking.review")
         reveal(review)
         XCTAssertTrue(review.isEnabled)
@@ -383,6 +430,147 @@ final class ConnectedPracticeTests: XCTestCase {
         capture("09-session-request")
     }
 
+    /// Use the genuine pending request before accepting it. One tap per opening,
+    /// no presentation retries. Hold across the five-second live calendar tick.
+    @MainActor
+    private func checkDashboardPresentations(_ id: String) {
+        for pass in 0..<2 {
+            let details = app.navigationBars["Session details"]
+            tap(element("sessions.details." + id), reverse: true)
+            XCTAssertTrue(details.waitForExistence(timeout: 6))
+            let refresh = app.buttons["Refresh details"]
+            tap(refresh)
+            let identity = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", id, id)
+            let session = app.descendants(matching: .any).matching(identity).firstMatch
+            XCTAssertTrue(session.waitForExistence(timeout: 12), "Wrong or missing booking after reload")
+            if pass == 0 { XCTAssertFalse(details.waitForNonExistence(timeout: 6)) }
+            tap(element("booking.session.done"))
+            XCTAssertTrue(details.waitForNonExistence(timeout: 6))
+
+            let closeMove = element("booking.move.close")
+            tap(element("sessions.reschedule." + id))
+            visible(closeMove)
+            if pass == 0 { XCTAssertFalse(closeMove.waitForNonExistence(timeout: 6)) }
+            tap(closeMove)
+            XCTAssertTrue(closeMove.waitForNonExistence(timeout: 6))
+
+            let cancel = element("booking.decline.close")
+            tap(element("sessions.decline." + id), reverse: true)
+            visible(cancel)
+            let reason = element("booking.decline.reason")
+            reveal(reason)
+            let draft = "Practice conflict only"
+            XCTAssertNotEqual(reason.value as? String, draft)
+            if pass == 0 {
+                enter(draft, into: "booking.decline.reason")
+                finishEditing("booking.decline.keyboardDone")
+                XCUIDevice.shared.press(.home)
+                app.activate()
+                XCTAssertTrue(cancel.waitForExistence(timeout: 6))
+                XCTAssertFalse(cancel.waitForNonExistence(timeout: 6))
+                XCTAssertEqual(reason.value as? String, draft)
+                tap(cancel)
+                let discard = app.alerts["Discard your changes?"]
+                tap(discard.buttons["Keep editing"])
+                XCTAssertTrue(discard.waitForNonExistence(timeout: 5))
+                XCTAssertEqual(reason.value as? String, draft)
+                tap(cancel)
+                tap(discard.buttons["Discard changes"])
+            } else {
+                tap(cancel)
+            }
+            XCTAssertTrue(cancel.waitForNonExistence(timeout: 6))
+            let pending = element("sessions.status." + id)
+            reveal(pending, reverse: true)
+            XCTAssertEqual(pending.label, "Status: Pending coach confirmation")
+        }
+    }
+
+    /// One detail sheet must survive the entire nested route. No retries or
+    /// re-opening Session details between Attach, Cancel, Save and Replace.
+    @MainActor
+    private func attachPracticePlan(_ id: String) throws -> String {
+        let done = element("booking.session.done")
+        let attach = element("booking.plan.attach")
+        let cancel = element("booking.plan.cancel")
+        let library = element("booking.plan.library")
+        tap(element("sessions.details." + id))
+        visible(done)
+        tap(attach)
+        visible(cancel)
+        XCTAssertFalse(cancel.waitForNonExistence(timeout: 6))
+        tap(cancel)
+        visible(done)
+        XCTAssertTrue(app.navigationBars["Session details"].exists)
+        tap(attach)
+        tap(library)
+        let create = element("practice.new")
+        tap(create)
+        tap(element("practice.cancel"))
+        visible(create)
+        tap(create)
+        let title = "Session drills " + String(id.prefix(8))
+        enter(title, into: "practice.field.title")
+        enter("VALORANT", into: "practice.field.game")
+        enter("Practice a coordinated entry", into: "practice.field.objective")
+        enter("Call the entry\nTrade the duel", into: "practice.field.steps")
+        enter("What worked?", into: "practice.field.debrief")
+        tap(element("practice.save"))
+        visible(create)
+        let row = prefixed("practice.plan.")
+        reveal(row)
+        let planID = String(row.identifier.dropFirst("practice.plan.".count))
+        XCTAssertNotNil(UUID(uuidString: planID))
+        let select = element("booking.plan.choose." + planID)
+        tap(app.navigationBars["Practice library"].buttons.element(boundBy: 0))
+        tap(select)
+        visible(done)
+        reveal(element("booking.plan.debrief"))
+        onScreen(text: "What worked?")
+        XCTAssertTrue(element("booking.plan.remove").waitForExistence(timeout: 10))
+
+        tap(attach, reverse: true)
+        tap(library)
+        tap(element("practice.plan." + planID))
+        tap(element("practice.edit"))
+        let question = element("practice.field.debrief")
+        reveal(question)
+        XCTAssertEqual(question.value as? String, "What worked?")
+        tap(question)
+        question.typeText("Revision ")
+        let edited = try XCTUnwrap(question.value as? String)
+        XCTAssertTrue(edited.contains("Revision"))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(question.waitForExistence(timeout: 8))
+        XCTAssertEqual(question.value as? String, edited)
+        tap(element("practice.save"))
+        tap(app.navigationBars["Practice plan"].buttons.element(boundBy: 0))
+        tap(app.navigationBars["Practice library"].buttons.element(boundBy: 0))
+        tap(select)
+        visible(done)
+        reveal(element("booking.plan.debrief"))
+        onScreen(text: edited)
+        tap(done)
+        XCTAssertTrue(done.waitForNonExistence(timeout: 8))
+        return edited
+    }
+
+    @MainActor
+    private func verifyPlayerPlan(_ id: String, question: String) {
+        tap(element("sessions.details." + id))
+        let done = element("booking.session.done")
+        visible(done)
+        reveal(element("booking.plan.debrief"))
+        onScreen(text: question)
+        onScreen(text: "1. Call the entry")
+        onScreen(text: "2. Trade the duel")
+        XCTAssertFalse(element("booking.plan.attach").exists)
+        XCTAssertFalse(element("booking.plan.remove").exists)
+        tap(done)
+        XCTAssertTrue(done.waitForNonExistence(timeout: 8))
+    }
+
     @MainActor
     func testCoachConfirmsAndPlayerReopensTheSameSession() throws {
         let scenario = try begin()
@@ -395,6 +583,7 @@ final class ConnectedPracticeTests: XCTestCase {
         XCTAssertEqual(pending.label, "Status: Pending coach confirmation")
         checkParticipant(id, expected: "Player · @DunePilot")
         onScreen(text: "Retake timing")
+        checkDashboardPresentations(id)
         let accept = element("sessions.accept." + id)
         tap(accept)
         let prompt = app.alerts["Accept this request?"]
@@ -412,6 +601,7 @@ final class ConnectedPracticeTests: XCTestCase {
         XCTAssertTrue(status.wait(for: \.label, toEqual: "Status: Confirmed", timeout: 15))
         checkParticipant(id, expected: "Player · @DunePilot")
         capture("10-coach-confirmed")
+        let revisedQuestion = try attachPracticePlan(id)
         logout()
         try login(scenario.player, destination: "Reels")
         tab("Coaches")
@@ -423,6 +613,7 @@ final class ConnectedPracticeTests: XCTestCase {
         onScreen(text: "BD 3.000")
         attach(Data(id.utf8), name: "confirmed-booking-id", type: "public.plain-text")
         capture("11-player-confirmed")
+        verifyPlayerPlan(id, question: revisedQuestion)
     }
 
     @MainActor
@@ -440,6 +631,11 @@ final class ConnectedPracticeTests: XCTestCase {
         email.typeText(person.email)
         tap(password)
         password.typeText(person.password)
+        if app.keyboards.firstMatch.exists {
+            let actions = app.buttons.matching(identifier: "auth.dismissKeyboard")
+            XCTAssertTrue(actions.firstMatch.waitForExistence(timeout: 3), "Missing keyboard action")
+            XCTAssertEqual(actions.count, 1, "Duplicate login keyboard actions")
+        }
         let submit = app.buttons["auth.submit"]
         if !submit.isHittable { finishEditing("auth.dismissKeyboard") }
         reveal(submit)
@@ -510,6 +706,7 @@ final class ConnectedPracticeTests: XCTestCase {
         guard keyboard.exists else { return }
         let done = app.buttons[id]
         if done.waitForExistence(timeout: 1), done.isHittable {
+            XCTAssertEqual(app.buttons.matching(identifier: id).count, 1, "Duplicate keyboard actions")
             done.tap()
         } else if keyboard.buttons["Hide keyboard"].isHittable {
             keyboard.buttons["Hide keyboard"].tap()

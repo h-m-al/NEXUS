@@ -25,6 +25,8 @@
 	<string>$(NEXUS_FIREBASE_WEB_API_KEY)</string>
 	<key>NexusHighlightMediaURL</key>
 	<string>$(NEXUS_HIGHLIGHT_MEDIA_URL)</string>
+	<key>NexusApprovedMediaURL</key>
+	<string>$(NEXUS_APPROVED_MEDIA_URL)</string>
 	<key>NexusCloudinaryCloud</key>
 	<string>$(NEXUS_CLOUDINARY_CLOUD)</string>
 	<key>NSLocalNetworkUsageDescription</key>

@@ -27,7 +27,11 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(settings.pop(POLICY), "NO")
         self.assertFalse(any(settings.values()))
         defaults = (CONFIG / "Sprint2.xcconfig").read_text(encoding="utf-8")
-        self.assertLess(defaults.index(POLICY + " = YES"), defaults.index('#include? "Local.xcconfig"'))
+        self.assertNotIn("#include", defaults)
+        self.assertIn(POLICY + " = NO", defaults)
+        hosted = (CONFIG / "HostedDefaults.xcconfig").read_text(encoding="utf-8")
+        self.assertLess(hosted.index('#include? "Hosted.xcconfig"'), hosted.index(POLICY + " = NO"))
+        self.assertNotIn('Local.xcconfig', hosted)
 
     def test_hosted_pair_disables_fallback_and_excludes_unrelated_settings(self):
         inputs = {**PAIR, POLICY: "YES", "UNRELATED": "ignore"}

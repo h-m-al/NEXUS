@@ -7,8 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-ORIGIN = 'https://nexus-media.test:9443'
-PIN = '6471043d2f91fc23cf6b822ec2e02bd558589298a822653d7556e784f0dc272d'
+PIN = 'a1f9a748f92a3859baee1f75b1ffcce8762cb1fab58ca5214b4f2841811d1e02'
 
 def need(ok):
     if not ok:
@@ -27,13 +26,16 @@ def main():
     full, files = classroom.inputs()
     original = classroom.config(args.config)
     from scripts.configure_hosted_simulator import client_settings, write_overlay
+    # A paired build must never silently fall back to the classroom address.
+    from prepare_cloud import pinned_origin
+    destination = pinned_origin(files)
     proposed = dict(original)
     proposed['NEXUS_FIREBASE_DATABASE_URL'] = original['NEXUS_FIREBASE_DATABASE_URL'].replace('$()', '')
-    proposed['NEXUS_HIGHLIGHT_MEDIA_URL'] = ORIGIN
+    proposed['NEXUS_HIGHLIGHT_MEDIA_URL'] = destination
     verified = client_settings(proposed)
     need(set(verified)==set(original) and verified['NEXUS_ALLOW_LOCAL_EMULATORS']=='NO')
     need([k for k in verified if verified[k] != original[k]]==['NEXUS_HIGHLIGHT_MEDIA_URL'])
-    need(verified['NEXUS_HIGHLIGHT_MEDIA_URL'].replace('$()', '')==ORIGIN)
+    need(verified['NEXUS_HIGHLIGHT_MEDIA_URL'].replace('$()', '')==destination)
     print('NEXUS verified. Only the HTTPS media destination would change. No network probe performed.')
     if args.build:
         need(sys.platform=='darwin')

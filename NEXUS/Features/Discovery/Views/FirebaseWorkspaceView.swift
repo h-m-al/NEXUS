@@ -1,8 +1,81 @@
 import Foundation
 import SwiftUI
 
+private enum NexusAuthInput: Hashable { case email, password, confirmation }
+
+private extension EnvironmentValues {
+    @Entry var workspaceDetailReturnRequest = 0
+    @Entry var workspaceBackTap = 0
+}
+
+private nonisolated struct WorkspaceBackItem: Equatable, Sendable {
+    let title: String
+    let identifier: String
+    let enabled: Bool
+}
+
+private nonisolated struct WorkspaceBackKey: PreferenceKey {
+    static let defaultValue: WorkspaceBackItem? = nil
+    static func reduce(value: inout WorkspaceBackItem?, nextValue: () -> WorkspaceBackItem?) {
+        value = nextValue() ?? value
+    }
+}
+
+/// A Form can expand a Section into multiple rows. Only the enclosing
+/// screen installs a toolbar button, regardless of how many rows are visible.
+@MainActor
+private struct WorkspaceBackBar: ViewModifier {
+    @State private var item: WorkspaceBackItem?
+    @State private var tap = 0
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.workspaceBackTap, tap)
+            .onPreferenceChange(WorkspaceBackKey.self) { [selection = $item] next in
+                selection.wrappedValue = next
+            }
+            .toolbar {
+                if let item {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(LocalizedStringKey(item.title), systemImage: "chevron.backward") { tap &+= 1 }
+                            .labelStyle(.iconOnly)
+                            .accessibilityIdentifier(item.identifier)
+                            .disabled(!item.enabled)
+                    }
+                }
+            }
+    }
+}
+
+@MainActor
+struct WorkspaceDetailBack: ViewModifier {
+    @Environment(\.workspaceDetailReturnRequest) private var request
+    @Environment(\.workspaceBackTap) private var tap
+    let title: String
+    let identifier: String
+    var visible = true
+    var enabled = true
+    var allowsRetap = false
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .preference(key: WorkspaceBackKey.self, value: visible
+                ? WorkspaceBackItem(title: title, identifier: identifier, enabled: enabled) : nil)
+            .onChange(of: tap) { _, _ in
+                guard visible, enabled else { return }
+                action()
+            }
+            .onChange(of: request) { _, _ in
+                guard visible, enabled, allowsRetap else { return }
+                action()
+            }
+    }
+}
+
 @MainActor
 struct FirebaseWorkspaceView: View {
+    @FocusState private var authInput: NexusAuthInput?
     let demoSession: DemoSessionViewModel?
     @State private var model: FirebaseWorkspaceModel
     @State private var draft = AccountEntryDraft()
@@ -73,12 +146,19 @@ struct FirebaseWorkspaceView: View {
                     Form {
                         Section {
                             NexusBrandHeader().padding(.vertical, 4)
+                            if model.account.configuration.isEmulator {
+                                Label("Local testing only", systemImage: "desktopcomputer")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NexusTheme.gold)
+                                Text("For live accounts, open the private Xcode project created by the team’s Mac launcher.")
+                                    .font(.footnote).foregroundStyle(NexusTheme.secondary)
+                            }
                             if let demoSession {
                                 NavigationLink("Explore the local demo") { DemoAccessView(model: demoSession) }
                             }
                         }
                         if retrySavedSession { Button("Retry saved sign-in", action: restore) }
-                        FirebaseAccessForm(model: model, draft: $draft)
+                        FirebaseAccessForm(model: model, draft: $draft, focus: $authInput)
                         if UsageAnalytics.shared.isAvailable {
                             Section { NavigationLink("Usage data settings") { AnalyticsPrivacyView() } }
                         }
@@ -91,6 +171,15 @@ struct FirebaseWorkspaceView: View {
                     .scrollDismissesKeyboard(.interactively)
                     .nexusReadingColumn(maximum: 610)
                     .navigationTitle(draft.action.title)
+                    .toolbar {
+                        if authInput != nil {
+                            ToolbarItemGroup(placement: .keyboard) {
+                                Spacer()
+                                Button("Done") { authInput = nil }
+                                    .accessibilityIdentifier("auth.dismissKeyboard")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -141,11 +230,26 @@ private struct FirebaseWorkspaceStatus: View {
 }
 
 @MainActor
+struct WorkspaceFormHeader: View {
+    let model: FirebaseWorkspaceModel
+    let showWarning: Bool
+    let openWarnings: () -> Void
+
+    var body: some View {
+        FirebaseWorkspaceStatus(model: model)
+        if showWarning {
+            Section {
+                Button("Review your account warning", systemImage: "exclamationmark.bubble", action: openWarnings)
+            }
+        }
+    }
+}
+
+@MainActor
 private struct FirebaseAccessForm: View {
     let model: FirebaseWorkspaceModel
     @Binding var draft: AccountEntryDraft
-    private enum Input: Hashable { case email, password, confirmation }
-    @FocusState private var focus: Input?
+    @FocusState.Binding var focus: NexusAuthInput?
     @AccessibilityFocusState private var noticeFocus: Bool
     @State private var requestedValidation = false
 
@@ -199,7 +303,9 @@ private struct FirebaseAccessForm: View {
                     .accessibilityIdentifier("auth.confirmation")
             }
             if let message = model.notice {
-                Label(message, systemImage: model.failed ? "exclamationmark.circle" : "checkmark.circle")
+                Label(model.account.configuration.isEmulator && message == IdentityIssue.unavailable.localizedDescription
+                      ? "The Firebase emulator is unavailable. Start the local services on this Mac, or open the hosted project for live sign-in."
+                      : message, systemImage: model.failed ? "exclamationmark.circle" : "checkmark.circle")
                     .font(.callout)
                     .foregroundStyle(model.failed ? NexusTheme.danger : NexusTheme.text)
                     .fixedSize(horizontal: false, vertical: true)
@@ -240,14 +346,6 @@ private struct FirebaseAccessForm: View {
         }
         .onChange(of: draft.password) { _, new in
             if !model.busy && !new.isEmpty { model.clearMessage() }
-        }
-        .toolbar {
-            if focus != nil {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { focus = nil }.accessibilityIdentifier("auth.dismissKeyboard")
-                }
-            }
         }
     }
 
@@ -318,7 +416,7 @@ private struct FirebaseAccountDesk: View {
     @State private var unreadWarning = false
     private struct WarningLookup: Equatable { let page: FirebaseWorkspacePage; let foreground: Bool }
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    private enum ReportField: Hashable { case reason, details }
+    private enum ReportField: Hashable { case subject, reportedUID, reason, details }
     @FocusState private var reportFocus: ReportField?
     @State private var selectedRoom = ""
     @State private var messagePeer: String?
@@ -368,6 +466,7 @@ private struct FirebaseAccountDesk: View {
             Button("Keep editing", role: .cancel) {}
         } message: { Text("Unsaved changes on this device will be lost. Your submitted activity stays on your account.") }
         .preference(key: AccountAppearanceKey.self, value: accountMode)
+        .environment(\.workspaceDetailReturnRequest, navigation.detailReturnRequest)
         .environment(\.nexusAccountAppearance, accountMode)
         .environment(\.nexusDefaultClipMute, display.muteClips)
         .environment(\.nexusQuietMotion, display.reduceMotion || systemReduceMotion)
@@ -412,15 +511,41 @@ private struct FirebaseAccountDesk: View {
         }
     }
 
+    private var formHeader: WorkspaceFormHeader {
+        WorkspaceFormHeader(model: model, showWarning: unreadWarning && navigation.page != .warnings) {
+            navigation.open(.warnings)
+        }
+    }
+
     private func workspaceForm(_ tab: FirebaseWorkspaceTab, title: String) -> some View {
-        Form {
-            if navigation.selected == tab {
-                FirebaseWorkspaceStatus(model: model)
-                if unreadWarning && navigation.page != .warnings {
-                    Section {
-                        Button("Review your account warning", systemImage: "exclamationmark.bubble") { navigation.open(.warnings) }
+        workspaceBody(tab)
+        .modifier(WorkspaceBackBar())
+        .scrollDismissesKeyboard(.interactively)
+        .nexusReadingColumn(maximum: 760)
+        .navigationTitle(title)
+            .toolbar {
+                if navigation.selected == tab && navigation.page == .report && reportFocus != nil {
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("Done") { reportFocus = nil }.accessibilityIdentifier("report.dismissKeyboard")
                     }
                 }
+            }
+    }
+
+    @ViewBuilder private func workspaceBody(_ tab: FirebaseWorkspaceTab) -> some View {
+        if (tab == .coaching || tab == .inbox) && navigation.selected == tab {
+            // Cross-section sheets belong to the Form, independent of row visibility.
+            pageContent
+        } else {
+            standardForm(tab)
+        }
+    }
+
+    private func standardForm(_ tab: FirebaseWorkspaceTab) -> some View {
+        Form {
+            if navigation.selected == tab {
+                formHeader
                 if tab == .play {
                     Section {
                         Picker("Play", selection: Binding(get: { navigation.page }, set: { navigation.open($0) })) {
@@ -492,9 +617,6 @@ private struct FirebaseAccountDesk: View {
                 }
             }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .nexusReadingColumn(maximum: 760)
-        .navigationTitle(title)
     }
 
     @ViewBuilder private var pageContent: some View {
@@ -511,6 +633,7 @@ private struct FirebaseAccountDesk: View {
                     Button("Choose another item") { startReport() }
                 } else {
                     TextField("Item or content ID", text: $report.subject)
+                        .focused($reportFocus, equals: .subject)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     Menu("Choose a catalog highlight") {
                         ForEach(LocalHighlightRepository.catalog) { clip in
@@ -518,6 +641,7 @@ private struct FirebaseAccountDesk: View {
                         }
                     }
                     TextField("Reported player’s account ID (optional)", text: $report.reportedUID)
+                        .focused($reportFocus, equals: .reportedUID)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
                 TextField("Reason", text: $report.reason, axis: .vertical).lineLimit(1...4).privacySensitive()
@@ -550,14 +674,6 @@ private struct FirebaseAccountDesk: View {
                      "Include the item ID and describe what the moderator should check.")
             }
             .muteForPrivateTask()
-            .toolbar {
-                if reportFocus != nil {
-                    ToolbarItemGroup(placement: .keyboard) {
-                        Spacer()
-                        Button("Done") { reportFocus = nil }.accessibilityIdentifier("report.dismissKeyboard")
-                    }
-                }
-            }
             if let lastSubmittedReceipt {
                 Section("Latest report receipt") {
                     Label("Submitted for review", systemImage: "checkmark.circle.fill")
@@ -619,13 +735,13 @@ private struct FirebaseAccountDesk: View {
                 startReport(subjectID: "player-" + id, owner: id, title: "Player @" + handle)
             }
         case .messages:
-            FirebaseInboxForm(model: model, viewer: account.userID, requestedPeer: $messagePeer)
+            FirebaseInboxForm(model: model, viewer: account.userID, header: formHeader, requestedPeer: $messagePeer)
         case .lounge:
             FirebaseLoungeForm(model: model, selectedRoom: $selectedRoom) { member in
                 startReport(subjectID: member.subject, member: member)
             }
         case .sessions:
-            FirebaseCoachingForm(model: model, account: account, context: $coaching) { peer in
+            FirebaseCoachingForm(model: model, account: account, header: formHeader, context: $coaching) { peer in
                 messagePeer = peer
                 navigation.open(.messages)
             }
@@ -635,6 +751,10 @@ private struct FirebaseAccountDesk: View {
                     Section {
                         NavigationLink("Review submitted clips") { CommunityClipReview(service: .init(account: model.account)) }
                             .accessibilityIdentifier("review.clips")
+                        NavigationLink { AdminActivityView(model: model) } label: {
+                            Label("Community analytics", systemImage: "chart.bar")
+                        }
+                        .accessibilityIdentifier("review.analytics")
                         if model.account.configuration.isEmulator {
                             NavigationLink { WarningAppealQueue(account: model.account) } label: {
                                 Label("Warning appeals", systemImage: "doc.text")
@@ -695,17 +815,6 @@ private struct FirebaseApplicantForm: View {
             [name, game, statement].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         }
 
-        var issue: String? {
-            for (value, limit, title) in [(name, 100, "Display name"), (game, 100, "Game"), (statement, 1000, "Experience")] {
-                if value.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count > limit {
-                    return "\(title) can have up to \(limit) characters."
-                }
-            }
-            return nil
-        }
-        var complete: Bool {
-            issue == nil && [name, game, statement].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        }
     }
 
     let model: FirebaseWorkspaceModel
@@ -714,6 +823,21 @@ private struct FirebaseApplicantForm: View {
     @State private var application: ConnectedCase?
     private enum Field { case name, game, statement }
     @FocusState private var focus: Field?
+
+    private var draftIssue: String? {
+        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let game = draft.game.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.statement.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count > 1000 {
+            return "Experience can have up to 1000 characters."
+        }
+        guard !name.isEmpty, !game.isEmpty, let uid = model.account.identity?.userID else { return nil }
+        return PublicCoachFields.issue(name: name, game: game, applicant: uid)
+    }
+
+    private var canSubmit: Bool {
+        model.account.identity != nil && draftIssue == nil &&
+            [draft.name, draft.game, draft.statement].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
 
     var body: some View {
         Section {
@@ -724,34 +848,37 @@ private struct FirebaseApplicantForm: View {
             } else if checked {
                 StudioHeading(symbol: "sportscourt", eyebrow: "Coach application", title: "Share your experience",
                               detail: "One application per account. A moderator will review these details.")
-                TextField("Display name", text: $draft.name)
+                TextField("Public gaming alias", text: $draft.name)
                     .focused($focus, equals: .name).submitLabel(.next).onSubmit { focus = .game }
+                    .autocorrectionDisabled()
                     .accessibilityIdentifier("application.name")
                 TextField("Game", text: $draft.game)
                     .focused($focus, equals: .game).submitLabel(.next).onSubmit { focus = .statement }
                     .accessibilityIdentifier("application.game")
+                Text("Only your alias and game become public if approved. Use a fictional alias without your real name or account ID.")
+                    .font(.footnote).foregroundStyle(NexusTheme.secondary)
                 TextField("Coaching experience", text: $draft.statement, axis: .vertical)
                     .lineLimit(3...8).focused($focus, equals: .statement)
                     .accessibilityIdentifier("application.experience")
-                if let issue = draft.issue { NexusFeedback(message: issue, problem: true) }
+                if let issue = draftIssue { NexusFeedback(message: issue, problem: true) }
                 Text("Describe how you help players improve. Leave out private contact details.")
                     .font(.footnote).foregroundStyle(NexusTheme.secondary)
                 Button("Submit application") { check(submit: true) }
-                    .buttonStyle(StudioAction()).disabled(!draft.complete)
+                    .buttonStyle(StudioAction()).disabled(!canSubmit)
                     .accessibilityIdentifier("application.submit")
             }
             Button("Check my application", systemImage: "arrow.clockwise") { check() }
                 .accessibilityIdentifier("application.check")
+                .toolbar {
+                    if focus != nil {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            Button("Done") { focus = nil }.accessibilityIdentifier("application.keyboardDone")
+                        }
+                    }
+                }
         }
         .task { if !checked { check() } }
-        .toolbar {
-            if focus != nil {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { focus = nil }.accessibilityIdentifier("application.keyboardDone")
-                }
-            }
-        }
         if let application { ConnectedCaseSummary(record: application) }
     }
 
@@ -764,7 +891,7 @@ private struct FirebaseApplicantForm: View {
     }
 
     private func check(submit: Bool = false) {
-        guard !model.busy, !submit || (checked && application == nil && draft.complete) else { return }
+        guard !model.busy, !submit || (checked && application == nil && canSubmit) else { return }
         focus = nil
         let proposed = draft
         model.perform {
@@ -791,6 +918,8 @@ private struct FirebaseApplicantForm: View {
 
 @MainActor
 private struct FirebaseReportReceipts: View {
+    @Environment(\.scenePhase) private var phase
+    @State private var receiptNotice: String?
     let model: FirebaseWorkspaceModel
     @State private var rows: [ConnectedCase] = []
     @State private var next: FirebaseCaseService.ReceiptCursor?
@@ -825,7 +954,14 @@ private struct FirebaseReportReceipts: View {
         .task { await load(more: false) }
         .studioSheet(item: $selected) { item in
             NavigationStack {
-                Form { ConnectedCaseSummary(record: item) }
+                Form {
+                    if let receiptNotice { Text(receiptNotice).foregroundStyle(NexusTheme.secondary) }
+                    ConnectedCaseSummary(record: selected?.id == item.id ? (selected ?? item) : item)
+                }
+                    .task(id: phase == .active) {
+                        guard phase == .active else { return }
+                        await observeReceipt(item)
+                    }
                     .nexusReadingColumn()
                     .navigationTitle("Report receipt")
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { selected = nil } } }
@@ -833,19 +969,46 @@ private struct FirebaseReportReceipts: View {
         }
     }
 
+    private func observeReceipt(_ original: ConnectedCase) async {
+        receiptNotice = nil
+        guard let viewer = model.identity?.userID, original.owner == viewer else { return }
+        while !Task.isCancelled && phase == .active && selected?.id == original.id &&
+                ["pending", "banRequested", "accountSuspensionRequested"].contains(selected?.status ?? "") {
+            do {
+                try await Task.sleep(for: .seconds(receiptNotice == nil ? 10 : 30))
+                guard model.account.identity?.userID == viewer, selected?.id == original.id else { return }
+                let current = try await model.cases.record(.reports, id: original.id)
+                try Task.checkCancellation()
+                guard phase == .active, current.owner == viewer, model.account.identity?.userID == viewer,
+                      selected?.id == current.id else { return }
+                if let index = rows.firstIndex(where: { $0.id == current.id }) { rows[index] = current }
+                if selected != current { selected = current }
+                receiptNotice = nil
+            } catch is CancellationError { return }
+            catch {
+                guard !Task.isCancelled, selected?.id == original.id,
+                      model.account.identity?.userID == viewer else { return }
+                receiptNotice = "Showing the last verified receipt. Reconnecting..."
+            }
+        }
+    }
+
     private func load(more: Bool) async {
-        guard !loading, !more || next != nil else { return }
+        guard !loading, !more || next != nil, let viewer = model.identity?.userID else { return }
         loading = true
         defer { loading = false }
         do {
             let page = try await model.cases.myReports(after: more ? next : nil)
             try Task.checkCancellation()
+            guard model.account.identity?.userID == viewer else { return }
             rows = more ? rows + page.records : page.records
             next = page.next
             loaded = true
             problem = nil
         } catch is CancellationError { }
-        catch IdentityIssue.signInAgain { model.endSession() }
+        catch IdentityIssue.signInAgain {
+            if model.identity?.userID == viewer && model.account.identity?.userID == viewer { model.endSession() }
+        }
         catch { problem = error.localizedDescription }
     }
 }
@@ -962,6 +1125,7 @@ private struct ReviewerFilters {
 
 @MainActor
 private struct FirebaseReviewerQueue: View {
+    @Environment(\.scenePhase) private var queueScene
     let model: FirebaseWorkspaceModel
     let reviewer: String
     let collection: CaseCollection
@@ -993,6 +1157,9 @@ private struct FirebaseReviewerQueue: View {
     @State private var confirmingApplication = false
     @State private var playerReason: PlayerDecisionReason?
     private var requiresReason: Bool { ["suspended","removed","accountSuspended"].contains(decision) }
+    private var staffIssue: String? {
+        ReviewStaffNote.issue(for: decision, explanation: note, context: staffDraft)
+    }
     @State private var feedback = 0
 
     private var currentReviewer: Bool {
@@ -1115,6 +1282,9 @@ private struct FirebaseReviewerQueue: View {
             results(matches)
                 .listRowBackground(NexusTheme.surface)
                 .onAppear { if !loaded && !loading && loadError == nil { load(more: false) } }
+                .task(id: queueScene == .active) {
+                    if queueScene == .active { await followQueue() }
+                }
                 .onChange(of: Scope(status: status, oldest: oldest)) { _, _ in load(more: false) }
                 .sensoryFeedback(.success, trigger: feedback)
                 .studioSheet(item: $selected) { original in
@@ -1127,6 +1297,34 @@ private struct FirebaseReviewerQueue: View {
         } else {
             NexusFeedback(message: "Reviewer access ended. Sign in again to check your permissions.", problem: true)
                 .onAppear { clearSession() }
+        }
+    }
+
+    // Check only the leading record in an idle, newest-first queue. Never
+    // replace an open decision, typed search or extended pagination.
+    private var canFollow: Bool {
+        currentReviewer && queueScene == .active && selected == nil && !loading && loaded &&
+        !model.busy && !oldest && query.isEmpty && filter == .all && rows.count <= 25
+    }
+
+    private func followQueue() async {
+        while !Task.isCancelled {
+            do {
+                try await Task.sleep(for: .seconds(12))
+                guard canFollow else { continue }
+                let token = request
+                let page = try await model.cases.reviewQueue(collection, status: status,
+                                                             pageSize: 1, oldestFirst: false)
+                try Task.checkCancellation()
+                guard token == request, canFollow else { continue }
+                if page.records.first != rows.first { load(more: false) }
+            } catch is CancellationError { return }
+            catch {
+                guard !Task.isCancelled, canFollow else { continue }
+                // Use the regular reload path, which disables stale controls
+                // and presents Retry when the connection cannot be restored.
+                load(more: false)
+            }
         }
     }
 
@@ -1206,14 +1404,29 @@ private struct FirebaseReviewerQueue: View {
 
     private var applicationNotice: String {
         let effect = decision == "approved"
-            ? "The applicant sees this reason. Coaching access follows the trusted role update."
+            ? "The applicant sees this reason. After verification, only the alias and game from this application are published."
             : "The applicant will see this rejection reason."
         return staffDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? effect : effect + " Includes separate reviewer-only context."
     }
 
+    @ViewBuilder private var staffFields: some View {
+        TextField("For other reviewers only", text: $staffDraft, axis: .vertical)
+            .lineLimit(2...6).privacySensitive()
+            .focused($editingDecision, equals: .context)
+            .accessibilityIdentifier("review.context")
+        Text("Never included in receipts. Omit personal details. This cannot be edited after confirmation.")
+            .font(.footnote).foregroundStyle(NexusTheme.secondary)
+        Text("\(staffDraft.unicodeScalars.count) / 500")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(staffDraft.unicodeScalars.count > 500 ? NexusTheme.danger : NexusTheme.secondary)
+    }
+
     private func decisionEditor(_ item: ConnectedCase) -> some View {
         Section("Decision") {
+            let publicationIssue = decision == "approved" ? PublicCoachFields.issue(
+                name: item.subject, game: item.detail, applicant: item.owner, reviewer: reviewer
+            ) : nil
             Picker("Outcome", selection: $decision) {
                 if item.suspensionRequestedAt == nil { Text("Choose a decision").tag("") }
                 ForEach(item.decisions(for: reviewer), id: \.self) { outcome in
@@ -1226,6 +1439,14 @@ private struct FirebaseReviewerQueue: View {
                 // A private player warning must never become the reporter’s receipt text.
                 if old == "warned" || new == "warned" { note = "" }
                 if item.suspensionRequestedAt == nil { playerReason = nil }
+            }
+            if decision == "approved" {
+                if let publicationIssue {
+                    NexusFeedback(message: publicationIssue, problem: true)
+                } else {
+                    Text("Only the alias and game will be published. Check both for personal or contact details before approving.")
+                        .font(.footnote).foregroundStyle(NexusTheme.secondary)
+                }
             }
             if requiresReason && item.suspensionRequestedAt == nil {
                 Picker("Reason shown to the player", selection: $playerReason) {
@@ -1248,16 +1469,19 @@ private struct FirebaseReviewerQueue: View {
                 Text(audienceHint(item)).font(.footnote).foregroundStyle(NexusTheme.secondary)
             }
             if item.suspensionRequestedAt == nil {
-                DisclosureGroup("Staff context · optional") {
-                    TextField("For other reviewers only", text: $staffDraft, axis: .vertical)
-                        .lineLimit(2...6).privacySensitive()
-                        .focused($editingDecision, equals: .context)
-                        .accessibilityIdentifier("review.context")
-                    Text("Never included in receipts. Omit personal details. This cannot be edited after confirmation.")
-                        .font(.footnote).foregroundStyle(NexusTheme.secondary)
-                    Text("\(staffDraft.unicodeScalars.count) / 500")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(staffDraft.unicodeScalars.count > 500 ? NexusTheme.danger : NexusTheme.secondary)
+                if ReviewStaffNote.required(for: decision) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Staff context · required", systemImage: "lock.fill")
+                            .font(.subheadline.weight(.semibold))
+                        staffFields
+                        if let staffIssue {
+                            NexusFeedback(message: staffIssue, problem: !staffDraft.isEmpty,
+                                          symbol: staffDraft.isEmpty ? "info.circle" : "exclamationmark.circle.fill")
+                                .accessibilityIdentifier("review.context.issue")
+                        }
+                    }
+                } else {
+                    DisclosureGroup("Staff context · optional") { staffFields }
                 }
             }
             if decision == "removed" && !evidenceReady {
@@ -1274,7 +1498,7 @@ private struct FirebaseReviewerQueue: View {
             .disabled(!item.decisions(for: reviewer).contains(decision) ||
                       (item.suspensionRequestedAt == nil && ReviewQuery.reason(note) == nil) ||
                       (decision == "removed" && !evidenceReady) ||
-                      staffDraft.unicodeScalars.count > 500 ||
+                      publicationIssue != nil || staffIssue != nil || staffDraft.unicodeScalars.count > 500 ||
                       (requiresReason && item.suspensionRequestedAt == nil && playerReason == nil))
             .alert(confirmationTitle, isPresented: $confirm) {
                 if decision == "banned" {
@@ -1420,7 +1644,7 @@ private struct FirebaseReviewerQueue: View {
                 // A failed check cannot leave active controls on cached records.
                 rows = []; next = nil; selected = nil; loaded = false
                 loadError = error.localizedDescription
-                if case IdentityIssue.signInAgain = error { model.endSession() }
+                if case IdentityIssue.signInAgain = error, currentReviewer { model.endSession() }
             }
         }
     }
@@ -1482,6 +1706,7 @@ private struct FirebaseReviewerQueue: View {
               decision != "banned" || permanentConfirmation == "BAN",
               decision != "removed" || evidenceReady else { return }
         model.perform {
+            if let staffIssue { throw CaseServiceIssue.invalidInput(staffIssue) }
             guard item.decisions(for: reviewer).contains(decision),
                   item.suspensionRequestedAt != nil || ReviewQuery.reason(note) != nil,
                   !requiresReason || item.suspensionRequestedAt != nil || playerReason != nil else {
@@ -1516,12 +1741,33 @@ private struct FirebaseReviewerQueue: View {
             feedback += 1
             if let current = try? await model.cases.record(item.collection, id: item.id), currentReviewer {
                 incorporate(current)
+                if let event = current.serverAction, !model.account.configuration.isEmulator {
+                    let confirmed = try? await model.account.synchronize(event, reference: current.id)
+                    guard currentReviewer else { clearSession(); return nil }
+                    if confirmed != true {
+                        return "Review saved. Open the reviewed item to retry the pending action."
+                    }
+                    if let verified = try? await model.cases.record(item.collection, id: item.id), currentReviewer {
+                        incorporate(verified)
+                        return event == .coach ? "Coach access and directory confirmed." :
+                            (ReviewStatus(rawValue: verified.status)?.label ?? "Decision applied.")
+                    }
+                    return "Action processed. Refresh to check the updated record."
+                }
             } else {
                 rows.removeAll { $0.id == item.id }
                 loadError = "Decision saved. Refresh to see the current history."
             }
             return "Recorded outcome: " + (ReviewStatus(rawValue: outcome)?.label ?? outcome)
         }
+    }
+}
+
+private extension ConnectedCase {
+    var serverAction: FirebaseIdentityService.FollowUp? {
+        if collection == .applications && status == "approved" { return .coach }
+        if collection == .reports && ["banRequested", "accountSuspensionRequested"].contains(status) { return .report }
+        return nil
     }
 }
 
@@ -1535,6 +1781,17 @@ private struct StaffReviewContext: View {
 
     var body: some View {
         Section("Reviewer access only") {
+            if let event = item.serverAction, !model.account.configuration.isEmulator,
+               let active = model.identity, active.isReviewer, active.userID == item.reviewerUID {
+                Button(event == .coach ? "Check coach publication" : "Retry enforcement") {
+                    model.perform {
+                        let confirmed = try await model.account.synchronize(event, reference: item.id)
+                        guard model.identity == active else { return nil }
+                        return confirmed ? "Action confirmed. Refresh the queue." : "Still pending. Check again later."
+                    }
+                }
+                .accessibilityIdentifier("review.reconcile")
+            }
             if loading {
                 ProgressView("Checking staff context")
             } else if let problem {

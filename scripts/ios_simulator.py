@@ -15,6 +15,29 @@ MIGRATION_FAILURE = re.compile(r"Data Migration Failed|\bStatus\s*=\s*3\b", re.I
 UDID = re.compile(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
 
 
+def frame_warnings(text):
+    # Some SwiftUI runtime faults have no "warning:" prefix. Keep counts only.
+    return len(re.findall(r"(?i)\binvalid frame dimension\b", text))
+
+
+def simulator_frame_warnings(device):
+    """Only the NEXUS process on the freshly created test simulator. Never dump logs."""
+    if not UDID.fullmatch(device):
+        raise ValueError("Expected a simulator identifier")
+    try:
+        result = subprocess.run(
+            ["xcrun", "simctl", "spawn", device, "log", "show", "--style", "compact",
+             "--predicate", 'process == "NEXUS" AND eventMessage CONTAINS[c] "Invalid frame dimension"'],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace", timeout=35)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    # log show can repeat the predicate itself in the preamble.
+    return sum(frame_warnings(row) for row in result.stdout.splitlines()
+               if "eventmessage" not in row.lower() and "filtering the log" not in row.lower())
+
+
 class StartupError(RuntimeError):
     """A safe-to-log simulator startup error, with no raw tool output."""
 
@@ -80,7 +103,23 @@ def execute(args, *, stage, timeout, cwd=None, env=None, stdout=None, stderr=Non
     return code
 
 
-def candidates(runtimes, devices, sdk):
+def supported_xcode(version):
+    """Check the selected developer tools independently of their SDK number."""
+    lines = version.splitlines()
+    return bool(lines and re.fullmatch(r"Xcode (?:26\.6(?:\.\d+)?|27(?:\.\d+){0,2})", lines[0].strip()))
+
+
+def check_toolchain(version, sdk, swift):
+    compiler = re.search(r"\bApple Swift version (\d+)\.(\d+)\b", swift)
+    if not supported_xcode(version):
+        raise ValueError("Select the full Xcode 26.6 or 27 installation in Settings > Locations.")
+    if not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", sdk) or sdk.split(".")[0] != version.split()[1].split(".")[0] or tuple(map(int,sdk.split("."))) < (26,5):
+        raise ValueError("Unexpected iOS Simulator SDK. Xcode 26.6 ships SDK 26.5. Check the selected Xcode.")
+    if not compiler or tuple(map(int,compiler.groups())) < (6,3):
+        raise ValueError("Check the selected Apple Swift compiler. Expected Swift 6.3 or newer.")
+
+
+def candidates(runtimes, devices, sdk, *, classroom=False):
     """Rank supported model/runtime pairs, preferring a standard iPhone 17."""
     ranked = {}
     for runtime in runtimes:
@@ -104,7 +143,8 @@ def candidates(runtimes, devices, sdk):
             phone = re.fullmatch(r"com\.apple\.CoreSimulator\.SimDeviceType\.iPhone-(\d+)(-Pro-Max|-Pro|-Plus|e)?", model or "")
             if not phone:
                 continue
-            rank = (model != "com.apple.CoreSimulator.SimDeviceType.iPhone-17",
+            rank = (classroom and not model.endswith(".iPhone-17-Pro"),
+                    model != "com.apple.CoreSimulator.SimDeviceType.iPhone-17",
                     version[:2] > sdk[:2], model not in installed, tuple(-n for n in version),
                     phone[2] is not None, -int(phone[1]), model)
             ranked[rid, model] = rank
@@ -260,7 +300,7 @@ def cleanup(root, device, created, stage):
 
 
 @contextmanager
-def ready_simulator(root, derived, *, budget=420):
+def ready_simulator(root, derived, *, budget=420, classroom=False):
     # Shared wall-clock budget includes service warm-up, registration and recovery.
     deadline = time.monotonic() + min(420, budget)
     sdk_text = command(root, "xcrun", "--sdk", "iphonesimulator", "--show-sdk-version",
@@ -275,7 +315,7 @@ def ready_simulator(root, derived, *, budget=420):
             record("Waiting 5s for CoreSimulator before recovery")
             time.sleep(5)
         runtimes, devices = service_ready(root, deadline, stage)
-        pairs = candidates(runtimes, devices, sdk)
+        pairs = candidates(runtimes, devices, sdk, classroom=classroom)
         runtime, model = next((pair for pair in pairs if pair != previous), pairs[0])
         previous = runtime, model
         # A replacement is always fresh if there is only one compatible pair.

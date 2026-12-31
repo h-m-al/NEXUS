@@ -1,0 +1,4 @@
+// Test action only. No private overlay, accounts, emulator or analytics.
+#include "Sprint2.xcconfig"
+SUPPORTED_PLATFORMS = iphonesimulator
+SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*] = $(inherited) DEBUG NEXUS_LOCAL_QA NEXUS_AUDIT_QA

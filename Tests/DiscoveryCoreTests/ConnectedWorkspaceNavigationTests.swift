@@ -1,7 +1,70 @@
+import Foundation
 import Testing
 @testable import NexusDiscoveryCore
 
 struct ConnectedWorkspaceNavigationTests {
+    @Test func coachingSheetIdentityUsesTheActionAndRecordRatherThanCalendarRevision() {
+        func request(_ id: String, version: String) -> ConnectedBooking {
+            ConnectedBooking(id: id, coachUID: "coach", playerUID: "player", slotID: "slot",
+                startEpoch: 1_900_000_800, minutes: 30, focus: "Spacing", status: "requested",
+                createdAt: "", version: version)
+        }
+        let first = request("a", version: "one")
+        let refreshed = request("a", version: "two")
+        let other = request("b", version: "one")
+        let actions: [CoachingPanel] = [.details(first), .move(first), .decline(first),
+            .offer(.init(id: "a", name: "Coach", game: "Rocket League"))]
+        #expect(Set(actions.map(\.id)).count == actions.count)
+        #expect(CoachingPanel.move(first).id == CoachingPanel.move(refreshed).id)
+        #expect(CoachingPanel.details(first).id == CoachingPanel.details(refreshed).id)
+        #expect(CoachingPanel.decline(first).id == CoachingPanel.decline(refreshed).id)
+        #expect(CoachingPanel.details(first).id != CoachingPanel.details(other).id)
+        // The original revision remains available for a conflict-checked write.
+        var calendar = [first]
+        let panel = CoachingPanel.decline(calendar[0])
+        calendar = [other, refreshed]
+        guard case let .decline(retained) = panel else { Issue.record("Changed operation"); return }
+        #expect(retained.version == "one")
+        #expect(retained.id == calendar[1].id)
+        #expect(retained.version != calendar[1].version)
+    }
+
+    @Test func classroomSchemeRequiresIsolatedDebugSimulator() {
+        let isolated = ["NexusAllowLocalEmulators": "EXPLICIT"]
+        let optIn = ["NEXUS_CLASSROOM_EMULATOR": "YES"]
+        #expect(launch(isolated) == .coursework)
+        #expect(launch(isolated, environment: optIn) == .coursework)
+        #expect(launch(isolated, environment: optIn, debug: false) == .unavailable)
+        #expect(launch(isolated, environment: optIn, simulator: false) == .unavailable)
+        #expect(launch(isolated, environment: optIn, rehearsal: false) == .unavailable)
+        #expect(launch(isolated, environment: ["NEXUS_CLASSROOM_EMULATOR": "unknown"]) == .unavailable)
+        #expect(launch(isolated, environment: ["NEXUS_FIREBASE_PROJECT_ID": "example-lab"]) == .unavailable)
+        #expect(launch(["NexusAllowLocalEmulators":"EXPLICIT","NexusFirebaseProjectID":"partial"]) == .unavailable)
+    }
+
+    @Test func hostedLaunchRequiresTheApprovedGatewayAndExplicitRegionalDatabase() {
+        let database = "https://example-lab-default-rtdb.europe-west1.firebasedatabase.app"
+        let gateway = "https://media.example.org"
+        let settings = ["NexusAllowLocalEmulators":"NO", "NexusFirebaseProjectID":"example-lab",
+                        "NexusFirebaseWebAPIKey":"AIza" + String(repeating: "x", count: 35),
+                        "NexusFirebaseDatabaseURL":database, "NexusHighlightMediaURL":gateway,
+                        "NexusApprovedMediaURL":gateway]
+        guard case .hosted(let app) = launch(settings, rehearsal: false) else {
+            Issue.record("Expected a syntactically valid hosted configuration")
+            return
+        }
+        #expect(WorkspaceLaunch.matchesHostedEndpoints(app, settings: settings))
+        for (key,value) in [("NexusAllowLocalEmulators","YES"), ("NexusFirebaseDatabaseURL",""),
+                            ("NexusFirebaseDatabaseURL",database.replacingOccurrences(of:"europe-west1", with:"us-east1")),
+                            ("NexusHighlightMediaURL","https://other.example.org"),
+                            ("NexusApprovedMediaURL",""), ("NexusCloudinaryCloud","private")] {
+            var invalid = settings
+            invalid[key] = value
+            #expect(!WorkspaceLaunch.matchesHostedEndpoints(app, settings: invalid))
+        }
+        #expect(!WorkspaceLaunch.matchesHostedEndpoints(.emulator, settings: settings))
+    }
+
     private func launch(_ settings: [String: Any], environment: [String: String] = [:],
                         simulator: Bool = true, debug: Bool = true, rehearsal: Bool = true) -> WorkspaceLaunch {
         WorkspaceLaunch.select(simulator: simulator, debug: debug, rehearsal: rehearsal,
@@ -32,10 +95,20 @@ struct ConnectedWorkspaceNavigationTests {
         #expect(launch(["NexusAllowLocalEmulators": "YES"], environment: ["NEXUS_FIREBASE_PROJECT_ID":""]) == .unavailable)
     }
 
-    @Test func courseworkSimulatorsAndDebugDevicesKeepTheOriginalEntry() {
-        #expect(launch([:], rehearsal: false) == .coursework)
-        #expect(launch([:], debug: false, rehearsal: false) == .coursework)
-        #expect(launch([:], simulator: false, rehearsal: false) == .coursework)
+    @Test func bareFullProjectRequiresExplicitEmulatorSchemeOrHostedSettings() {
+        let local = ["NexusAllowLocalEmulators": "YES"]
+        let optIn = ["NEXUS_CLASSROOM_EMULATOR": "YES"]
+        #expect(launch([:], rehearsal: false) == .unavailable)
+        #expect(launch([:], debug: false, rehearsal: false) == .unavailable)
+        #expect(launch([:], simulator: false, rehearsal: false) == .unavailable)
+        #expect(launch(local, rehearsal: false) == .unavailable)
+        #expect(launch(local, environment: optIn, rehearsal: false) == .coursework)
+        #expect(launch(local, environment: optIn, debug: false, rehearsal: false) == .unavailable)
+        #expect(launch(local, environment: optIn, simulator: false, rehearsal: false) == .unavailable)
+        #expect(launch(local, environment: optIn, rehearsal: true) == .unavailable)
+        #expect(launch(["NexusAllowLocalEmulators": "NO"], environment: optIn, rehearsal: false) == .unavailable)
+        #expect(launch(["NexusAllowLocalEmulators": "YES", "NexusFirebaseProjectID": "partial"],
+                       environment: optIn, rehearsal: false) == .unavailable)
     }
 
     @Test func configuredSimulatorAndDebugDeviceBypassSavedDemoAndRejectOverrides() {
@@ -61,7 +134,8 @@ struct ConnectedWorkspaceNavigationTests {
             var mixed = settings
             mixed["NexusAllowLocalEmulators"] = "YES"
             #expect(select(mixed) == .unavailable)
-            #expect(select(["NexusAllowLocalEmulators":"NO", "NexusFirebaseProjectID":""]) == .coursework)
+            #expect(select(["NexusAllowLocalEmulators":"NO", "NexusFirebaseProjectID":""]) == .unavailable)
+            #expect(select(settings, ["NEXUS_CLASSROOM_EMULATOR": "YES"]) == .unavailable)
         }
         #expect(launch(settings, rehearsal: true) == .unavailable)
     }
@@ -126,6 +200,37 @@ struct ConnectedWorkspaceNavigationTests {
         routes.select(.verify)
         routes.switchWorkspace()
         #expect(routes.selected == .reels && !routes.moderating)
+    }
+
+    @Test func onlyInlineDirectoryRetapsRequestAReturnWithoutChangingPages() {
+        var player = FirebaseWorkspaceNavigation(account: .init(userID: "player"))
+        player.select(.play)
+        #expect(player.detailReturnRequest == 0)
+        player.select(.play)
+        #expect(player.detailReturnRequest == 1 && player.page == .squads)
+        player.open(.lounge)
+        player.select(.play)
+        player.select(.coaching)
+        #expect(player.detailReturnRequest == 1)
+        player.select(.coaching)
+        #expect(player.detailReturnRequest == 2 && player.page == .sessions)
+        player.select(.play)
+        #expect(player.page == .lounge && player.detailReturnRequest == 2)
+        for page in [FirebaseWorkspacePage.report, .receipt, .coach, .profile, .messages, .highlights] {
+            player.open(page)
+            let tab = player.selected
+            player.select(tab)
+            #expect(player.page == page && player.detailReturnRequest == 2)
+        }
+        var coach = FirebaseWorkspaceNavigation(account: .init(userID: "coach", isCoach: true))
+        coach.select(.coaching)
+        #expect(coach.detailReturnRequest == 1 && coach.page == .sessions)
+        var admin = FirebaseWorkspaceNavigation(account: .init(userID: "reviewer", isReviewer: true))
+        admin.select(.reports)
+        admin.select(.verify)
+        admin.select(.verify)
+        admin.select(.coaching)
+        #expect(admin.page == .verify && admin.moderating && admin.detailReturnRequest == 0)
     }
 
     @Test func clipRoomPeerAndReceiptHandoffsSelectTheirTabs() {

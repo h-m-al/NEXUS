@@ -156,10 +156,15 @@ struct LobbyListView: View {
                 // cards, controls and their hit targets never inherit this animation.
                 ZStack(alignment: .leading) {
                     if joined {
-                        Label("You have a seat", systemImage: "person.fill.checkmark")
-                            .font(.headline).foregroundStyle(NexusTheme.accent)
-                            .accessibilityIdentifier("squad.seat." + lobby.id)
-                            .transition(reduceMotion ? .identity : .opacity)
+                        // Only the text owns the status identifier. The symbol
+                        // never competes with it or the adjacent navigation link.
+                        HStack(spacing: 8) {
+                            Image(systemName: "person.fill.checkmark").accessibilityHidden(true)
+                            Text("You have a seat")
+                                .accessibilityIdentifier("squad.seat." + lobby.id)
+                        }
+                        .font(.headline).foregroundStyle(NexusTheme.accent)
+                        .transition(reduceMotion ? .identity : .opacity)
                     }
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: joined)

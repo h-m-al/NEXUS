@@ -1,3 +1,4 @@
+import { pendingSeatWrites } from '../hosted/moderation.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
@@ -46,9 +47,20 @@ async function extendFirestore(uid, until, category) {
   // Never copy a report, free-text note or account identifier into this notice.
   const fields = { suspendedUntil: { timestampValue: new Date(until).toISOString() } }
   if (playerReasons.has(category)) fields.playerReason = {stringValue:category}
-  // A simultaneous permanent ban makes this precondition fail. The next pass rereads it.
-  await admin(firestore + ':commit', 'POST', { writes: [{ update: { name, fields },
-    currentDocument: current ? { updateTime: current.updateTime } : { exists: false } }] })
+  // Replay only from a fresh read. A queue change invalidates both writes.
+  const {transaction}=await admin(firestore+':beginTransaction','POST',{options:{readWrite:{}}})
+  try {
+    const query=(op,body)=>{
+      if(op!=='runQuery')throw Error('Unexpected queue operation')
+      return admin(firestore+':runQuery','POST',body)
+    }
+    const queue=until>Date.now() ? await pendingSeatWrites(query,uid,transaction) : []
+    await admin(firestore + ':commit', 'POST', { transaction,writes: [{ update: { name, fields },
+      currentDocument: current ? { updateTime: current.updateTime } : { exists: false } },...queue] })
+  } catch(error) {
+    await admin(firestore+':rollback','POST',{transaction}).catch(()=>{})
+    throw error
+  }
   return until
 }
 

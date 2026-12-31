@@ -14,7 +14,8 @@ struct PublicCoachAchievements: View {
             if let progress {
                 if progress.reviews > 0 {
                     LabeledContent("Player rating") {
-                        Text("\(Double(progress.stars) / Double(progress.reviews), specifier: "%.1f") / 5 · \(progress.reviews) reviews")
+                        let unit = progress.reviews == 1 ? "review" : "reviews"
+                        Text("\(Double(progress.stars) / Double(progress.reviews), specifier: "%.1f") / 5 · \(progress.reviews) \(unit)")
                     }
                 }
                 let badges = CoachingMilestone.progress(count: progress.completed, minutes: progress.minutes)

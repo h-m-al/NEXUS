@@ -3,6 +3,8 @@ import SwiftUI
 
 @MainActor
 struct SprintAccessView: View {
+    private enum Route: Hashable { case demo, usage }
+    @State private var path: [Route] = []
     let model: DemoSessionViewModel
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSize
@@ -21,7 +23,8 @@ struct SprintAccessView: View {
         settings["NEXUS_HIGHLIGHT_MEDIA_URL"] = Bundle.main.object(forInfoDictionaryKey: "NexusHighlightMediaURL") as? String
         #if DEBUG && targetEnvironment(simulator)
         let policy = Bundle.main.object(forInfoDictionaryKey: "NexusAllowLocalEmulators") as? String
-        return FirebaseConfiguration.selected(environment: settings, allowsEmulator: policy == "YES")
+        let classroom = policy == "EXPLICIT" && settings["NEXUS_CLASSROOM_EMULATOR"] == "YES"
+        return FirebaseConfiguration.selected(environment: settings, allowsEmulator: policy == "YES" || classroom)
         #else
         return FirebaseConfiguration.selected(environment: settings, allowsEmulator: false)
         #endif
@@ -31,7 +34,16 @@ struct SprintAccessView: View {
         if let configuration {
             FirebaseWorkspaceView(configuration: configuration, demoSession: model)
         } else {
-            NavigationStack { offlineLanding }
+            // Keep the pushed form independent of changes to the landing page's layout.
+            NavigationStack(path: $path) {
+                offlineLanding
+                    .navigationDestination(for: Route.self) { route in
+                        switch route {
+                        case .demo: DemoAccessView(model: model)
+                        case .usage: AnalyticsPrivacyView()
+                        }
+                    }
+            }
         }
     }
 
@@ -50,9 +62,7 @@ struct SprintAccessView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 VStack(alignment: .leading, spacing: 12) {
-                    NavigationLink {
-                        DemoAccessView(model: model)
-                    } label: {
+                    NavigationLink(value: Route.demo) {
                         HStack(spacing: 12) {
                             Text("Explore the local demo").fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
@@ -61,13 +71,14 @@ struct SprintAccessView: View {
                     }
                     .buttonStyle(StudioAction())
                     .accessibilityLabel("Explore the local demo")
+                    .accessibilityIdentifier("demo.explore")
                     Label("Offline only. Try Player, Coach or Admin with sample data on this device.",
                           systemImage: "iphone")
                         .font(.footnote).foregroundStyle(NexusTheme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if UsageAnalytics.shared.isAvailable {
-                    NavigationLink("Usage data settings") { AnalyticsPrivacyView() }
+                    NavigationLink("Usage data settings", value: Route.usage)
                         .frame(minHeight: 44)
                 }
             }
@@ -86,8 +97,9 @@ private struct NexusPlaybook: View {
 
     var body: some View {
         GeometryReader { box in
-            let w = box.size.width
-            let h = box.size.height
+            let size = LayoutDimensions.measured(box.size)
+            let w = size.width
+            let h = size.height
             let origin = CGPoint(x: w * 0.13, y: h * 0.75)
             let pivot = CGPoint(x: w * 0.48, y: h * 0.49)
             let target = CGPoint(x: w * 0.84, y: h * 0.27)

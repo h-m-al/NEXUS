@@ -25,18 +25,70 @@ struct FirebaseSquadMembership {
 
     let account: FirebaseIdentityService
 
+    private func requireSession(_ revision: UUID) throws {
+        try Task.checkCancellation()
+        guard account.identity != nil, revision == account.sessionRevision else { throw IdentityIssue.signInAgain }
+    }
+
+    nonisolated enum LoungeAccessIssue: LocalizedError, Equatable {
+        case serviceUnavailable
+        var errorDescription: String? {
+            "Private lounge access is unavailable. Keep your seat and try Open squad lounge again later."
+        }
+    }
+
     func waitForLoungeAccess(_ squad: String) async throws {
+        let session = account.sessionRevision
         guard try await roster(squad).joined else {
             throw CaseServiceIssue.invalidInput("Join this squad before opening its lounge.")
         }
+        try requireSession(session)
+        guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
+        if !account.configuration.isEmulator {
+            // Ask for our own renewal path even if another peer is active.
+            do {
+                if try await account.maintainLease(squad, joining: true) {
+                    try requireSession(session)
+                    return
+                }
+            } catch IdentityIssue.unavailable {
+                try requireSession(session)
+                // A transport failure is not authorization. Only a current
+                // RTDB read can confirm access issued by a separate watcher.
+                let active = try await account.hasSquadLoungeGrant(squad: squad, uid: uid)
+                try requireSession(session)
+                guard active else { throw LoungeAccessIssue.serviceUnavailable }
+                return
+            }
+            try requireSession(session)
+            // No capability marker. Preserve the trusted watcher path and
+            // check its actual grant, never an optimistic Firestore seat.
+            for delay in [0, 1, 1, 2] {
+                if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+                try requireSession(session)
+                let active = try await account.hasSquadLoungeGrant(squad: squad, uid: uid)
+                try requireSession(session)
+                if active { return }
+            }
+            throw LoungeAccessIssue.serviceUnavailable
+        }
+        try requireSession(session)
         try await waitForGrant(squad, granted: true)
     }
 
     private func waitForGrant(_ squad: String, granted: Bool) async throws {
         guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
+        let session = account.sessionRevision
+        // After a successful departure the last grant can live up to 15 seconds.
+        // A departed account cannot refresh its own grant.
+        let retiring = !granted && !account.configuration.isEmulator
+        if retiring { account.endLease(squad) }
         for attempt in 0..<17 {
-            if try await account.hasSquadLoungeGrant(squad: squad, uid: uid) == granted { return }
-            if attempt < 16 { try await Task.sleep(for: .milliseconds(250)) }
+            try requireSession(session)
+            let available = try await account.hasSquadLoungeGrant(squad: squad, uid: uid)
+            try requireSession(session)
+            if available == granted { return }
+            if attempt < 16 { try await Task.sleep(for: .milliseconds(retiring ? 1_000 : 250)) }
         }
         throw CaseServiceIssue.invalidInput(granted
             ? "Your seat is saved. Lounge access is still syncing. Try opening the lounge again."
@@ -45,7 +97,10 @@ struct FirebaseSquadMembership {
 
     func roster(_ squad: String) async throws -> Roster {
         guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
-        return try await read(squad).view(for: uid)
+        let session = account.sessionRevision
+        let seats = try await read(squad)
+        try requireSession(session)
+        return seats.view(for: uid)
     }
 
     /// One batch for a visible directory page. Never substitute sample occupants
@@ -54,9 +109,9 @@ struct FirebaseSquadMembership {
         guard let owner = account.identity?.userID else { throw IdentityIssue.signInAgain }
         guard !ids.isEmpty, ids.count <= 20, Set(ids).count == ids.count,
               ids.allSatisfy({ FirebaseSquadCatalog.supports($0) }) else { throw CaseServiceIssue.invalidResponse }
+        let session = account.sessionRevision
         let raw = try await readBatch(ids)
-        try Task.checkCancellation()
-        guard account.identity?.userID == owner else { throw IdentityIssue.signInAgain }
+        try requireSession(session)
         return try raw.mapValues { seats in
             let everyone = seats.members + seats.waiting
             guard Set(everyone).count == everyone.count, seats.members.count <= 16,
@@ -79,19 +134,20 @@ struct FirebaseSquadMembership {
                       (FirebaseSquadCatalog.capacities[candidate.id] ?? candidate.capacity) == candidate.capacity
               }) else { throw CaseServiceIssue.invalidResponse }
 
+        let session = account.sessionRevision
         func eligible(_ seats: Seats, capacity: Int) -> Bool {
             seats.members.contains(uid) || (seats.members.count < capacity && seats.waiting.isEmpty)
         }
         try Task.checkCancellation()
         let top = try await read(first.id)
         try Task.checkCancellation()
-        guard account.identity?.userID == uid else { throw IdentityIssue.signInAgain }
+        try requireSession(session)
         if eligible(top, capacity: first.capacity) { return first.id }
         for offset in stride(from: 1, to: ranked.count, by: 5) {
             let batch = ranked.dropFirst(offset).prefix(5)
             let results = try await readBatch(batch.map(\.id))
             try Task.checkCancellation()
-            guard account.identity?.userID == uid else { throw IdentityIssue.signInAgain }
+            try requireSession(session)
             for candidate in batch {
                 guard let seats = results[candidate.id] else { throw CaseServiceIssue.invalidResponse }
                 if eligible(seats, capacity: candidate.capacity) { return candidate.id }
@@ -156,40 +212,59 @@ struct FirebaseSquadMembership {
         guard FirebaseSquadCatalog.supports(squad), lounge == "voice-" + squad else {
             throw CaseServiceIssue.invalidInput("Choose a catalog squad.")
         }
-        guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
+        let session = account.sessionRevision
+        try requireSession(session)
         // Retain the seat if the lounge cleanup fails, so the player can retry.
         try await FirebaseLoungeService(account: account).setJoined(false, room: lounge)
-        guard account.identity?.userID == uid else { throw IdentityIssue.signInAgain }
+        try requireSession(session)
         let result = try await change(squad) { state, uid, _ in
             guard let i = state.members.firstIndex(of: uid) else { return }
             state.members.remove(at: i)
             if !state.waiting.isEmpty { state.members.append(state.waiting.removeFirst()) }
         }
-        guard account.identity?.userID == uid else { throw IdentityIssue.signInAgain }
+        try requireSession(session)
         try await waitForGrant(squad, granted: false)
         return result
     }
 
     private func change(_ squad: String, edit: (inout Seats, String, Int) throws -> Void) async throws -> Roster {
         guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
+        let session = account.sessionRevision
         let capacity: Int
         if let fixed = FirebaseSquadCatalog.capacities[squad] { capacity = fixed }
         else { capacity = try await FirebaseSquadDirectory(account: account).listing(squad).capacity }
         for _ in 0..<8 {
-            guard account.identity?.userID == uid else { throw IdentityIssue.signInAgain }
+            try requireSession(session)
             let before = try await read(squad)
-            guard account.identity?.userID == uid else { throw IdentityIssue.signInAgain }
+            try requireSession(session)
             var next = before
             try edit(&next, uid, capacity)
             if next == before { return next.view(for: uid) }
             do {
                 let saved = try await save(next, squad: squad)
-                guard account.identity?.userID == uid else { throw IdentityIssue.signInAgain }
+                try requireSession(session)
                 if saved { return next.view(for: uid) }
+            } catch IdentityIssue.unavailable {
+                // A lost acknowledgment can leave the write committed. Never submit it
+                // again on that assumption. Verify this exact transition once as the user.
+                try requireSession(session)
+                let verified = try await read(squad)
+                try requireSession(session)
+                guard let version = verified.version, !version.isEmpty, version != before.version,
+                      verified.members == next.members, verified.waiting == next.waiting else {
+                    throw IdentityIssue.unavailable
+                }
+                return verified.view(for: uid)
             } catch CaseServiceIssue.denied {
-                // On a stale write, rules can reject the transition before checking updateTime.
-                guard account.identity?.userID == uid else { throw IdentityIssue.signInAgain }
-                guard try await read(squad).version != before.version else { throw CaseServiceIssue.denied }
+                // Firestore can evaluate rules before checking the version. A new
+                // roster can explain a full squad, but never turn denial into success.
+                try requireSession(session)
+                var latest = try await read(squad)
+                try requireSession(session)
+                if latest.version != before.version {
+                    try edit(&latest, uid, capacity)
+                }
+                throw CaseServiceIssue.denied
             }
         }
         throw CaseServiceIssue.invalidInput("The squad changed again. Refresh and try once more.")
@@ -202,6 +277,9 @@ struct FirebaseSquadMembership {
         if status == 404 { return Seats(members: [], waiting: [], version: nil) }
         try check(status)
         guard let doc = try? JSONDecoder().decode(Document.self, from: data) else { throw CaseServiceIssue.invalidResponse }
+        if let name = doc.name, name != account.configuration.databaseName + "/documents/squadRosters/" + squad {
+            throw CaseServiceIssue.invalidResponse
+        }
         return doc.seats
     }
 
@@ -239,9 +317,12 @@ struct FirebaseSquadMembership {
         request.httpBody = try JSONSerialization.data(withJSONObject: ["writes": [write]])
         let (body, status) = try await account.authorized(request)
         if status != 200 {
+            // Never reinterpret a denial as a retryable contention response.
+            if status == 401 || status == 403 { throw CaseServiceIssue.denied }
             struct Response: Decodable { struct Detail: Decodable { let status: String }; let error: Detail }
             let code = (try? JSONDecoder().decode(Response.self, from: body))?.error.status
             if ["ABORTED", "ALREADY_EXISTS", "FAILED_PRECONDITION"].contains(code) { return false }
+            if [408, 500, 502, 503, 504].contains(status) { throw IdentityIssue.unavailable }
             try check(status)
         }
         return true

@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 
-from ios_simulator import ready_simulator, stop_process, StartupError, candidates, service_ready
+from ios_simulator import frame_warnings, supported_xcode, ready_simulator, stop_process, StartupError, candidates, service_ready
 from native_proof import require, CheckFailed, sha, extract, publish, verify_archive, DEMO, CONNECTED, SESSION_CASE, AUDIT_CASES, AUDIT_STAGES, ENFORCEMENT, ENFORCEMENT_CASE
 from test_demo_interactions import TESTS, tablet, verify_cases
 from verify_simulator import bundle_contents, BUNDLE_ID
@@ -59,7 +59,10 @@ def command(stage, args, timeout, native=False):
         log(stage+' exit '+str(code)+' warnings '+str(issues.count('warning'))+' errors '+str(issues.count('error')))
         for op in re.findall(r'\b(XCTAssert\w* failed|XCTUnwrap failed|XCTFail|Failed to tap|Failed to type)\b',data)[-4:]:
             log(op)
-        require(code==0 and not issues,'Build or test needs review. Inspect the private result bundle locally.')
+        invalid = frame_warnings(data)
+        if invalid:
+            log(stage+' invalid frame diagnostics '+str(invalid))
+        require(code==0 and not issues and not invalid,'Build or test needs review. Inspect the private result bundle locally.')
     require(code==0,stage+' failed')
     return data
 
@@ -342,14 +345,15 @@ def source_unchanged(inputs):
         path = ROOT/name
         require(path.is_file() and not path.is_symlink() and sha(path.read_bytes()) == digest,
                 'A verified input changed during testing')
-    require(not (ROOT/'Configuration/Local.xcconfig').exists() and not (ROOT/'NEXUSUITests/PrivateRehearsalInput.swift').exists(),
+    require(not any((ROOT/name).exists() for name in ('Configuration/Local.xcconfig', 'Configuration/Hosted.xcconfig',
+                                                     'NEXUSUITests/PrivateRehearsalInput.swift')),
             'Unexpected configuration or fixture')
 
 
 def host_inventory(sdk_text, runtimes, devices, family):
     """Validate the first choice using the same runtime rules as the test runner."""
     require(re.fullmatch(r'\d+\.\d+(?:\.\d+)?',sdk_text),'Cannot read the installed iOS Simulator SDK')
-    runtime, phone = candidates(runtimes,devices,tuple(map(int,sdk_text.split('.'))))[0]
+    runtime, phone = candidates(runtimes,devices,tuple(map(int,sdk_text.split('.'))),classroom=True)[0]
     info=next(item for item in runtimes if item.get('identifier')==runtime)
     supported={item.get('identifier') for item in info.get('supportedDeviceTypes') or []}
     installed={item.get('deviceTypeIdentifier') for item in devices.get(runtime,[]) if item.get('isAvailable')}
@@ -387,7 +391,7 @@ def main():
     log('Verified review inputs '+tag+' manifest '+info['manifest']+' variant '+info['project'])
     source_unchanged(info['files'])
     xcode = command('Xcode version',['xcodebuild','-version'],40).strip()
-    require(re.match(r'Xcode (?:2[7-9]|[3-9]\d)\b',xcode),'Use Xcode 27 or later for this project format')
+    require(supported_xcode(xcode),'Select Xcode 26.6 or 27 in Settings > Locations')
     log(xcode.replace('\n',' '))
     if args.operation not in ('demo','accessibility'):
         from local_services import prerequisites
@@ -398,7 +402,7 @@ def main():
         return
     operation = enforcement if args.operation=='enforcement' else accessibility if args.operation=='accessibility' else connected if args.operation=='connected' else demo
     results = {}
-    with ready_simulator(ROOT,DD) as (phone,runtime,model):
+    with ready_simulator(ROOT,DD,classroom=True) as (phone,runtime,model):
         if args.operation in ('manual','coaching','live'):
             with tablet(runtime,DD) as pad:
                 manual(phone,pad,args.operation)

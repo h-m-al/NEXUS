@@ -82,12 +82,16 @@ struct ConnectedVoiceDock: ViewModifier {
             .environment(call)
             .accessibilityHidden(expanded)
             .allowsHitTesting(!expanded)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .nexusVoiceAccessory(visible: call.minimized && call.connection != nil,
+                                  largeText: type.isAccessibilitySize) {
                 if call.minimized, let current = call.connection {
                     StudioMicBar(title: current.title, state: call.state,
                                  muting: call.muting, show: { call.minimized = false },
                                  mute: call.mute)
-                } else if let message = call.notice {
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if call.connection == nil, let message = call.notice {
                     HStack {
                         Text(message).font(.subheadline)
                         Spacer()

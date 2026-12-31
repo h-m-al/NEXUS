@@ -1,7 +1,26 @@
+import CoreGraphics
 import UIKit
 import XCTest
 
 final class DemoInteractionTests: XCTestCase {
+    // Do not dump the view tree. A mistaken Run configuration could contain account data.
+    @MainActor
+    private func demoEntry(in app: XCUIApplication, file: StaticString = #filePath,
+                           line: UInt = #line) -> XCUIElement {
+        let button = app.buttons["demo.explore"]
+        guard button.waitForExistence(timeout: 6) else {
+            let refusal = app.descendants(matching: .any)
+                .matching(identifier: "launch.configurationUnavailable").firstMatch
+            let reason = refusal.exists ? "configuration refused" :
+                (app.buttons["auth.submit"].exists ? "connected login" : "offline landing absent")
+            XCTFail("Demo setup failed (\(reason)). Use the NEXUS scheme Test action on a simulator.", file: file, line: line)
+            return button
+        }
+        XCTAssertEqual(button.label, "Explore the local demo", file: file, line: line)
+        XCTAssertFalse(app.buttons["auth.submit"].exists, "Unexpected connected sign-in", file: file, line: line)
+        return button
+    }
+
     @MainActor
     func testDemoRolesAndModerationNavigation() {
         continueAfterFailure = false
@@ -10,8 +29,8 @@ final class DemoInteractionTests: XCTestCase {
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
 
-        // Exercise the same local entry a person sees on the hosted and offline landing screens.
-        let demo = app.buttons["Explore the local demo"]
+        // The local entry must never be offered by the hosted sign-in screen.
+        let demo = demoEntry(in: app)
         tap(demo, in: app)
         let entryHeading = app.staticTexts["Try NEXUS offline"]
         reveal(entryHeading, in: app)
@@ -161,7 +180,7 @@ final class DemoInteractionTests: XCTestCase {
         reveal(welcome, in: app)
         XCTAssertGreaterThan(welcome.frame.height, standardHeight + 8,
                              "The accessibility size must actually reach the app")
-        let explore = app.buttons["Explore the local demo"]
+        let explore = demoEntry(in: app)
         tap(explore, in: app)
         let back = app.navigationBars.firstMatch.buttons.firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5))
@@ -209,21 +228,43 @@ final class DemoInteractionTests: XCTestCase {
         // A partial, synthetic setting must not take a private rehearsal
         // into a hosted service or silently display a saved local role.
         app.launchEnvironment["NEXUS_FIREBASE_PROJECT_ID"] = "invalid-rehearsal"
+        let baseArguments = app.launchArguments
+        app.launchArguments = baseArguments + ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
         app.launch()
         let refusal = app.descendants(matching: .any)
             .matching(identifier: "launch.configurationUnavailable").firstMatch
         XCTAssertTrue(refusal.waitForExistence(timeout: 8))
         XCTAssertTrue(refusal.frame.intersects(app.frame))
         XCTAssertTrue(refusal.label.contains("Account setup unavailable"))
+        XCTAssertFalse(app.buttons["demo.explore"].exists)
         XCTAssertFalse(app.buttons["Explore the local demo"].exists)
         XCTAssertFalse(app.buttons["auth.submit"].exists)
         print("NEXUS_STAGE AUDIT_SETUP")
         try app.performAccessibilityAudit()
+        let guidance = app.staticTexts["launch.configurationGuidance"]
+        XCTAssertTrue(guidance.waitForExistence(timeout: 5))
+        XCTAssertTrue(guidance.label.contains("Hosted.xcconfig"))
+        let standardTitleHeight = refusal.frame.height
+        let standardBodyHeight = guidance.frame.height
+        XCTAssertGreaterThan(standardTitleHeight, 0)
+        XCTAssertGreaterThan(standardBodyHeight, 0)
         app.terminate()
+        app.launchArguments = baseArguments + ["-UIPreferredContentSizeCategoryName",
+                                               UIContentSizeCategory.accessibilityExtraExtraLarge.rawValue]
+        app.launch()
+        XCTAssertTrue(refusal.waitForExistence(timeout: 8))
+        XCTAssertTrue(guidance.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(refusal.frame.height, standardTitleHeight)
+        XCTAssertGreaterThan(guidance.frame.height, standardBodyHeight)
+        XCTAssertTrue(guidance.label.contains("NEXUS-Class.xcodeproj"))
+        XCTAssertFalse(app.buttons["auth.submit"].exists)
+        XCTAssertFalse(app.buttons["demo.explore"].exists)
+        app.terminate()
+        app.launchArguments = baseArguments
         app.launchEnvironment.removeValue(forKey: "NEXUS_FIREBASE_PROJECT_ID")
 
         app.launch()
-        let demo = app.buttons["Explore the local demo"]
+        let demo = demoEntry(in: app)
         reveal(demo, in: app)
         print("NEXUS_STAGE AUDIT_ENTRY")
         try app.performAccessibilityAudit()
@@ -293,22 +334,40 @@ final class DemoInteractionTests: XCTestCase {
         XCTAssertFalse(app.buttons["coach.approve"].isEnabled)
         XCTAssertTrue(node("review.reasonHelp").label.contains("5 more characters"))
         capture("f08-short-reason", in: app)
-        tap(field, in: app, searchingUp: true)
-        field.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue)
+        // A centre tap after dismissing the keyboard placed the cursor
+        // before "Bad" on iPad. Tap past the short word on its first line.
+        reveal(field, in: app, searchingUp: true)
+        XCTAssertTrue(field.isHittable)
+        XCTAssertEqual(field.value as? String, "Bad")
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.28)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Bad".count))
+        // An empty native text field may expose its placeholder as its value.
+        // The guidance independently verifies the bound model is empty.
+        let cleared = field.value as? String ?? ""
+        XCTAssertTrue(cleared.isEmpty || cleared == "Reason for the decision")
+        XCTAssertTrue(node("review.reasonHelp").label.contains("Outer spaces"))
         let explanation = "Describe how you teach the skills in your coaching plan."
         field.typeText(explanation)
         if done.isHittable { done.tap() }
+        XCTAssertEqual(field.value as? String, explanation, "Check the typed draft before confirmation")
         tap(reject, in: app)
         let cancel = app.buttons["coach.cancelDecision"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Phantom"].exists && app.staticTexts["NXC-1001"].exists)
+        let displayed = app.staticTexts[explanation]
+        XCTAssertTrue(displayed.waitForExistence(timeout: 5), "Expected the exact rejection reason as static text")
         XCTAssertTrue(app.staticTexts[explanation].exists)
+        XCTAssertEqual(displayed.label, explanation)
+        XCTAssertFalse(displayed.frame.isEmpty)
+        XCTAssertTrue(displayed.frame.intersects(app.frame))
         capture("f08-confirmation", in: app)
         tap(cancel, in: app)
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
         reveal(field, in: app, searchingUp: true)
         XCTAssertEqual(field.value as? String, explanation)
         tap(reject, in: app)
+        XCTAssertTrue(displayed.waitForExistence(timeout: 5))
+        XCTAssertEqual(displayed.label, explanation)
         tap(app.buttons["coach.confirmDecision"], in: app)
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
         reveal(node("coach.recordedReason"), in: app)
@@ -412,7 +471,7 @@ final class DemoInteractionTests: XCTestCase {
         app.launchEnvironment["NEXUS_DEMO_TEST_RUN"] = UUID().uuidString
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        tap(app.buttons["Explore the local demo"], in: app)
+        tap(demoEntry(in: app), in: app)
         selected(app.buttons["demo.role.player"])
         tap(app.buttons["demo.fill"], in: app)
         tap(app.buttons["demo.enter"], in: app)
@@ -484,7 +543,7 @@ final class DemoInteractionTests: XCTestCase {
         checkmark.shield.fill chevron.backward chevron.down chevron.forward chevron.right
         chevron.up circle circle.fill circle.lefthalf.filled clock clock.arrow.circlepath
         clock.badge.checkmark clock.badge.exclamationmark doc doc.badge.ellipsis doc.on.doc
-        doc.questionmark doc.text doc.text.magnifyingglass ear.slash.fill ellipsis.circle envelope
+        desktopcomputer doc.questionmark doc.text doc.text.magnifyingglass ellipsis.circle envelope
         envelope.open exclamationmark.bubble exclamationmark.circle exclamationmark.circle.fill
         exclamationmark.shield exclamationmark.triangle exclamationmark.triangle.fill
         externaldrive.badge.exclamationmark film film.stack flag flag.fill gamecontroller
@@ -515,7 +574,7 @@ final class DemoInteractionTests: XCTestCase {
         app.launchEnvironment["NEXUS_DEMO_TEST_RUN"] = UUID().uuidString
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        tap(app.buttons["Explore the local demo"], in: app)
+        tap(demoEntry(in: app), in: app)
         selected(app.buttons["demo.role.player"])
         tap(app.buttons["demo.fill"], in: app)
         tap(app.buttons["demo.enter"], in: app)
@@ -562,6 +621,18 @@ final class DemoInteractionTests: XCTestCase {
                 XCTAssertTrue(resume.waitForExistence(timeout: 6))
                 XCTAssertTrue(resume.label.contains("Practice commons"))
                 XCTAssertEqual(resume.value as? String, "Local · Mic off")
+                // Regression check for the call bar covering the main navigation.
+                for name in ["Reels", "Play", "Coaches", "Inbox", "Profile"] {
+                    let tab = tabs[name]
+                    XCTAssertTrue(tab.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                    XCTAssertFalse(resume.frame.contains(CGPoint(x: tab.frame.midX, y: tab.frame.midY)))
+                }
+                tap(tabs["Inbox"], in: app)
+                selected(tabs["Inbox"])
+                XCTAssertTrue(resume.exists)
+                tap(tabs["Play"], in: app)
+                selected(tabs["Play"])
+                XCTAssertTrue(resume.exists)
                 tap(commons, in: app)
                 XCTAssertTrue(status.waitForExistence(timeout: 6))
                 XCTAssertTrue(resume.waitForNonExistence(timeout: 5))
@@ -633,7 +704,7 @@ final class DemoInteractionTests: XCTestCase {
         app.launchEnvironment["NEXUS_DEMO_TEST_RUN"] = UUID().uuidString
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        tap(app.buttons["Explore the local demo"], in: app)
+        tap(demoEntry(in: app), in: app)
         selected(app.buttons["demo.role.player"])
         tap(app.buttons["demo.fill"], in: app)
         tap(app.buttons["demo.enter"], in: app)
@@ -722,6 +793,9 @@ final class DemoInteractionTests: XCTestCase {
                 join.tap()
             }
             reveal(seat, in: app)
+            XCTAssertTrue(seat.wait(for: \.label, toEqual: "You have a seat", timeout: 5))
+            XCTAssertEqual(seat.elementType, .staticText)
+            XCTAssertFalse(app.images["squad.seat.rl-doubles"].exists)
             XCTAssertTrue(seat.label.contains("You have a seat"))
             capture(returning ? "return-seat" : "first-seat", in: app)
             XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "squad.seat.rl-doubles").count, 1)
@@ -795,6 +869,10 @@ final class DemoInteractionTests: XCTestCase {
             tap(app.buttons["lounge.back.voice-rl-doubles"], in: app)
             XCTAssertTrue(room.waitForNonExistence(timeout: 5))
             reveal(seat, in: app, searchingUp: true)
+            XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "squad.seat.rl-doubles").count, 1)
+            XCTAssertTrue(seat.wait(for: \.label, toEqual: "You have a seat", timeout: 5))
+            XCTAssertEqual(seat.elementType, .staticText)
+            XCTAssertFalse(app.images["squad.seat.rl-doubles"].exists)
             XCTAssertTrue(seat.label.contains("You have a seat"))
             reveal(open, in: app)
             XCTAssertTrue(open.isEnabled)
@@ -827,7 +905,7 @@ final class DemoInteractionTests: XCTestCase {
             tap(app.buttons["demo.switchRole"], in: app)
             tap(app.buttons["demo.role." + role], in: app)
         }
-        tap(app.buttons["Explore the local demo"], in: app)
+        tap(demoEntry(in: app), in: app)
         selected(app.buttons["demo.role.player"])
         tap(app.buttons["demo.fill"], in: app)
         tap(app.buttons["demo.enter"], in: app)

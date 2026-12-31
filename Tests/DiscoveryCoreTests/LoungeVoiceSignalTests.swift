@@ -85,7 +85,7 @@ struct VoiceControlTests {
             #expect(state.symbol == "mic.slash.fill")
         }
         #expect(StudioCallState.listener.symbol == "headphones")
-        #expect(StudioCallState.deafened.symbol == "ear.slash.fill")
+        #expect(StudioCallState.deafened.symbol == "speaker.slash.fill")
         let token = UUID()
         var state = VoiceControlState(token: token)
         let active = state.receive(.sending, revision: 1, token: token)

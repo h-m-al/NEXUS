@@ -1,70 +1,12 @@
 // Operator-only. One projected query over this coach's completed receipts.
 // Repeat with --apply after a session is completed or a player submits a rating.
-import { createRequire } from 'node:module'
-import { pathToFileURL, fileURLToPath } from 'node:url'
-import { dirname, resolve } from 'node:path'
-import { existsSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual as same } from 'node:util'
-import { bounded, Stop } from '../HostedCoach/worker.mjs'
-
-import {project, requireOperatorTarget, applicantHash} from '../policy.mjs'
+import { bounded, Stop, operator, checkApplicant, reviewedCoach } from '../HostedCoach/worker.mjs'
+import {project} from '../policy.mjs'
 const db = 'projects/'+project+'/databases/(default)'
 const docs = db+'/documents'
-const firestore = 'https://firestore.googleapis.com/v1/'+docs+':'
-const auth = 'https://identitytoolkit.googleapis.com/v1/projects/'+project+'/accounts:'
-const routes = Object.freeze({
-    billing: 'https://cloudbilling.googleapis.com/v1/projects/'+project+'/billingInfo',
-    beginTransaction: firestore+'beginTransaction', batchGet: firestore+'batchGet',
-    commit: firestore+'commit', rollback: firestore+'rollback',
-    lookup: auth+'lookup', runQuery: firestore+'runQuery'
-})
-
 function requireOK(ok, code) { if (!ok) throw new Stop(code) }
-function matches(uid, digest) {
-    return typeof uid==='string' && /^[a-f0-9]{28}$/.test(uid) &&
-        createHash('sha256').update(uid).digest('hex')===digest
-}
-function checkApplicant(uid) { requireOK(matches(uid,applicantHash),'OUT_OF_SCOPE') }
-
-// Use only the installed pinned CLI's short-lived Google OAuth access token.
-// Never accept key files, CLI CI tokens, custom hosts, or redirects.
-async function operator() {
-    requireOperatorTarget()
-    requireOK(!Object.keys(process.env).some(k=>/^(?:FIREBASE.*(?:EMULATOR|ORIGIN|HOST|TOKEN|CLIENT_ID|CLIENT_SECRET|DEBUG)|FIRESTORE_EMULATOR|GOOGLE_APPLICATION_CREDENTIALS|NODE_DEBUG|NODE_TLS_REJECT_UNAUTHORIZED|DEBUG$)/i.test(k)),'UNSAFE_ENVIRONMENT')
-    process.env.FIREBASE_CLI_DISABLE_USAGE='true'
-    process.env.FIREBASE_CLI_DISABLE_UPDATE_CHECK='1'
-    const here=dirname(fileURLToPath(import.meta.url))
-    const folder=['../..'].map(f=>resolve(here,f))
-        .find(f=>existsSync(resolve(f,'node_modules/firebase-tools/package.json')))
-    requireOK(folder,'LOCKED_INSTALL_REQUIRED')
-    const req=createRequire(resolve(folder,'package.json'))
-    const location=req.resolve('firebase-tools/package.json')
-    requireOK(req(location).version==='15.39.0','UNEXPECTED_CLI_VERSION')
-    const cli=req(resolve(dirname(location),'lib/auth.js'))
-    const account=cli.getGlobalDefaultAccount()
-    requireOK(account?.user && account.tokens?.refresh_token,'FIREBASE_LOGIN_REQUIRED')
-    cli.setActiveAccount({},account)
-    const token=await req(resolve(dirname(location),'lib/apiv2.js')).getAccessToken()
-    requireOK(token && token!=='owner','OAUTH_REQUIRED')
-    return async (op,body)=>{
-        requireOK(Object.hasOwn(routes,op),'UNSUPPORTED_OPERATION')
-        let res, data
-        try {
-            res=await fetch(routes[op],{
-                method:op==='billing'?'GET':'POST', redirect:'error', signal:AbortSignal.timeout(10000),
-                headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-                body:JSON.stringify(body)
-            })
-            if(res.ok) data=await res.json()
-            else await res.body?.cancel()
-        } catch { throw new Stop(op+'_TRANSPORT',true) }
-        if(!res.ok) throw new Stop(op+'_HTTP_'+res.status,[408,409,500,502,503,504].includes(res.status))
-        return data
-    }
-}
-
-
 const publicKeys=['completed','minutes','reviews','stars','recommended']
 const projected=['requestID','coachUID','startEpoch','minutes','createdAt','status','updatedAt','rating','ratedAt']
 const limit=100
@@ -140,25 +82,18 @@ export function summaryWrite(name,old,totals) {
 
 async function refresh(request,uid,apply) {
     const listing=docs+'/coachDirectory/'+uid, target=listing+'/achievements/summary'
-    const restriction=docs+'/accountBans/'+uid
     const {transaction}=await request('beginTransaction',{options:{readWrite:{}}})
     requireOK(transaction,'NO_TRANSACTION')
     let committed=false
     try {
-        const documents=[listing,target,restriction]
-        const rows=await request('batchGet',{transaction,documents})
-        requireOK(Array.isArray(rows) && rows.length===3,'INVALID_SNAPSHOT')
-        const [profile,previous,ban]=documents.map(name=>{
-            const row=rows.find(x=>x.found?.name===name || x.missing===name)
-            requireOK(row && !!row.found!==!!row.missing && Number.isFinite(Date.parse(row.readTime)),'MISSING_DOCUMENT')
-            return row
-        })
-        requireOK(profile.found?.fields?.published?.booleanValue===true,'NO_PUBLISHED_LISTING')
-        if(ban.found) {
-            const status=ban.found.fields
-            requireOK((!status.banned || status.banned.booleanValue===false) &&
-                stamp(status.suspendedUntil)<=Date.parse(ban.readTime),'RESTRICTED')
-        }
+        // Revalidate the same approved application, reviewer, public listing,
+        // claimant and restrictions on every attempt, before reading bookings.
+        await reviewedCoach(request,transaction,uid,{publishedOnly:true})
+        const rows=await request('batchGet',{transaction,documents:[target]})
+        requireOK(Array.isArray(rows) && rows.length===1,'INVALID_SNAPSHOT')
+        const previous=rows[0]
+        requireOK(previous && !previous.error && (previous.found?.name===target || previous.missing===target) &&
+            !!previous.found!==!!previous.missing && Number.isFinite(Date.parse(previous.readTime)),'MISSING_DOCUMENT')
         const data=await request('runQuery',{transaction,structuredQuery:completedQuery(uid)})
         const totals=aggregate(uid,data)
         const write=summaryWrite(target,previous.found,totals)
@@ -172,24 +107,24 @@ async function refresh(request,uid,apply) {
     }
 }
 
-async function main() {
-    const mode=process.argv[2]
-    requireOK(process.argv.length===3 && ['--check','--apply'].includes(mode),'USE_CHECK_OR_APPLY_WITH_UID_ON_STDIN')
+export async function run(uid,apply,request) {
+    checkApplicant(uid)
+    requireOK(typeof apply==='boolean','EXPLICIT_MODE_REQUIRED')
+    const b=await bounded(()=>request('billing'))
+    requireOK(b.projectId===project && b.billingEnabled===false && !b.billingAccountName,'BILLING_OR_PROJECT')
+    return bounded(()=>refresh(request,uid,apply))
+}
+
+export async function main(mode=process.argv.length===3?process.argv[2]:null) {
+    requireOK(['--check','--apply'].includes(mode),'USE_CHECK_OR_APPLY_WITH_UID_ON_STDIN')
     let input=''
     for await (const part of process.stdin) {
         input+=part
-        requireOK(input.length<=128,'INVALID_INPUT')
+        requireOK(input.length<=130,'INVALID_INPUT')
     }
     const uid=input.trim()
     checkApplicant(uid)
-    const request=await operator()
-    const b=await bounded(()=>request('billing'))
-    requireOK(b.projectId===project && b.billingEnabled===false && !b.billingAccountName,'BILLING_OR_PROJECT')
-    const {users}=await bounded(()=>request('lookup',{localId:[uid]}))
-    const coach=users?.[0]
-    requireOK(users?.length===1 && coach?.localId===uid && !coach.disabled && !coach.tenantId &&
-        JSON.parse(coach.customAttributes || '{}').coach===true,'NO_ACTIVE_COACH')
-    console.log(JSON.stringify(await bounded(()=>refresh(request,uid,mode==='--apply'))))
+    console.log(JSON.stringify(await run(uid,mode==='--apply',await operator('progress'))))
 }
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
     main().catch(error=>{

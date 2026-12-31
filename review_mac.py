@@ -41,12 +41,55 @@ def rehearsal_project(data, mode):
     require('repositoryURL' not in template and 'https://' not in template and 'packageReferences =' not in template,
             'External package in the offline project')
     key = 'SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;'
-    require(template.count(key)==2,'Unexpected app build settings')
-    policy = 'YES' if mode=='connected' else 'NO'
+    require(template.count(key)==3 and template.rfind(key)>template.index('LocalTests configuration for PBXNativeTarget'),'Unexpected app build settings')
+    require(template.count('HostedDefaults.xcconfig') == 2, 'Unexpected hosted configuration')
+    template = template.replace('HostedDefaults.xcconfig','Sprint2.xcconfig')
+    policy = {'connected':'YES', 'demo':'NO', 'classroom':'EXPLICIT'}[mode]
     lines = key+'\n\t\t\t\tSWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) NEXUS_LOCAL_QA";'
     lines += '\n\t\t\t\tNEXUS_ALLOW_LOCAL_EMULATORS = '+policy+';'
-    return template.replace(key, lines).encode('utf8')
+    return template.replace(key, lines, 2).encode('utf8')
 
+
+
+def verify_test_route(files):
+    import xml.etree.ElementTree as ET
+    config = files["Configuration/LocalTests.xcconfig"].decode().splitlines()
+    require([line.strip() for line in config if line.strip() and not line.startswith("//")] == [
+        '#include "Sprint2.xcconfig"', 'SUPPORTED_PLATFORMS = iphonesimulator',
+        'SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*] = $(inherited) DEBUG NEXUS_LOCAL_QA NEXUS_AUDIT_QA'
+    ], "Unexpected UI test settings")
+    require(b"#include" not in files["Configuration/Sprint2.xcconfig"] and
+            b"Hosted.xcconfig" not in files["Configuration/Sprint2.xcconfig"], "Test overlay must stay offline")
+    for project in ("NEXUS.xcodeproj","NEXUS-Class.xcodeproj"):
+        pbx = files[project+"/project.pbxproj"].decode()
+        require(pbx.count("objectVersion = 77;") == 1 and
+                pbx.count("preferredProjectObjectVersion = 77;") == 1 and
+                pbx.count("IPHONEOS_DEPLOYMENT_TARGET = 26.0;") == 3 and
+                pbx.count("IPHONEOS_DEPLOYMENT_TARGET") == 3 and
+                pbx.count("SDKROOT = iphoneos;") == 2 and pbx.count("SDKROOT = iphonesimulator;") == 1 and
+                pbx.count("SWIFT_VERSION = 5.0;") == 6 and
+                pbx.count('TARGETED_DEVICE_FAMILY = "1,2";') == 6 and
+                pbx.count("isa = PBXFileSystemSynchronizedRootGroup;") == 2,
+                "Check project format, deployment target, device families and language mode")
+        ref = "F19000000000000000000001"
+        require(pbx.count("path = Configuration/LocalTests.xcconfig;")==1 and
+                pbx.count("baseConfigurationReference = "+ref+";")==2 and
+                pbx.count("name = LocalTests;")==3 and
+                pbx.count("PRODUCT_BUNDLE_IDENTIFIER = BP.NEXUS.Sprint2.LocalTests;")==1 and
+                pbx.count("PRODUCT_BUNDLE_IDENTIFIER = BP.NEXUS.Sprint2.LocalTests.UITests;")==1,
+                "Missing isolated simulator configuration")
+        for part in pbx.split("isa = XCBuildConfiguration;")[1:]:
+            section = part.split("\\n\\t\\t};",1)[0]
+            bound = ("baseConfigurationReference = "+ref+";") in section
+            require(bound == ("PRODUCT_BUNDLE_IDENTIFIER =" in section and "name = LocalTests;" in section),
+                    "Private and local targets must stay separate")
+        scheme = ET.fromstring(files[project+"/xcshareddata/xcschemes/NEXUS.xcscheme"])
+        action = scheme.find("TestAction")
+        require(action.get("buildConfiguration")=="LocalTests" and
+                action.get("shouldUseLaunchSchemeArgsEnv")=="NO" and
+                scheme.find("LaunchAction").get("buildConfiguration")=="Debug" and
+                scheme.find("ArchiveAction").get("buildConfiguration")=="Release",
+                "Run, Test or Archive uses the wrong configuration")
 
 
 def verified():
@@ -67,7 +110,7 @@ def verified():
     require({PBX,'backend/firebase.json','NEXUSUITests/ConnectedPracticeTests.swift',
              'NEXUSUITests/DemoInteractionTests.swift','scripts/private_mac.py'} <= files.keys(),
             'Missing application or test inputs')
-    forbidden = {'Local.xcconfig','GoogleService-Info.plist','PrivateRehearsalInput.swift','.runtime',
+    forbidden = {'Hosted.xcconfig','Local.xcconfig','GoogleService-Info.plist','PrivateRehearsalInput.swift','.runtime',
                  '.env','node_modules','xcuserdata','.git'}
     require(all(not forbidden.intersection(PurePosixPath(k).parts) for k in files), 'Private input in manifest')
     # Xcode synchronized groups automatically pick up extra files. An unlisted file
@@ -77,9 +120,10 @@ def verified():
             require(not path.is_symlink(), 'Unexpected link in ' + folder)
             if path.is_file() and path.name != '.DS_Store':
                 require(path.relative_to(BASE).as_posix() in files, 'Unlisted project input in ' + folder)
-    offline = 'NEXUS-Class.xcodeproj/project.pbxproj'
+    verify_test_route(files)
+    offline = 'NEXUS-Class.xcodeproj/project.pbxproj' 
     scheme = '/xcshareddata/xcschemes/NEXUS.xcscheme'
-    require(files[offline].splitlines() == rehearsal_project(files[PBX], 'demo').splitlines(),
+    require(files[offline].splitlines() == rehearsal_project(files[PBX], 'classroom').splitlines(),
             'Offline project diverges from full project')
     require(files['NEXUS-Class.xcodeproj'+scheme].splitlines() ==
             files['NEXUS.xcodeproj'+scheme].replace(b'NEXUS.xcodeproj', b'NEXUS-Class.xcodeproj').splitlines(),
@@ -108,6 +152,11 @@ def main():
     mode = 'demo' if args.operation in ('demo','accessibility') else 'connected'
     local = dict(original)
     local[PBX] = projects[mode]
+    scheme = "NEXUS.xcodeproj/xcshareddata/xcschemes/NEXUS.xcscheme"
+    require(local[scheme].count(b'<TestAction buildConfiguration="LocalTests"') == 1,
+            "Unexpected installed test action")
+    local[scheme] = local[scheme].replace(b'<TestAction buildConfiguration="LocalTests"',
+                                         b'<TestAction buildConfiguration="Debug"')
     manifest = digest(MANIFEST.read_bytes())
     tag = manifest[:12]
     run = Path(tempfile.mkdtemp(prefix='QA-'+tag+'-', dir=BASE.parent)).resolve()

@@ -68,7 +68,7 @@ struct IndividualReviewQueueSmoke {
         try await ownerAPI.apply(displayName: "Practice coach", game: "Chess", statement: "I teach openings.")
         let pending = try await find(reviews, collection: .applications, status: .pending, ids: [owner.userID])
         guard let candidate = pending.first else { throw CaseServiceIssue.invalidResponse }
-        try await reviews.review(candidate, decision: "approved", note: "Applicant statement reviewed")
+        try await reviews.review(candidate, decision: "approved", note: "Applicant statement reviewed", staffContext: "Independent coach criteria checked in the local fixture.")
         let verified = try await find(reviews, collection: .applications, status: .approved, ids: [owner.userID])
         let application = try await ownerAPI.record(.applications, id: owner.userID)
         guard verified.first?.status == "approved", application.reviewNote == "Applicant statement reviewed",

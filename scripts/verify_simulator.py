@@ -83,7 +83,7 @@ def main():
     args = parser.parse_args()
     require(platform.system() == "Darwin" and platform.machine() == "arm64",
             "Run in a native Terminal on an Apple silicon Mac with full Xcode.")
-    scheme = ROOT / "NEXUS.xcodeproj/xcshareddata/xcschemes/NEXUS.xcscheme"
+    scheme = ROOT / "NEXUS-Class.xcodeproj/xcshareddata/xcschemes/NEXUS.xcscheme"
     require(scheme.is_file() and (ROOT / "NEXUS/PrivacyInfo.xcprivacy").is_file(),
             "Expected the Sprint 2 source tree and shared NEXUS scheme.")
     devices = device_pair(json.loads(output("xcrun", "simctl", "list", "devices", "available", "-j")),
@@ -96,10 +96,10 @@ def main():
     run("xcrun", "swift", "--version")
     run("xcrun", "swift", "test", "--disable-automatic-resolution", "--scratch-path", work / "SwiftPM")
     derived = work / "DerivedData"
-    run("xcodebuild", "-project", "NEXUS.xcodeproj", "-scheme", "NEXUS", "-configuration", "Debug",
+    run("xcodebuild", "-project", "NEXUS-Class.xcodeproj", "-scheme", "NEXUS", "-configuration", "Debug",
         "-destination", "generic/platform=iOS Simulator", "-derivedDataPath", derived,
         "CODE_SIGNING_ALLOWED=NO", "ARCHS=arm64", "ONLY_ACTIVE_ARCH=NO",
-        *(["NEXUS_ALLOW_LOCAL_EMULATORS=NO"] if args.package else []), "build")
+        "NEXUS_ALLOW_LOCAL_EMULATORS=NO", "build")
     app = derived / "Build/Products/Debug-iphonesimulator/NEXUS.app"
     expected = bundle_contents(app, hosted=args.package)
     binary = app / "NEXUS"

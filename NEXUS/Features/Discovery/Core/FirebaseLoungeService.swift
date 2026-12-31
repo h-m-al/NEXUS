@@ -32,6 +32,38 @@ struct FirebaseLoungeService {
         } catch { throw CaseServiceIssue.invalidResponse }
     }
 
+    // A local pointer is only a reminder to check the previous room. It never grants access.
+    // Scope it to the signed-in user and to a single backend, including after a relaunch.
+    private func roomKey(_ uid: String) -> String {
+        "nexus.lastVoiceRoom." + account.configuration.projectID + "." + uid
+    }
+
+    // A dropped PUT response does not tell us whether the seat was written.
+    // Do not clear an unresolved attempt on an initial, possibly older empty snapshot.
+    private func pendingKey(_ uid: String) -> String { "nexus.pendingVoiceJoin." + account.configuration.projectID + "." + uid }
+
+    private func pendingRoom(_ uid: String) -> String? {
+        UserDefaults.standard.dictionary(forKey: pendingKey(uid))?["room"] as? String
+    }
+
+    func rememberedRoom() -> String? {
+        guard let uid = account.identity?.userID else { return nil }
+        return UserDefaults.standard.string(forKey: roomKey(uid)) ?? pendingRoom(uid)
+    }
+
+    func observeSeat(_ joined: Bool, room: String, owner: String) {
+        guard account.identity?.userID == owner else { return }
+        let key = roomKey(owner)
+        let confirmed = UserDefaults.standard.string(forKey: key)
+        if joined {
+            guard confirmed == nil || confirmed == room else { return }
+            UserDefaults.standard.set(room, forKey: key)
+            if pendingRoom(owner) == room { UserDefaults.standard.removeObject(forKey: pendingKey(owner)) }
+        } else if confirmed == room {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
     func setJoined(_ joined: Bool, room: String) async throws {
         guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
         if joined, let squad = FirebaseSquadCatalog.squad(forRoom: room) {
@@ -43,12 +75,35 @@ struct FirebaseLoungeService {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = Data("true".utf8)
         }
+        try Task.checkCancellation()
+        guard account.identity?.userID == uid else { throw IdentityIssue.signInAgain }
+        let pending = pendingKey(uid)
+        let attempt = UUID().uuidString
+        if joined {
+            if let previous = pendingRoom(uid) {
+                guard previous == room else {
+                    throw CaseServiceIssue.invalidInput("Leave your previous lounge before joining another.")
+                }
+            } else {
+                UserDefaults.standard.set(["room": room, "attempt": attempt], forKey: pending)
+            }
+        }
         let (_, status) = try await account.authorizedPresence(request)
+        if joined, [400, 401, 403].contains(status),
+           UserDefaults.standard.dictionary(forKey: pending)?["attempt"] as? String == attempt {
+            UserDefaults.standard.removeObject(forKey: pending)
+        }
         if joined, status == 401 || status == 403,
            let end = try await account.activeLoungeSuspensionEnd(for: uid) {
             throw LoungeSuspension(endsAt: end)
         }
         try check(status)
+        guard account.identity?.userID == uid else { throw IdentityIssue.signInAgain }
+        if !joined, let squad = FirebaseSquadCatalog.squad(forRoom: room) {
+            account.endLease(squad)
+        }
+        observeSeat(joined, room: room, owner: uid)
+        if !joined, pendingRoom(uid) == room { UserDefaults.standard.removeObject(forKey: pending) }
     }
 
     func endpoint(room: String, uid: String?) throws -> URL {
@@ -83,6 +138,10 @@ extension FirebaseLoungeService {
             throw IdentityIssue.signInAgain
         }
         try Self.validateRoom(room)
+        // This path remains active when the call is minimized on a different tab.
+        if let squad = FirebaseSquadCatalog.squad(forRoom: room) {
+            _ = try await account.maintainLease(squad)
+        }
         let url = account.configuration.databaseOrigin.appendingPathComponent("loungeVoice")
             .appendingPathComponent(room).appendingPathComponent(writing == nil ? peer : uid)
             .appendingPathComponent((writing == nil ? uid : peer) + ".json")

@@ -108,8 +108,21 @@ struct ConnectedPracticeSessionTests {
         await #expect(throws: SessionPracticeIssue.denied) { try await outsiderPlan.load(bookingID: id) }
         await #expect(throws: SessionPracticeIssue.denied) { try await outsiderPlan.save(drills, bookingID: id, replacing: first.version) }
         let revised = ConnectedPracticePlan(title: "Warm-up", game: drills.game, objective: drills.objective,
-                                            steps: ["Rehearse the call"], debrief: drills.debrief)
+                                            steps: ["Rehearse the call", "Rotate on the cue"], debrief: drills.debrief)
+        await #expect(throws: SessionPracticeIssue.denied) {
+            try await playerPlan.save(revised, bookingID: id, replacing: first.version)
+        }
         let second = try await autoPlan.save(revised, bookingID: id, replacing: first.version)
+        #expect(second.version != first.version)
+        await #expect(throws: SessionPracticeIssue.changed) {
+            try await autoPlan.save(drills, bookingID: id, replacing: first.version)
+        }
+        #expect(try await autoPlan.load(bookingID: id) == second)
+        #expect(try await playerPlan.load(bookingID: id) == second)
+        player.signOut()
+        _ = try await player.signIn(email: playerEmail, password: password)
+        #expect(try await playerPlan.load(bookingID: id) == second)
+        await #expect(throws: SessionPracticeIssue.denied) { try await outsiderPlan.load(bookingID: id) }
         await #expect(throws: SessionPracticeIssue.changed) { try await autoPlan.remove(bookingID: id, version: first.version) }
         #expect(try await playerPlan.load(bookingID: id)?.plan == revised)
         try await autoPlan.remove(bookingID: id, version: second.version)

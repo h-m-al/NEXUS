@@ -199,6 +199,30 @@ struct ConnectedMessageHistoryTests {
         #expect(history.threads(for: "b").first?.unread == false)
     }
 
+    @Test func onlyVisibleOutstandingOlderReceiptsAreRecheckedForTheSender() async throws {
+        let top = Array((4...43).reversed()).map(message)
+        var history = try await ConnectedMessageHistory().loading(more: false) { _ in top }
+        let incoming = ConnectedMessage(id: "3", sender: "b", recipient: "a", body: "3",
+                                        sentAt: .distantPast, serverTimestamp: "t", readAt: nil)
+        history = try await history.loading(more: true) { _ in [incoming, message(2), message(1)] }
+        let opened = Date(timeIntervalSince1970: 555)
+        let saved = ConnectedMessage(id: "2", sender: "a", recipient: "b", body: "2",
+                                     sentAt: .distantPast, serverTimestamp: "t", readAt: opened)
+        var requested = [String]()
+        for _ in 0..<2 {
+            history = try await history.checkingReceipts(viewer: "a", peer: "b", visible: ["4", "3", "2"]) { id in
+                requested.append(id)
+                return saved
+            }
+        }
+        #expect(requested == ["2"])
+        #expect(history.messages.count == 43 && history.messages[41].readReceiptTime(for: "a") == opened)
+        #expect(history.messages[40].readAt == nil && history.messages[42].readAt == nil)
+        await #expect(throws: CaseServiceIssue.invalidResponse) {
+            _ = try await history.checkingReceipts(viewer: "a", peer: "b", visible: ["1"]) { _ in saved }
+        }
+    }
+
     @Test func reconnectPreservesHistoryAcrossMultipleMissedPagesAndFailedRetry() async throws {
         var store = Array((1...95).reversed()).map(message)
         var failAfterFirstPage = false

@@ -1,9 +1,29 @@
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Foundation
 import Testing
 @testable import NexusPlatformCore
 
 @Suite @MainActor
 struct PlatformTests {
+    @Test func transientLayoutDimensionsStayFiniteWithoutChangingNormalSizes() {
+        let natural = CGSize(width: 142.5, height: 51)
+        #expect(LayoutDimensions.measured(natural) == natural)
+        #expect(LayoutDimensions.measured(.zero, fallback: natural) == .zero)
+        #expect(LayoutDimensions.proposedWidth(nil) == nil)
+        #expect(LayoutDimensions.proposedWidth(-3) == 0)
+        #expect(LayoutDimensions.proposedWidth(212.5) == 212.5)
+        for bad in [CGFloat.infinity, -CGFloat.infinity, CGFloat.nan, -1] {
+            if !bad.isFinite { #expect(LayoutDimensions.proposedWidth(bad) == nil) }
+            let raw = CGSize(width: bad, height: bad)
+            #expect(LayoutDimensions.measured(raw) == .zero)
+            #expect(LayoutDimensions.measured(raw, fallback: natural) == natural)
+            #expect(LayoutDimensions.measured(raw, fallback: raw) == .zero)
+            #expect(LayoutDimensions.measured(CGSize(width: 16, height: bad)).width == 16)
+        }
+    }
+
     @Test func copiedStoreHandlesReadTheSameValidatedBytesAndPreserveFailures() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let url = directory.appendingPathComponent("choice.json")

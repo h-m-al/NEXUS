@@ -348,8 +348,13 @@ struct ConnectedSquadJourneyTests {
         let duplicate = state.confirmLeave(prompt, owner: guestID, squad: squad, room: room)
         #expect(duplicate == nil && state.operation == .leave)
         loseReply = true
-        await #expect(throws: IdentityIssue.unavailable) { try await seats.leave(squad, lounge: room) }
-        state.finish(token, roster: try await seats.roster(squad))
+        // A lost successful response is recoverable only by confirming the exact
+        // transition. Compare against a second, independent read of the saved roster.
+        let recovered = try await seats.leave(squad, lounge: room)
+        let persisted = try await seats.roster(squad)
+        #expect(recovered == persisted)
+        #expect(recovered == .init(count: 2, joined: false, waitingCount: 1))
+        state.finish(token, roster: recovered)
         #expect(!loseReply && commits == beforeLeave + 1)
         #expect(state.roster == .init(count: 2, joined: false, waitingCount: 1))
         #expect(try await queued.roster(squad).joined)
@@ -365,6 +370,102 @@ struct ConnectedSquadJourneyTests {
         }
         #expect(try await hostVoice.membership(room: room).joined)
         try await hostVoice.setJoined(false, room: room)
+    }
+
+
+    @Test func lostSquadAcknowledgementNeedsAnExactNewRosterAndNeverRepeatsTheWrite() async throws {
+        let previous = Data(#"{"fields":{"members":{"arrayValue":{"values":[{"stringValue":"host"}]}}},"updateTime":"2026-12-31T01:00:00Z"}"#.utf8)
+        let expected = #"{"fields":{"members":{"arrayValue":{"values":[{"stringValue":"host"},{"stringValue":"member"}]}}},"updateTime":"2026-12-31T01:00:01Z"}"#
+        for mode in ["timeout", "gateway", "stale", "different", "unchanged", "missing", "denied", "readDenied", "readOffline", "forbiddenConflict", "changedWaitlist", "wrongDocument"] {
+            var reads = 0, writes = 0
+            let client = FirebaseIdentityService { request in
+                if request.url?.path.hasSuffix("accounts:signInWithPassword") == true {
+                    return (Data(#"{"localId":"member","idToken":"fake"}"#.utf8), 200)
+                }
+                if request.httpMethod == "GET" {
+                    reads += 1
+                    if reads == 1 || mode == "unchanged" { return (previous, 200) }
+                    if mode == "readDenied" { return (Data(), 403) }
+                    if mode == "readOffline" { throw URLError(.timedOut) }
+                    if mode == "missing" { return (Data(), 404) }
+                    var reply = expected
+                    if mode == "changedWaitlist" {
+                        reply = reply.replacingOccurrences(of: #""members":"#, with: #""waiting":{"arrayValue":{"values":[{"stringValue":"other"}]}},"members":"#)
+                    }
+                    if mode == "wrongDocument" {
+                        reply = reply.replacingOccurrences(of: #""fields":"#, with: #""name":"projects/demo-nexus/databases/(default)/documents/squadRosters/wrong","fields":"#)
+                    }
+                    if mode == "stale" { reply = reply.replacingOccurrences(of:"01:00:01",with:"01:00:00") }
+                    if mode == "different" { reply = reply.replacingOccurrences(of:"\"member\"",with:"\"rival\"") }
+                    return (Data(reply.utf8), 200)
+                }
+                writes += 1
+                if mode == "denied" { return (Data(), 403) }
+                if mode == "forbiddenConflict" { return (Data(#"{"error":{"status":"ABORTED"}}"#.utf8), 403) }
+                if mode == "gateway" { return (Data(), 503) }
+                throw URLError(.timedOut)
+            }
+            _ = try await client.signIn(email: "member@example.test", password: "unused-pw")
+            let squad = FirebaseSquadMembership(account:client)
+            if mode == "timeout" || mode == "gateway" {
+                let result = try await squad.join("rl-doubles")
+                #expect(result == .init(count:2,joined:true))
+            } else if mode == "wrongDocument" {
+                await #expect(throws: CaseServiceIssue.invalidResponse) { try await squad.join("rl-doubles") }
+            } else if mode == "denied" || mode == "readDenied" || mode == "forbiddenConflict" {
+                await #expect(throws: CaseServiceIssue.denied) { try await squad.join("rl-doubles") }
+            } else {
+                await #expect(throws: IdentityIssue.unavailable) { try await squad.join("rl-doubles") }
+            }
+            #expect(writes == 1)
+            #expect(reads == 2)
+        }
+    }
+
+    @Test func sameAccountReauthenticationInvalidatesAReadFromThePreviousSession() async throws {
+        var switchSession: (() async throws -> Void)?
+        var reads = 0
+        let client = FirebaseIdentityService { request in
+            if request.url?.path.hasSuffix("accounts:signInWithPassword") == true {
+                return (Data(#"{"localId":"member","idToken":"test"}"#.utf8), 200)
+            }
+            reads += 1
+            if reads == 1 { try await switchSession?() }
+            return (Data(), 404)
+        }
+        _ = try await client.signIn(email: "member@example.test", password: "unused-pw")
+        switchSession = { [weak client] in
+            client?.signOut()
+            _ = try await client?.signIn(email: "member@example.test", password: "unused-pw")
+        }
+        let service = FirebaseSquadMembership(account: client)
+        // The identity layer cancels the stale read. Asking for another sign-in
+        // here would incorrectly invalidate the new, already authenticated session.
+        await #expect(throws: CancellationError.self) { try await service.roster("rl-doubles") }
+        #expect(client.identity?.userID == "member")
+        #expect(try await service.roster("rl-doubles").count == 0)
+        #expect(reads == 2)
+    }
+
+    @Test func lostSquadWriteCannotContinueAfterSignOut() async throws {
+        var reads = 0, writes = 0
+        var disconnect: (() -> Void)?
+        let client = FirebaseIdentityService { request in
+            if request.url?.path.hasSuffix("accounts:signInWithPassword") == true {
+                return (Data(#"{"localId":"member","idToken":"fake"}"#.utf8), 200)
+            }
+            if request.httpMethod == "GET" { reads += 1; return (Data(),404) }
+            writes += 1
+            disconnect?()
+            throw URLError(.networkConnectionLost)
+        }
+        _ = try await client.signIn(email:"member@example.test",password:"unused-pw")
+        disconnect = { [weak client] in client?.signOut() }
+        do {
+            _ = try await FirebaseSquadMembership(account:client).join("rl-doubles")
+            Issue.record("A disconnected caller must not receive an acknowledgment.")
+        } catch is CancellationError { } catch IdentityIssue.signInAgain { }
+        #expect(reads == 1 && writes == 1 && client.identity == nil)
     }
 
     private func compete(_ service: FirebaseSquadMembership, for id: String) async throws -> Bool {

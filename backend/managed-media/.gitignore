@@ -1,0 +1,13 @@
+*
+!.gitignore
+!render.yaml
+!package.json
+!server.mjs
+!backend/
+!backend/hosted/
+!backend/media/
+!backend/hosted/Admission.mjs
+!backend/hosted/policy.mjs
+!backend/hosted/Gateway.mjs
+!backend/media/upload-clip.mjs
+!backend/media/highlight-gateway.mjs

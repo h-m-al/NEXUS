@@ -36,7 +36,7 @@ def client_settings(env):
     if cloud and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", cloud):
         raise ValueError("Invalid Cloudinary cloud name.")
     # The simulator fallback, device release and Analytics policy must agree.
-    # Classroom emulators keep their default by omitting Local.xcconfig entirely.
+    # Classroom rehearsal uses a separate configuration with no hosted inputs.
     return {"NEXUS_ALLOW_LOCAL_EMULATORS": "NO",
             "NEXUS_FIREBASE_PROJECT_ID": project, "NEXUS_FIREBASE_WEB_API_KEY": key,
             "NEXUS_HIGHLIGHT_MEDIA_URL": media_setting(gateway),
@@ -92,12 +92,7 @@ def main():
         write_overlay(args.output, values, root)
         print("Hosted overlay prepared outside the project. Default builds remain unchanged.")
         return
-    values = client_settings(os.environ)
-    path = Path(__file__).resolve().parents[1] / "Configuration/Local.xcconfig"
-    with path.open("x", encoding="utf-8") as output:
-        output.writelines(f"{field} = {value}\n" for field, value in values.items())
-    print("Hosted client settings prepared. Check the displayed Firebase project on a clean simulator."
-          if values["NEXUS_FIREBASE_PROJECT_ID"] else "Offline simulator settings prepared. Local emulators are disabled.")
+    parser.error("Use the approved Hosted.xcconfig privately or supply --plist and --output outside the source.")
 
 
 if __name__ == "__main__":

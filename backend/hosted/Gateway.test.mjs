@@ -208,3 +208,44 @@ if (process.env.NEXUS_LOCAL_GATEWAY_TEST==='1') test('real emulator users, rules
     assert.ok((await localMedia(root).get(id)).equals(clip))
   } finally {await rm(root,{recursive:true,force:true})}
 })
+
+import {approvedHost,proxyHandler,startMedia} from './CloudMedia.mjs'
+const liveHost='media.nexus-lab.org'
+test('unconfigured public distribution cannot run a media listener',async()=>{
+  await assert.rejects(startMedia('--serve'),/OPERATOR_CONFIGURATION_REQUIRED/)
+  for (const s of ['','localhost','media.test','media.example.org','name.local','one.invalid','evil.foo/path',
+                     'user@untrusted.net','10.0.0.1','bad.example','host.space:8999']) assert.throws(()=>approvedHost(s))
+  assert.equal(approvedHost(liveHost),liveHost)
+})
+test('independent media upstream requires a local HTTPS proxy, exact host and a verified account',async()=>{
+  let reads=0
+  const gated=proxyHandler(liveHost,async()=>{reads++;return {...metadata,state:'approved'}},{get:async()=>clip})
+  const route=(ip)=>async (req,res)=>{req.socket={remoteAddress:ip};return gated(req,res)}
+  const local=route('127.0.0.1'), headers={host:liveHost,'x-forwarded-proto':'https'}
+  const health={path:'/healthz',headers:{...headers,authorization:''}}
+  const ready=await simulate(local,'GET',health)
+  assert.equal(ready.status,200)
+  assert.equal(ready.data,'nexus-media-ready-v1')
+  assert.equal((await simulate(local,'GET',{...health,headers:{...health.headers,origin:'https://example.org'}})).status,403)
+  assert.equal((await simulate(route('192.0.2.4'),'GET',health)).status,403)
+  assert.equal((await simulate(route('192.0.2.4'),'GET',{headers})).status,403)
+  assert.equal((await simulate(local,'GET',{headers:{host:liveHost}})).status,403)
+  assert.equal((await simulate(local,'GET',{headers:{...headers,host:authority}})).status,403)
+  assert.equal((await simulate(local,'GET',{headers:{...headers,authorization:''}})).status,401)
+  assert.equal(reads,0)
+  const res=await simulate(local,'GET',{headers})
+  assert.equal(res.status,200);assert.deepEqual(res.data,clip);assert.equal(reads,2)
+})
+test('moderation prevents unpublished reads and revokes fresh requests through the independent route',async()=>{
+  let state='pending',uid='viewer', bytes
+  const serve=proxyHandler(liveHost,async()=>({...metadata,state,uid}),{
+    put:async(_,data)=>{bytes=data},get:async()=>bytes})
+  const handler=(req,res)=>{req.socket={remoteAddress:'127.0.0.1'};return serve(req,res)}
+  const go=(method='GET')=>simulate(handler,method,{headers:{host:liveHost,'x-forwarded-proto':'https'}})
+  assert.equal((await go()).status,403)
+  state='draft';assert.equal((await go('PUT')).status,403)
+  uid='owner';assert.equal((await go('PUT')).status,204)
+  uid='viewer';state='pending';assert.equal((await go()).status,403)
+  state='approved';assert.deepEqual((await go()).data,clip)
+  state='removed';assert.equal((await go()).status,403)
+})

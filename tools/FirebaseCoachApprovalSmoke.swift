@@ -20,7 +20,7 @@ struct FirebaseCoachApprovalSmoke {
         let pending = try await desk.record(.applications, id: original.userID)
         guard pending.status == "pending", pending.owner == original.userID else { throw Failure(message: "Application missing from moderator workspace") }
         print("PASS Ordinary player submits a pending application through the connected app service")
-        _ = try await desk.review(pending, decision: "approved", note: "Verified the coaching submission.")
+        _ = try await desk.review(pending, decision: "approved", note: "Verified the coaching submission.", staffContext: "Independent coach criteria checked in the local fixture.")
         guard try await application.record(.applications, id: original.userID).status == "approved" else { throw Failure(message: "Missing approved receipt") }
         for _ in 0..<40 {
             if try await player.refreshRoles().isCoach { break }

@@ -66,5 +66,13 @@ __pycache__/
 
 # Private simulator and operator inputs
 Hosted.xcconfig
+/FINAL - Five test accounts.txt
+**/*PRIVATE*README*.txt
 *.xcconfig.local
 *.dpapi
+
+# Dedicated server inputs must stay outside this tree
+assessment.crt
+assessment.pem
+nexus-policy.json
+nexus-media.json

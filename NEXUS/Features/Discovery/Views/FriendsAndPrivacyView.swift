@@ -45,6 +45,7 @@ struct FriendsAndPrivacyView: View {
     @State private var notice: String?
     @State private var busy = false
     @State private var refreshID = UUID()
+    @State private var contactSyncFailed = false
     @State private var names: [String: String] = [:]
     @Environment(\.scenePhase) private var phase
 
@@ -66,11 +67,15 @@ struct FriendsAndPrivacyView: View {
                 Label(notice, systemImage: "checkmark.circle").foregroundStyle(NexusTheme.accent)
             }
             if busy { ProgressView("Updating contacts") }
+            if contactSyncFailed && problem == nil {
+                Label("Contacts may be out of date. Refresh to check invitations.", systemImage: "wifi.exclamationmark")
+                    .font(.footnote).foregroundStyle(NexusTheme.gold)
+            }
             if let policy {
                 Section {
                     StudioHeading(symbol: "person.2.fill", eyebrow: "Your circle",
                         title: incoming.isEmpty ? "No pending invitations" : incoming.count == 1 ? "1 invitation received" : "\(incoming.count) invitations received",
-                        detail: "\(friends.count) friends · \(outgoing.count) sent · \(blocked.count) blocked")
+                        detail: "\(friends.count) \(friends.count == 1 ? "friend" : "friends") · \(outgoing.count) sent · \(blocked.count) blocked")
                 }.listRowBackground(NexusTheme.surface)
                 requests
                 contacts
@@ -91,7 +96,11 @@ struct FriendsAndPrivacyView: View {
             }
         }
         .refreshable { await refresh() }
-        .task(id: phase == .active) { if phase == .active { await refresh() } }
+        .task(id: phase == .active) {
+            guard phase == .active else { return }
+            await refresh()
+            await followInvitations()
+        }
         .alert("Remove friend?", isPresented: Binding(get: { pendingRemoval != nil },
             set: { if !$0 { pendingRemoval = nil } }), presenting: pendingRemoval) { item in
             Button("Remove friend", role: .destructive) { respond(item, accept: false) }
@@ -233,12 +242,33 @@ struct FriendsAndPrivacyView: View {
         }
     }
 
-    private func load() async throws {
+    private func followInvitations() async {
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(contactSyncFailed ? 30 : 10)) } catch { return }
+            guard phase == .active, model.account.identity?.userID == viewer else { return }
+            guard !busy, policy != nil, pendingRemoval == nil, unblock == nil else { continue }
+            let revision = refreshID
+            do { try await load(watching: revision) }
+            catch is CancellationError { return }
+            catch {
+                if !Task.isCancelled && revision == refreshID && !busy { contactSyncFailed = true }
+            }
+        }
+    }
+
+    private func load(watching revision: UUID? = nil) async throws {
         let restrictions = try await service.blockedPlayers()
         let saved = try await service.friendPrivacy()
         let received = try await service.invitations()
         try Task.checkCancellation()
         guard model.account.identity?.userID == viewer else { throw CancellationError() }
+        if let revision {
+            guard revision == refreshID, phase == .active, !busy, policy != nil,
+                  pendingRemoval == nil, unblock == nil else { return }
+            contactSyncFailed = false
+            guard invitations != received || blocked != restrictions || policy != saved else { return }
+            notice = nil
+        } else { contactSyncFailed = false }
         names = [:]
         refreshID = UUID()
         blocked = restrictions

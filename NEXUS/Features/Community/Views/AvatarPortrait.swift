@@ -60,11 +60,12 @@ nonisolated struct AvatarTransfer: Transferable {
 struct AvatarPortrait: View {
     let data: Data?
     let name: String
-    @ScaledMetric(relativeTo: .title) private var size = 56.0
+    @ScaledMetric(relativeTo: .title) private var size: CGFloat = 56
 
     @State private var portrait: CGImage?
 
     var body: some View {
+        let diameter = size.isFinite && size > 0 ? min(84, size) : 56
         Group {
             if let portrait {
                 Image(decorative: portrait, scale: 1).resizable().scaledToFill()
@@ -76,7 +77,7 @@ struct AvatarPortrait: View {
                 }
             }
         }
-        .frame(width: min(84, size), height: min(84, size)).clipShape(Circle())
+        .frame(width: diameter, height: diameter).clipShape(Circle())
         .overlay { Circle().strokeBorder(NexusTheme.accent.opacity(0.32), lineWidth: 1).allowsHitTesting(false) }
         .task(id: data) {
             portrait = nil

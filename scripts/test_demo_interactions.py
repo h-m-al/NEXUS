@@ -54,8 +54,8 @@ def verify_cases(summary, tree, expected):
 def run_step(device, name, selected=None):
     result = ROOT / "build" / (name + "-" + uuid.uuid4().hex[:10] + ".xcresult")
     args = ["xcodebuild", "build" if selected is None else "test",
-            "-project", "NEXUS.xcodeproj", "-scheme", "NEXUS", "-configuration", "Debug",
-            "-destination", "platform=iOS Simulator,id=" + device, "-derivedDataPath", "build/DerivedData",
+            "-project", "NEXUS-Class.xcodeproj", "-scheme", "NEXUS", "-configuration", "Debug",
+            "-destination", "platform=iOS Simulator,id=" + device + ",arch=arm64", "-derivedDataPath", "build/DerivedData",
             "-resultBundlePath", str(result), "-parallel-testing-enabled", "NO", "-skipPackageUpdates",
             "NEXUS_ALLOW_LOCAL_EMULATORS=NO", "ARCHS=arm64", "ONLY_ACTIVE_ARCH=NO"]
     if selected and len(selected) == 1:
@@ -78,6 +78,14 @@ def run_step(device, name, selected=None):
     return len(issues)
 
 
+def tablet_choice(models, installed):
+    def preference(model):
+        normalized = re.sub("[^a-z0-9]", "", model.lower())
+        return (not normalized.endswith("ipadair11inchm4"), model not in installed,
+                "11inch" not in normalized, model)
+    return min(models, key=preference)
+
+
 @contextmanager
 def tablet(runtime, derived):
     deadline = time.monotonic() + 420
@@ -88,7 +96,7 @@ def tablet(runtime, derived):
     models = [m for m in (supported or installed) if (m or "").startswith("com.apple.CoreSimulator.SimDeviceType.iPad-")]
     if not models:
         raise RuntimeError("No compatible iPad device type on the verified runtime")
-    model = min(models, key=lambda m: (m not in installed, "11-inch" not in m, m))
+    model = tablet_choice(models, installed)
     device = command(ROOT, "xcrun", "simctl", "create", "NEXUS-QA-" + uuid.uuid4().hex[:10], model, runtime,
                      stage="tablet create", timeout=45, deadline=deadline)
     if not UDID.fullmatch(device):

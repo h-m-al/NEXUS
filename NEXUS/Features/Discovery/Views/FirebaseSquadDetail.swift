@@ -11,10 +11,28 @@ struct FirebaseSquadDetail: View {
     @State private var seat = SquadSeatState()
     @State private var showingLeave = false
     @State private var issue: String?
+    @State private var loungeIssue: FirebaseSquadMembership.LoungeAccessIssue?
     @State private var confirmation = 0
     @Environment(\.scenePhase) private var phase
     private var service: FirebaseSquadMembership { .init(account: model.account) }
     private var roomID: String { LoungeRoom.squad(squad).id }
+
+    // Waiting for an HTTPS readiness check must not trap the player.
+    // Only this read/authorization step may be abandoned, never a roster change.
+    private var canReturn: Bool {
+        !model.busy && (seat.operation == nil || seat.operation == .open)
+            && seat.departure == nil && !showingLeave
+    }
+
+    private func returnToSquads() {
+        guard canReturn else { return }
+        if seat.operation == .open {
+            // Invalidate the captured revision before the view disappears.
+            // A late response must not navigate. The actual seat stays in Firestore.
+            seat = SquadSeatState()
+        }
+        back()
+    }
 
     var body: some View {
         Section {
@@ -36,6 +54,11 @@ struct FirebaseSquadDetail: View {
                         .foregroundStyle(NexusTheme.accent).font(.headline)
                     if seat.promoted { Text("You moved from the waitlist into the squad.") }
                     primary("Open squad lounge", icon: "headphones", operation: .open)
+                    if let loungeIssue {
+                        Label(loungeIssue.localizedDescription, systemImage: "exclamationmark.circle")
+                            .foregroundStyle(NexusTheme.danger)
+                            .accessibilityIdentifier("squad.accessUnavailable")
+                    }
                     Button("Leave squad", role: .destructive) {
                         guard let uid = model.identity?.userID, uid == model.account.identity?.userID else {
                             issue = "Sign in again to check this seat."
@@ -62,8 +85,13 @@ struct FirebaseSquadDetail: View {
             }
             Button(issue == nil ? "Refresh members" : "Retry membership check") { request(.refresh) }
                 .disabled(seat.operation != nil)
-            Button("Back to squads", action: back).disabled(seat.operation != nil)
+            Button("Back to squads", action: returnToSquads).disabled(!canReturn)
         }
+        .modifier(WorkspaceDetailBack(
+            title: "Back to squads", identifier: "squad.navigationBack",
+            enabled: canReturn,
+            allowsRetap: true, action: returnToSquads
+        ))
         .alert("Leave \(squad.title)?", isPresented: $showingLeave, presenting: seat.departure) { request in
             Button("Stay in squad", role: .cancel) { seat.stay() }
             Button("Leave squad", role: .destructive) {
@@ -79,6 +107,7 @@ struct FirebaseSquadDetail: View {
             showingLeave = false
             seat.stay()
             seat = SquadSeatState()
+            loungeIssue = nil
             request(.refresh)
         }
         .sensoryFeedback(.success, trigger: confirmation)
@@ -131,12 +160,15 @@ struct FirebaseSquadDetail: View {
 
     private func request(_ operation: SquadSeatState.Operation) {
         guard seat.begin(operation) != nil else { return }
+        if operation != .refresh { loungeIssue = nil }
         issue = nil
     }
 
     private func finish(_ token: UUID, _ next: FirebaseSquadMembership.Roster) {
         let confirming = seat.operation == .join || seat.roster?.position != nil
-        if seat.finish(token, roster: next), confirming, seat.permits(squad: squad.id, room: roomID) {
+        guard seat.finish(token, roster: next) else { return }
+        if !next.joined { loungeIssue = nil }
+        if confirming, seat.permits(squad: squad.id, room: roomID) {
             confirmation += 1
         }
     }
@@ -160,6 +192,7 @@ struct FirebaseSquadDetail: View {
             case .open:
                 guard seat.permits(squad: squad.id, room: roomID) else { throw CaseServiceIssue.denied }
                 try await service.waitForLoungeAccess(squad.id)
+                guard !Task.isCancelled, token == seat.revision else { return }
                 next = try await service.roster(squad.id)
             }
             guard !Task.isCancelled, uid == model.account.identity?.userID,
@@ -183,6 +216,11 @@ struct FirebaseSquadDetail: View {
             }
             guard !Task.isCancelled, uid == model.account.identity?.userID,
                   seat.finish(token, roster: latest) else { return }
+            if operation == .open, latest?.joined == true,
+               let reason = error as? FirebaseSquadMembership.LoungeAccessIssue {
+                loungeIssue = reason
+                return
+            }
             issue = denied ? "This account cannot perform that action." :
                 latest == nil ? "Couldn’t confirm your seat. Check your connection and retry." : error.localizedDescription
         }

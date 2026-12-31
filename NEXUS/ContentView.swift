@@ -21,14 +21,29 @@ struct ContentView: View {
             // A restored local persona is never a connected account.
             FirebaseWorkspaceView(configuration: configuration, demoSession: nil)
         case .unavailable:
-            ContentUnavailableView {
-                Label("Account setup unavailable", systemImage: "lock.shield")
-            } description: {
-                Text("The connection settings don’t match this build. Ask the team for the configured version.")
+            // Keep the heading and instructions individually readable at every
+            // content size, even in a short landscape window. No sign-in fallback.
+            ScrollView {
+                VStack(spacing: 12) {
+                    Image(systemName: "lock.shield")
+                        .font(.largeTitle.weight(.medium))
+                        .foregroundStyle(NexusTheme.secondary)
+                        .accessibilityHidden(true)
+                    Text("Account setup unavailable")
+                        .font(.title2.bold()).foregroundStyle(NexusTheme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("launch.configurationUnavailable")
+                    Text("In your private Mac copy, place the team’s Hosted.xcconfig inside Configuration. Rebuild NEXUS.xcodeproj with the NEXUS scheme. For offline practice, open NEXUS-Class.xcodeproj on a separate simulator.")
+                        .font(.body).foregroundStyle(NexusTheme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("launch.configurationGuidance")
+                }
+                .lineLimit(nil).multilineTextAlignment(.center)
+                .frame(maxWidth: 540).padding(24).frame(maxWidth: .infinity)
             }
+            .defaultScrollAnchor(.center, for: .alignment)
             .background(NexusTheme.background)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("launch.configurationUnavailable")
         }
     }
 }
@@ -132,11 +147,13 @@ private struct DemoWorkspace: View {
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button("Switch role") { profileDestination = .demoRole }
+                                    .tint(NexusTheme.text)
                                     .accessibilityIdentifier("demo.switchRole")
                             }
                             if community.loadError != nil {
                                 ToolbarItem(placement: .topBarTrailing) {
                                     Button("Settings", systemImage: "gearshape") { profileDestination = .settings }
+                                        .tint(NexusTheme.text)
                                 }
                             }
                         }

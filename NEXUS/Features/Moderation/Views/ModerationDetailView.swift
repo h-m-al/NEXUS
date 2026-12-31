@@ -223,9 +223,10 @@ struct ModerationDetailView: View {
 
         .toolbar {
             if editing {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { editing = false }.accessibilityIdentifier("moderation.keyboardDone")
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { editing = false }
+                        .accessibilityIdentifier("moderation.keyboardDone")
+                        .accessibilityHint("Dismiss the keyboard")
                 }
             }
         }

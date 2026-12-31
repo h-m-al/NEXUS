@@ -24,7 +24,14 @@ struct FirebasePreferencesForm: View {
     @FocusState private var searching: Bool
     @State private var matchNotice: String?
     @State private var newSquadID = ""
+    @Environment(\.scenePhase) private var phase
+    @State private var directoryStale = false
+    @State private var visibleSeats = Set<String>()
     private var directory: FirebaseSquadDirectory { FirebaseSquadDirectory(account: model.account) }
+    private var watchingDirectory: Bool {
+        !showSettings && phase == .active && selectedSquad == nil && saved != nil &&
+            !finding && !composing
+    }
 
     var body: some View {
         Section(showSettings ? "Match preferences" : "Find a squad") {
@@ -78,6 +85,10 @@ struct FirebasePreferencesForm: View {
                 Button("Keep editing", role: .cancel) { }
             } message: {
                 Text("Reloading will replace your changes with the last saved match preferences.")
+            }
+            if directoryStale && !showSettings && selectedSquad == nil {
+                Label("Showing the last squad update. Refresh to check for changes.", systemImage: "wifi.exclamationmark")
+                    .font(.footnote).foregroundStyle(NexusTheme.gold)
             }
         }
         .onChange(of: requestedGame, initial: true) { _, game in
@@ -149,6 +160,10 @@ struct FirebasePreferencesForm: View {
                     .buttonStyle(.plain)
                     .accessibilityHint("Check this squad’s seats and lounge access")
                     .accessibilityIdentifier("squad.detail." + match.id)
+                    .onScrollVisibilityChange(threshold: 0.1) { visible in
+                        if visible { visibleSeats.insert(match.id) } else { visibleSeats.remove(match.id) }
+                    }
+                    .onDisappear { visibleSeats.remove(match.id) }
                 }
                 if results.count > count {
                     Button("Show more squads") { count += 20 }
@@ -161,6 +176,10 @@ struct FirebasePreferencesForm: View {
                 Text("Choose a squad to see its available seats. Members can open its lounge.")
             }
             .onChange(of: filters) { _, _ in finding = false; matchNotice = nil; count = 20 }
+            .task(id: watchingDirectory) {
+                guard watchingDirectory else { return }
+                await watchDirectory(viewer: saved.uid)
+            }
             .task(id: SeatRead(filters: filters, count: count, revision: seatRevision)) {
                 let results = LobbyMatch.catalog(using: saved.squad.matching(profile: profile), additional: customSquads,
                                                  filters: filters, joinedIDs: joinedIDs)
@@ -252,9 +271,46 @@ struct FirebasePreferencesForm: View {
         }
     }
 
-    private func loadDirectory() async throws {
+    // Keep the browse screen current even when the filtered catalogue is empty.
+    // A manual reload, account switch or activity in a sheet always takes priority.
+    private func watchDirectory(viewer: String) async {
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(directoryStale ? 30 : 12)) } catch { return }
+            guard watchingDirectory, model.account.identity?.userID == viewer else { return }
+            guard !model.busy else { continue }
+            let revision = seatRevision
+            let selection = filters
+            do {
+                let (squads, own) = try await readDirectory()
+                try Task.checkCancellation()
+                guard watchingDirectory, !model.busy, seatRevision == revision,
+                      model.account.identity?.userID == viewer else { continue }
+                if customSquads != squads || own != joinedIDs {
+                    customSquads = squads
+                    joinedIDs = own
+                    seatRevision = UUID()
+                } else if !visibleSeats.isEmpty && filters == selection {
+                    let ids = Array(visibleSeats.sorted().prefix(20))
+                    let latest = try await FirebaseSquadMembership(account: model.account).summaries(ids)
+                    try Task.checkCancellation()
+                    guard watchingDirectory, !model.busy, seatRevision == revision, filters == selection,
+                          model.account.identity?.userID == viewer else { continue }
+                    seats.merge(latest) { _, new in new }
+                }
+                directoryStale = false
+            } catch is CancellationError { return }
+            catch {
+                if !Task.isCancelled && revision == seatRevision && watchingDirectory { directoryStale = true }
+            }
+        }
+    }
+
+    private func readDirectory() async throws -> ([GameLobby], Set<String>) {
+        guard let viewer = model.account.identity?.userID else { throw IdentityIssue.signInAgain }
         let listings = try await directory.listings()
         let own = try await directory.joinedIDs()
+        try Task.checkCancellation()
+        guard model.account.identity?.userID == viewer else { throw CancellationError() }
         let squads = try listings.map { listing in
             guard let game = CommunityGame(rawValue: listing.game), let rank = CommunityRank(rawValue: listing.rank),
                   let language = CommunityLanguage(rawValue: listing.language), let style = PlayStyle(rawValue: listing.style)
@@ -263,6 +319,12 @@ struct FirebasePreferencesForm: View {
                              game: game, rank: rank, language: language, style: style, occupants: 0, capacity: listing.capacity,
                              region: listing.region.flatMap(SquadRegion.init(rawValue:)))
         }
+        return (squads, own)
+    }
+
+    private func loadDirectory() async throws {
+        let (squads, own) = try await readDirectory()
+        directoryStale = false
         seatRevision = UUID()
         customSquads = squads
         joinedIDs = own

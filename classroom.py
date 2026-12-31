@@ -15,7 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT
-MANIFEST = 'c6fff42164c9cb1e19cf8d0b9de3a717f71931c3454695890fbd667a6b83afa1'
+MANIFEST = 'ca76890c9df86535d027ba7c3c4ff2d355f9ce971a70b79c65bcfc6e90776ca3'
 PROJECT = 'c30240eb44ae490e6ae844a6c2d6cccf9915638cc8d440645b36c8a665a89de3'
 FIELDS = {
     'NEXUS_ALLOW_LOCAL_EMULATORS': 'NexusAllowLocalEmulators',
@@ -36,31 +36,43 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def inputs():
+def checked_manifest():
     data = (SOURCE/'scripts/qa-inputs.json').read_bytes()
     need(digest(data) == MANIFEST, 'Wrong manifest. Extract a new copy.')
     listed = json.loads(data)
-    need(len(listed) == 304, 'Wrong input count.')
+    need(len(listed) == 343, 'Wrong input count.')
     for name, fingerprint in listed.items():
         item = SOURCE/name
         need(item.resolve() == item and item.is_file() and digest(item.read_bytes()) == fingerprint,
              'Missing or changed input. Extract a fresh copy.')
-    need(not any((SOURCE/name).exists() for name in ('Configuration/Local.xcconfig',
+    return listed
+
+
+def inputs():
+    checked_manifest()
+    need(not any((SOURCE/name).exists() for name in ('Configuration/Hosted.xcconfig','Configuration/Local.xcconfig',
           'NEXUS/GoogleService-Info.plist', 'GoogleService-Info.plist')), 'Keep client settings outside the project.')
     sys.path.insert(0, str(SOURCE))
     import mac_full_build as full
-    return full, full.inputs()
+    files = full.inputs()
+    from prepare_cloud import layout
+    layout(files)
+    return full, files
 
 
 def config(path):
     need(path.is_absolute() and path.name == 'Hosted.xcconfig' and path.is_file()
-         and not path.is_symlink() and not path.resolve().is_relative_to(ROOT),
+         and not path.is_symlink() and path.resolve() == path and not path.resolve().is_relative_to(ROOT),
          'Use the external Hosted.xcconfig file.')
     if os.name == 'posix':
         for p in (path, path.parent):
             need(p.stat().st_uid == os.getuid() and p.stat().st_mode & 0o077 == 0,
                  'Use your own local private folder, mode 700, and config file, mode 600.')
-    lines = path.read_text(encoding='utf-8-sig').splitlines()
+    return parse_overlay(path.read_text(encoding='utf-8-sig'))
+
+
+def parse_overlay(text):
+    lines = text.splitlines()
     need(len(lines) == len(FIELDS) and all(' = ' in line for line in lines), 'Unexpected config format.')
     values = dict(line.split(' = ', 1) for line in lines)
     need(set(values) == set(FIELDS), 'Unexpected settings.')
@@ -106,6 +118,10 @@ def verify_analytics_product(app, info, client):
     found = list(app.rglob('GoogleService-Info.plist'))
     if client is None:
         need(not found, 'Unexpected bundled client plist.')
+        need(all(info.get(key) is False for key in ('FIREBASE_ANALYTICS_COLLECTION_ENABLED',
+             'FirebaseAutomaticScreenReportingEnabled','GOOGLE_ANALYTICS_IDFV_COLLECTION_ENABLED',
+             'GOOGLE_ANALYTICS_DEFAULT_ALLOW_AD_PERSONALIZATION_SIGNALS')),
+             'Keep Analytics collection disabled.')
         return
     need(found == [app/'GoogleService-Info.plist'] and not found[0].is_symlink()
          and plistlib.loads(found[0].read_bytes()) == plistlib.loads(client),
@@ -122,6 +138,8 @@ def product(app, expected, full, client=None):
     info = plistlib.loads((app/'Info.plist').read_bytes())
     for key, field in FIELDS.items():
         need(info.get(field, '') == expected[key].replace('$()', ''), 'Built configuration mismatch. Do not install.')
+    need(info.get('NexusApprovedMediaURL', '') == expected['NEXUS_HIGHLIGHT_MEDIA_URL'].replace('$()', ''),
+         'Built gateway pin mismatch. Do not install.')
     verify_analytics_product(app, info, client)
     binary = str(app/'NEXUS')
     for tool, arg, pattern in [('lipo','-archs',r'\barm64\b'),
@@ -130,22 +148,38 @@ def product(app, expected, full, client=None):
         need(re.search(pattern,out), 'Check the binary platform or architecture.')
 
 
+def simulator_command(full, files, mode, derived):
+    need(mode in ('hosted', 'analytics', 'offline'), 'Unknown build mode.')
+    command = full.command('Debug', derived)
+    need(command[:5] == ['xcodebuild', '-project', 'NEXUS.xcodeproj', '-scheme', 'NEXUS'],
+         'Unexpected build driver.')
+    if mode == 'offline':
+        demo = files['NEXUS-Class.xcodeproj/project.pbxproj']
+        need(demo.count(b'NEXUS_LOCAL_QA') == 2 and
+             demo.count(b'NEXUS_ALLOW_LOCAL_EMULATORS = EXPLICIT;') == 2, 'Invalid demo project.')
+        command[2] = 'NEXUS-Class.xcodeproj'
+    return command
+
+
 def build(full, files, mode, path, expected, client=None):
+    need((mode == 'offline') == (path is None), 'Use an overlay only with private builds.')
     need((mode == 'analytics') == (client is not None), 'Use the separate private Analytics mode.')
     need(sys.platform == 'darwin' and platform.machine() == 'arm64', 'Use a native Apple silicon Mac terminal.')
-    need(not any(k in os.environ for k in ['CI','GITHUB_ACTIONS','XCODE_XCCONFIG_FILE',*FIELDS]),
+    need(not any(k in os.environ for k in ['CI','GITHUB_ACTIONS','XCODE_XCCONFIG_FILE','NEXUS_APPROVED_MEDIA_URL',
+                                           'NEXUS_CLASSROOM_EMULATOR',*FIELDS]),
          'Use a clean interactive Terminal without CI or setting overrides.')
     version = sp.check_output(['xcodebuild','-version'],timeout=40,text=True)
-    need(re.match(r'^Xcode 27\b',version), 'Classroom launcher targets Xcode 27. Use mac_full_build.py to probe a full SDK build with Xcode 26.')
+    from scripts.ios_simulator import supported_xcode
+    need(supported_xcode(version), 'Select Xcode 26.6 or 27 in Settings > Locations.')
     os.umask(0o077)
-    directory = Path(tempfile.mkdtemp(prefix='NEXUS-'+mode+'-c6fff42164c9-', dir=Path.home()))
+    directory = Path(tempfile.mkdtemp(prefix='NEXUS-'+mode+'-'+MANIFEST[:12]+'-', dir=Path.home()))
     print('Keep this build folder private:', directory,flush=True)
     project, derived = directory/'Project', directory/'DerivedData'
     for name, data in files.items():
         item = project/name
         item.parent.mkdir(parents=True, exist_ok=True)
         item.write_bytes(data)
-    command = full.command('Debug', derived)
+    command = simulator_command(full, files, mode, derived)
     need(command.pop() == 'build','Unexpected build driver.')
     if path:
         command.extend(['-xcconfig',str(path)])
@@ -175,11 +209,47 @@ def build(full, files, mode, path, expected, client=None):
     sp.run(['open','-R',str(app)],check=True,timeout=30)
 
 
+def installed_product(device):
+    """Read a simulator's installed app, with no launch, login, build or network."""
+    need(sys.platform == 'darwin' and platform.machine() == 'arm64', 'Use a native Apple silicon Terminal.')
+    need(device == 'booted' or re.fullmatch(r'[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}', device),
+         'Provide one booted simulator UDID.')
+    listed = checked_manifest()
+    import mac_full_build as full
+    from prepare_cloud import settings
+    path = SOURCE/'Configuration'/'Hosted.xcconfig'
+    need(path.resolve() == path and path.is_file() and path.stat().st_uid == os.getuid()
+         and path.stat().st_size < 4096, 'Check your direct Configuration/Hosted.xcconfig copy.')
+    original = parse_overlay(path.read_text(encoding='utf-8-sig'))
+    files = {key: (SOURCE/key).read_bytes() for key in listed if key.endswith(('media-origin.json', '.xcconfig'))}
+    expected = settings(original, files)
+    if device == 'booted':
+        raw = sp.check_output(['xcrun','simctl','list','devices','booted','--json'],
+                              stderr=sp.DEVNULL,timeout=60,text=True)
+        devices = [d['udid'] for k, group in json.loads(raw)['devices'].items() if '.iOS-' in k
+                   for d in group if d.get('state') == 'Booted']
+        need(len(devices) == 1, 'Use --device with the exact UDID when several simulators are open.')
+        device = devices[0]
+    result = sp.check_output(['xcrun','simctl','get_app_container',device,'BP.NEXUS.Sprint2','app'],
+                             stderr=sp.DEVNULL,timeout=60,text=True).strip()
+    app = Path(result)
+    need(app.is_absolute() and app.name == 'NEXUS.app' and app.is_dir(), 'Run the hosted NEXUS scheme first.')
+    product(app,expected,full)
+    print('Installed Simulator app settings, media destination, platform and required resources matched.')
+    print('This check does not prove the source revision, network access or account sign-in.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode',choices=['check','check-config','hosted','offline','check-analytics','analytics'])
+    parser.add_argument('mode',choices=['check','check-config','hosted','offline','check-analytics','analytics','verify-installed'])
     parser.add_argument('config',type=Path,nargs='?')
+    parser.add_argument('--device',help='Optional booted iOS simulator UDID for verify-installed.')
     args = parser.parse_args()
+    if args.mode == 'verify-installed':
+        need(args.config is None, 'Use the installed app and direct overlay for this check.')
+        installed_product(args.device or 'booted')
+        return
+    need(not args.device, 'Device selection is only for verify-installed.')
     analytics = args.mode in ('check-analytics','analytics')
     need(bool(args.config) == (analytics or args.mode in ('hosted','check-config')),
          'Supply an external hosted overlay only for the hosted modes.')
@@ -194,7 +264,18 @@ def main():
     if analytics:
         client = analytics_client(args.config.with_name('GoogleService-Info.plist'), expected, files[full.PBX])
         print('Private Analytics inputs match. Console linkage and event delivery remain unverified.')
-    if args.mode in ('hosted','offline','analytics'):
+    if args.mode in ('hosted','analytics'):
+        # Keep every hosted launcher on the same verified route. Never edit
+        # the original private client or pass resolved values as arguments.
+        from prepare_cloud import settings
+        from scripts.configure_hosted_simulator import write_overlay
+        values = settings(expected, files)
+        with tempfile.TemporaryDirectory(prefix='NEXUS-compile-',dir=args.config.parent) as tmp:
+            overlay = Path(tmp)/'Media.xcconfig'
+            write_overlay(overlay, values, SOURCE)
+            build(full,files,args.mode,overlay,values,client)
+        need(config(args.config) == expected, 'The external input changed.')
+    elif args.mode == 'offline':
         build(full,files,args.mode,args.config,expected,client)
 
 

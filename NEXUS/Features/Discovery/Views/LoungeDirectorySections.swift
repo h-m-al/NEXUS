@@ -39,6 +39,16 @@ struct LoungeDirectorySections: View {
             Button("Create a room", systemImage: "plus.circle") { creating = true }
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("lounge.create")
+                .studioSheet(isPresented: $creating) {
+                    NavigationStack {
+                        NewLoungeForm(account: account) { room in
+                            guard room.ownerUID == account.identity?.userID, let key else { return }
+                            remember([room.id] + Self.saved(key))
+                            creating = false
+                            open(room.id)
+                        }
+                    }
+                }
         } header: { Text("Voice lounges") } footer: {
             Text("See who’s here, then choose a partner. Voice starts only after both members join the call.")
         }
@@ -59,16 +69,6 @@ struct LoungeDirectorySections: View {
         .task(id: phase == .active ? key : nil) {
             guard phase == .active else { resolved = [:]; return }
             await refreshRecent()
-        }
-        .studioSheet(isPresented: $creating) {
-            NavigationStack {
-                NewLoungeForm(account: account) { room in
-                    guard room.ownerUID == account.identity?.userID, let key else { return }
-                    remember([room.id] + Self.saved(key))
-                    creating = false
-                    open(room.id)
-                }
-            }
         }
         if !recent.isEmpty {
             Section("Your recent rooms on this device") {

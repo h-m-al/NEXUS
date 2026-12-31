@@ -123,6 +123,78 @@ struct StudioPrice: View {
     }
 }
 
+/// A real text field and a separate, opaque hint avoid system search-bar
+/// placeholder styling. The field remains mounted while focus and results change.
+private struct CoachSearchField: View {
+    @Binding var query: String
+    @FocusState private var focused: Bool
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let layout = size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").accessibilityHidden(true)
+                ZStack(alignment: .leading) {
+                    if query.isEmpty {
+                        Text("Coach, game or specialty")
+                            .foregroundStyle(NexusTheme.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityHidden(true)
+                            .allowsHitTesting(false)
+                    }
+                    TextField("", text: $query)
+                        .textFieldStyle(.plain)
+                        .focused($focused)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .onSubmit { focused = false }
+                        .accessibilityLabel("Coach, game or specialty")
+                        .accessibilityAddTraits(.isSearchField)
+                        .accessibilityIdentifier("coach.search")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { focused = true }
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                        focused = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Clear search")
+                    .accessibilityIdentifier("coach.search.clear")
+                }
+            }
+            .font(.body)
+            .foregroundStyle(NexusTheme.text)
+            .padding(.leading, 12)
+            .padding(.trailing, query.isEmpty ? 12 : 0)
+            .padding(.vertical, 4)
+            .background(NexusTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            if focused || !query.isEmpty {
+                Button {
+                    query = ""
+                    focused = false
+                } label: {
+                    Text("Cancel").font(.body.weight(.medium))
+                        .foregroundStyle(NexusTheme.text)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("coach.search.cancel")
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 private struct CoachMarket: View {
     let studio: CoachingStudio
     let preferences: NexusPreferences
@@ -134,6 +206,10 @@ private struct CoachMarket: View {
     var body: some View {
         let results = studio.search(search, game: game, preferences: preferences, approved: approved)
         List {
+            CoachSearchField(query: $search)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(NexusTheme.background)
+                .listRowSeparator(.hidden)
             Section {
                 NavigationLink { CoachingCalendar(studio: studio) } label: {
                     Label("My sessions", systemImage: "calendar").frame(minHeight: 44)
@@ -174,7 +250,6 @@ private struct CoachMarket: View {
             }
         }
         .coachingList()
-        .searchable(text: $search, prompt: "Coach, game or specialty")
         .navigationTitle("Coaches")
     }
 }

@@ -1,0 +1,11 @@
+// Full app only. Keep the supplied six-line Hosted.xcconfig private.
+NEXUS_FIREBASE_PROJECT_ID =
+NEXUS_FIREBASE_WEB_API_KEY =
+NEXUS_FIREBASE_DATABASE_URL =
+NEXUS_CLOUDINARY_CLOUD =
+#include? "Hosted.xcconfig"
+
+// No local fallback. The private client file does not choose a token recipient.
+NEXUS_ALLOW_LOCAL_EMULATORS = NO
+NEXUS_APPROVED_MEDIA_URL = https:/$()/nexus-media-wwkh.onrender.com
+NEXUS_HIGHLIGHT_MEDIA_URL = $(NEXUS_APPROVED_MEDIA_URL)

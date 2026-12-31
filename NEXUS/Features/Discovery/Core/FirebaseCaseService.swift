@@ -199,6 +199,72 @@ nonisolated struct ConnectedCase: Identifiable, Equatable, Sendable {
     }
 }
 
+/// The directory publishes these two labels. Never use an account ID or
+/// copy the private application statement into a public label.
+nonisolated enum PublicCoachFields {
+    static func issue(name: String, game: String, applicant: String, reviewer: String? = nil) -> String? {
+        for (label, value) in [("Gaming alias", name), ("Game", game)] {
+            guard (1...100).contains(value.unicodeScalars.count) else {
+                return "\(label) must contain 1–100 characters."
+            }
+            for id in [applicant, reviewer ?? ""] where !id.isEmpty {
+                if value == id || (id.utf16.count >= 16 && value.contains(id)) {
+                    return "Keep account IDs out of public fields."
+                }
+            }
+            do { try SharingSafety.check(value) }
+            catch { return error.localizedDescription }
+            guard safeLabel(value) else {
+                return "\(label) needs a letter, single spaces and at most five digits. Leave out contact details and special symbols."
+            }
+        }
+        return nil
+    }
+
+    private static func safeLabel(_ value: String) -> Bool {
+        guard !value.hasPrefix(" "), !value.hasSuffix(" "), !value.contains("  "),
+              value.unicodeScalars.elementsEqual(value.precomposedStringWithCompatibilityMapping.unicodeScalars)
+        else { return false }
+        var letter = false, digits = 0
+        for scalar in value.unicodeScalars {
+            guard !scalar.properties.isDefaultIgnorableCodePoint else { return false }
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: letter = true
+            case .decimalNumber: digits += 1
+            case .nonspacingMark, .spacingMark, .enclosingMark: break
+            default:
+                guard " _-'’:()&+".unicodeScalars.contains(scalar) else { return false }
+            }
+        }
+        return letter && digits <= 5
+    }
+}
+
+/// These outcomes need a staff-only record in the same commit as the public
+/// decision. Never copy the public reason into it or synthesize a default.
+nonisolated enum ReviewStaffNote {
+    static func required(for outcome: String) -> Bool {
+        ["approved", "accountSuspended", "banned"].contains(outcome)
+    }
+
+    static func issue(for outcome: String, explanation: String, context: String) -> String? {
+        guard required(for: outcome) else { return nil }
+        guard context.unicodeScalars.count <= 500 else {
+            return "Keep the private staff note within 500 characters."
+        }
+        // Changing just casing, spacing or punctuation is not a separate note.
+        func words(_ text: String) -> String {
+            text.precomposedStringWithCompatibilityMapping.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        let privateText = words(context)
+        guard !privateText.isEmpty else { return "Add a private staff note describing what you checked." }
+        guard privateText != words(explanation) else {
+            return "Write a separate staff note that differs from the explanation."
+        }
+        return nil
+    }
+}
+
 nonisolated enum CaseServiceIssue: LocalizedError, Equatable {
     case invalidInput(String), denied, conflict, missing, unavailable, invalidResponse, queueUnavailable
     var errorDescription: String? {
@@ -252,8 +318,12 @@ struct FirebaseCaseService {
     func apply(displayName: String, game: String, statement: String) async throws {
         guard let uid = account.identity?.userID else { throw IdentityIssue.signInAgain }
         try SharingSafety.check(displayName, game)
-        let fields = try ["applicantUID": uid, "displayName": clean(displayName, limit: 100, title: "Display name"),
-                          "game": clean(game, limit: 100, title: "Game"),
+        let alias = try clean(displayName, limit: 100, title: "Gaming alias")
+        let title = try clean(game, limit: 100, title: "Game")
+        if let issue = PublicCoachFields.issue(name: alias, game: title, applicant: uid) {
+            throw CaseServiceIssue.invalidInput(issue)
+        }
+        let fields = try ["applicantUID": uid, "displayName": alias, "game": title,
                           "statement": clean(statement, limit: 1000, title: "Coaching statement"), "status": "pending"]
         try await create(.applications, id: uid, fields: fields)
     }
@@ -487,6 +557,12 @@ struct FirebaseCaseService {
         if item.suspensionRequestedAt == nil, SharingSafety.decisionReason(note) == nil {
             throw CaseServiceIssue.invalidInput("Explain the decision in 8–500 characters using a few different letters or numbers.")
         }
+        if let issue = ReviewStaffNote.issue(for: decision, explanation: note, context: staffContext) {
+            throw CaseServiceIssue.invalidInput(issue)
+        }
+        if decision == "approved", let issue = PublicCoachFields.issue(
+            name: item.subject, game: item.detail, applicant: item.owner, reviewer: identity.userID
+        ) { throw CaseServiceIssue.invalidInput(issue) }
         var extra = [[String: Any]]()
         if !staffContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard item.suspensionRequestedAt == nil, FirebaseIdentityService.validUID(item.id) else { throw CaseServiceIssue.conflict }

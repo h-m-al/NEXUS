@@ -45,6 +45,34 @@ class SimulatorTests(unittest.TestCase):
         with self.assertRaises(sim.StartupError):
             sim.candidates(options[2:], {}, (27, 1))
 
+    def test_invalid_frame_diagnostics_without_a_warning_prefix(self):
+        fault = "Invalid frame dimension (negative or non-finite)."
+        self.assertEqual(sim.frame_warnings("\n".join([fault]*4)), 4)
+        self.assertEqual(sim.frame_warnings("frame preview finished"), 0)
+        with patch.object(sim.subprocess, "run") as call_log:
+            banner = 'Filtering the log data using "eventMessage CONTAINS Invalid frame dimension"\n'
+            call_log.return_value = subprocess.CompletedProcess([],0,banner+fault)
+            self.assertEqual(sim.simulator_frame_warnings(FIRST), 1)
+            self.assertIn(FIRST,call_log.call_args.args[0])
+            self.assertIn('process == "NEXUS"',call_log.call_args.args[0][-1])
+            call_log.return_value = subprocess.CompletedProcess([],0,banner)
+            self.assertEqual(sim.simulator_frame_warnings(FIRST), 0)
+            call_log.return_value = subprocess.CompletedProcess([],1,"")
+            self.assertIsNone(sim.simulator_frame_warnings(FIRST))
+            call_log.side_effect = subprocess.TimeoutExpired("log", 35)
+            self.assertIsNone(sim.simulator_frame_warnings(FIRST))
+            with self.assertRaises(ValueError):
+                sim.simulator_frame_warnings("booted")
+
+    def test_course_runtime_and_model(self):
+        options = [runtime("27.0", "17-Pro"),runtime("26.5","17","17-Pro","17-Pro-Max")]
+        pairs = sim.candidates(options, {}, (26,5), classroom=True)
+        self.assertEqual(pairs[0], (RUNTIME+"26-5", PHONE+"17-Pro"))
+        self.assertEqual(pairs[1], (RUNTIME+"26-5", PHONE+"17"))
+        self.assertFalse(any(r == RUNTIME+"27-0" for r,_ in pairs))
+        self.assertEqual(sim.candidates(options, {}, (27,0), classroom=True)[0],
+                         (RUNTIME+"27-0", PHONE+"17-Pro"))
+
     def test_installed_device_type_when_supported_types_missing(self):
         devices = {RUNTIME + "27-0": [dict(isAvailable=True, deviceTypeIdentifier=PHONE + "17")]}
         self.assertEqual(sim.candidates([runtime("27.0")], devices, (27, 1)), [(RUNTIME + "27-0", PHONE + "17")])

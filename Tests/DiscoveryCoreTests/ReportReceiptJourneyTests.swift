@@ -8,6 +8,59 @@ import EmulatorTestSupport
 
 @Suite @MainActor
 struct ReportReceiptJourneyTests {
+    @Test func coachDirectoryLabelsAcceptGameTitlesAndRejectPrivateOrHiddenContent() {
+        let uid = "fictionalApplicant123"
+        for label in ["Sky Vale", "كرة القدم", "Counter-Strike 2", "Tom Clancy’s Rainbow Six Siege", "Call of Duty: Black Ops 6", "Game (A+B)"] {
+            #expect(PublicCoachFields.issue(name: label, game: label, applicant: uid) == nil)
+        }
+        for value in ["", "123", "Player 123456", "user@example.test", "public  name", " Élan", "X\u{FE0F}",
+                      "Ghost\u{200B}Name", "Ｓky", "send your password", uid, "Pilot " + uid, "reviewer", String(repeating: "A", count: 101)] {
+            #expect(PublicCoachFields.issue(name: value, game: "Chess", applicant: uid, reviewer: "reviewer") != nil)
+            #expect(PublicCoachFields.issue(name: "Pilot", game: value, applicant: uid, reviewer: "reviewer") != nil)
+        }
+    }
+
+    @Test func approvalWritesOnePrivateContextAndNeverCopiesItToTheReceipt() async throws {
+        let claims = Data(#"{"moderator":true}"#.utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        let fixture = try JSONSerialization.data(withJSONObject: ["localId": "staff", "idToken": "header." + claims + ".fixture"])
+        var commits = [Data]()
+        let account = FirebaseIdentityService { request in
+            if request.url?.port == 9099 { return (fixture, 200) }
+            guard request.url?.path.hasSuffix(":commit") == true, let data = request.httpBody else { return (Data(), 403) }
+            commits.append(data)
+            return (Data(#"{"commitTime":"2026-12-01T08:00:00Z"}"#.utf8), 200)
+        }
+        _ = try await account.signIn(email: "staff@example.test", password: "fixture-only")
+        let desk = FirebaseCaseService(account: account)
+        let pending = ConnectedCase(id: "pilot", collection: .applications, owner: "pilot", subject: "Sky Vale",
+                                    detail: "Chess", evidence: "Opening lessons", status: "pending", reviewNote: nil,
+                                    version: "2026-12-01T07:00:00Z")
+        let reason = "Your experience matches the coaching criteria."
+        let context = "Checked the alias and teaching examples."
+        for invalid in ["", "  ", reason, reason.uppercased()] {
+            await #expect(throws: CaseServiceIssue.self) {
+                _ = try await desk.review(pending, decision: "approved", note: reason, staffContext: invalid)
+            }
+        }
+        #expect(commits.isEmpty)
+        #expect(try await desk.review(pending, decision: "approved", note: reason, staffContext: context) == "approved")
+        try #require(commits.count == 1)
+        let payload = try #require(JSONSerialization.jsonObject(with: commits[0]) as? [String: Any])
+        let writes = try #require(payload["writes"] as? [[String: Any]])
+        try #require(writes.count == 2)
+        let receipt = try #require(writes[0]["update"] as? [String: Any])
+        let fields = try #require(receipt["fields"] as? [String: [String: String]])
+        #expect(Set(fields.keys) == ["status", "reviewedBy", "reviewNote"])
+        #expect(fields["reviewNote"]?["stringValue"] == reason)
+        let staff = try #require(writes[1]["update"] as? [String: Any])
+        #expect((staff["name"] as? String)?.hasSuffix("/coachApplications/pilot/reviewContext/staff") == true)
+        let privateFields = try #require(staff["fields"] as? [String: [String: String]])
+        #expect(privateFields["author"]?["stringValue"] == "staff")
+        #expect(privateFields["context"]?["stringValue"] == context)
+        #expect(writes[1]["currentDocument"] as? [String: Bool] == ["exists": false])
+        #expect(writes[1]["updateTransforms"] as? [[String: String]] == [["fieldPath":"createdAt","setToServerValue":"REQUEST_TIME"]])
+    }
+
     @Test func receiptLookupPreservesExactFirestoreDocumentID() {
         let mixed = "7f10d4Ac-c30D-49B9-8d88-d09545F59925"
         for id in [mixed, mixed.lowercased(), mixed.uppercased()] {
@@ -57,6 +110,13 @@ struct ReportReceiptJourneyTests {
         let email = UUID().uuidString + "@example.test", password = UUID().uuidString
         let owner = try await account.register(email: email, password: password)
         let cases = FirebaseCaseService(account: account)
+        #expect(try await cases.myApplication() == nil)
+        await #expect(throws: CaseServiceIssue.self) {
+            try await cases.apply(displayName: "pilot@example.test", game: "Rocket League", statement: "Replay review")
+        }
+        await #expect(throws: CaseServiceIssue.self) {
+            try await cases.apply(displayName: "Coach Pilot", game: "Contact 123456", statement: "Replay review")
+        }
         #expect(try await cases.myApplication() == nil)
         try await cases.apply(displayName: "Coach Pilot", game: "Rocket League", statement: "Replay review and training sessions")
         let first = try #require(try await cases.myApplication())

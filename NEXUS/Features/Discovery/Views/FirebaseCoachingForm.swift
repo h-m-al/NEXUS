@@ -5,6 +5,7 @@ import SwiftUI
 struct FirebaseCoachingForm: View {
     let model: FirebaseWorkspaceModel
     let account: ExternalIdentity
+    let header: WorkspaceFormHeader
     let openMessages: (String) -> Void
 
     /// Owned by the account desk. Only navigation and the unsent request
@@ -58,22 +59,20 @@ struct FirebaseCoachingForm: View {
     @State private var publishDate = Date.now.addingTimeInterval(86400)
     @State private var minutes = 45
     @State private var cancelBooking: ConnectedBooking?
-    @State private var declineBooking: ConnectedBooking?
+    @State private var panel: CoachingPanel?
     @State private var accepting: ConnectedBooking?
     @State private var editingOpening: FirebaseBookingService.Opening?
-    @State private var detailBooking: ConnectedBooking?
-    @State private var moving: ConnectedBooking?
     @State private var rebooking: ConnectedBooking?
-    @State private var editingOffer: FirebaseBookingService.Coach?
     @State private var loaded = false
     @Environment(\.calendar) private var calendar
     @Binding private var period: Period
     @Binding private var displayDate: Date
 
-    init(model: FirebaseWorkspaceModel, account: ExternalIdentity, context: Binding<Context>,
+    init(model: FirebaseWorkspaceModel, account: ExternalIdentity, header: WorkspaceFormHeader, context: Binding<Context>,
          openMessages: @escaping (String) -> Void) {
         self.model = model
         self.account = account
+        self.header = header
         self.openMessages = openMessages
         _page = context.page
         _coach = context.coach
@@ -142,30 +141,27 @@ struct FirebaseCoachingForm: View {
     }
 
     var body: some View {
-        navigation
+        Form {
+            header
+            navigation
+            calendarSections
+        }
+        .modifier(WorkspaceDetailBack(
+            title: "Back to coaches", identifier: "coaches.navigationBack",
+            visible: page == .browse && coach != nil,
+            enabled: !model.busy && proposedExit == nil && !confirming,
+            allowsRetap: !draft.needsDiscard,
+            action: { requestExit(.directory) }
+        ))
         .sensoryFeedback(.success, trigger: confirmationCount)
-        .studioSheet(item: $detailBooking, onDismiss: { refresh() }) { booking in
-            ConnectedPracticeSessionDetails(model: model, bookingID: booking.id, listing: listing(for: booking))
+        // A Form can recycle the picker section while a distant booking is visible.
+        // Present once from the Form, never from that section or its individual rows.
+        .studioSheet(item: $panel, onDismiss: { refresh() }) { destination in
+            panelContent(destination)
         }
-        .studioSheet(item: $moving, onDismiss: { refresh() }) { booking in
-            RescheduleSessionForm(service: model.bookings, booking: booking, listing: listing(for: booking)) { saved in
-                if let index = sessions.firstIndex(where: { $0.id == saved.id }) { sessions[index] = saved }
-                period = .all
-                scope = .all
-                sessionNotice = saved.hasProposal ? "Time proposed. Your original time stays reserved." :
-                    (saved.previousStart != nil ? "Finish releasing the previous time." : "New time requested. Your coach will review it.")
-                moving = nil
-            }
-        }
-        .studioSheet(item: $editingOffer, onDismiss: { refresh() }) { listing in
-            CoachingOfferEditor(service: model.bookings, original: listing)
-        }
-        .studioSheet(item: $declineBooking, onDismiss: { refresh() }) { booking in
-            BookingDeclineForm(service: model.bookings, booking: booking) { saved in
-                scope = .all
-                requestsOnly = false
-                apply(sessions.map { $0.id == saved.id ? saved : $0 })
-            }
+        .task(id: pollingPage) {
+            guard let watched = pollingPage else { return }
+            await followChanges(on: watched)
         }
         .confirmationDialog("Withdraw this opening?", isPresented: Binding(get: { withdrawing != nil },
             set: { if !$0 { withdrawing = nil } }), titleVisibility: .visible, presenting: withdrawing) { item in
@@ -197,7 +193,34 @@ struct FirebaseCoachingForm: View {
             rebooking = nil
             refresh()
         }
+    }
 
+    @ViewBuilder private func panelContent(_ destination: CoachingPanel) -> some View {
+        switch destination {
+        case .details(let booking):
+            ConnectedPracticeSessionDetails(model: model, bookingID: booking.id, listing: listing(for: booking))
+        case .move(let booking):
+            RescheduleSessionForm(service: model.bookings, booking: booking, listing: listing(for: booking)) { saved in
+                if let index = sessions.firstIndex(where: { $0.id == saved.id }) { sessions[index] = saved }
+                period = .all
+                scope = .all
+                sessionNotice = saved.hasProposal ? "Time proposed. Your original time stays reserved." :
+                    (saved.previousStart != nil ? "Finish releasing the previous time." : "New time requested. Your coach will review it.")
+                syncGeneration = UUID()
+            }
+        case .offer(let listing):
+            CoachingOfferEditor(service: model.bookings, original: listing)
+        case .decline(let booking):
+            BookingDeclineForm(service: model.bookings, booking: booking) { saved in
+                scope = .all
+                requestsOnly = false
+                syncGeneration = UUID()
+                apply(sessions.map { $0.id == saved.id ? saved : $0 })
+            }
+        }
+    }
+
+    @ViewBuilder private var calendarSections: some View {
         if page == .browse {
             browser
         } else {
@@ -224,10 +247,6 @@ struct FirebaseCoachingForm: View {
                         .foregroundStyle(NexusTheme.secondary)
                 }
                 ForEach(visible) { booking in sessionRow(booking) }
-            }
-            .task(id: pollingPage) {
-                guard let watched = pollingPage else { return }
-                await followChanges(on: watched)
             }
             .alert("Accept this request?", isPresented: Binding(
                 get: { accepting != nil }, set: { if !$0 { accepting = nil } }),
@@ -266,7 +285,7 @@ struct FirebaseCoachingForm: View {
                     .accessibilityIdentifier("studio.requests").buttonStyle(StudioAction())
             }
             if let next = upcoming.min(by: { ($0.startEpoch, $0.id) < ($1.startEpoch, $1.id) }) {
-                Button { detailBooking = next } label: {
+                Button { present(.details(next)) } label: {
                     StudioCaseRow(symbol: "calendar", title: next.focus,
                         context: next.start.formatted(date: .abbreviated, time: .shortened) + " · " + calendar.timeZone.identifier,
                         status: "Next session")
@@ -282,7 +301,7 @@ struct FirebaseCoachingForm: View {
                 if let rate = listing.hourlyFils {
                     Text(CoachingListing.amount(rate) + " / hour").font(.headline.monospacedDigit())
                 } else { Text("Publish your rate before players can request a session.") }
-                Button(listing.headline == nil ? "Publish coaching offer" : "Edit coaching offer") { editingOffer = listing }
+                Button(listing.headline == nil ? "Publish coaching offer" : "Edit coaching offer") { present(.offer(listing)) }
                     .accessibilityIdentifier("studio.offer")
             }
         }
@@ -308,7 +327,7 @@ struct FirebaseCoachingForm: View {
             if loaded && !loadingFailed { profile(coach) }
             else {
                 Section {
-                    Button("Back to coaches", systemImage: "chevron.backward") { requestExit(.directory) }
+                    Button("Back to coaches") { requestExit(.directory) }
                         .accessibilityIdentifier("coaches.back")
                     if !loadingFailed { ProgressView("Checking offer and openings") }
                     if draft.needsDiscard {
@@ -360,7 +379,7 @@ struct FirebaseCoachingForm: View {
 
     @ViewBuilder private func profile(_ selected: FirebaseBookingService.Coach) -> some View {
         Section {
-            Button("Back to coaches", systemImage: "chevron.backward") {
+            Button("Back to coaches") {
                 requestExit(.directory)
             }.accessibilityIdentifier("coaches.back")
             StudioHeading(symbol: "checkmark.seal.fill", eyebrow: selected.game + " · Verified coach",
@@ -369,17 +388,26 @@ struct FirebaseCoachingForm: View {
             if let rate = selected.hourlyFils {
                 Text(CoachingListing.amount(rate) + " / hour").font(.headline.monospacedDigit())
             } else { Label("Rate unavailable · Booking paused", systemImage: "pause.circle") }
+            if let syncIssue {
+                Label(syncIssue, systemImage: "wifi.exclamationmark")
+                    .font(.footnote).foregroundStyle(NexusTheme.gold)
+            }
             Button("Message coach", systemImage: "bubble.left") {
                 editingFocus = false
                 openMessages(selected.id)
             }
                 .accessibilityIdentifier("coach.message")
         }
+        .task(id: watchedListing) {
+            if let id = watchedListing { await followListing(id) }
+        }
         if selected.hourlyFils != nil {
             Section("Choose an opening") {
                 Text("Times in " + calendar.timeZone.identifier).font(.footnote).foregroundStyle(NexusTheme.secondary)
                 if let availabilityNotice { Text(availabilityNotice).foregroundStyle(NexusTheme.secondary) }
-                if loaded && openings.isEmpty { Text("No upcoming openings.").foregroundStyle(NexusTheme.secondary) }
+                if loaded && syncIssue == nil && openings.isEmpty {
+                    Text("No upcoming openings.").foregroundStyle(NexusTheme.secondary)
+                }
                 ForEach(openings) { item in
                     Button {
                         draft.opening = item; availabilityNotice = nil
@@ -402,6 +430,14 @@ struct FirebaseCoachingForm: View {
         Section("Training focus") {
             TextField("What would you like to practise?", text: $draft.focus, axis: .vertical)
                 .lineLimit(2...5).focused($editingFocus).accessibilityIdentifier("booking.focus")
+                .toolbar {
+                    if editingFocus {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            Button("Done") { editingFocus = false }.accessibilityIdentifier("booking.keyboardDone")
+                        }
+                    }
+                }
             Text("\(text.unicodeScalars.count) / 160").font(.caption).foregroundStyle(NexusTheme.secondary)
             if opening.start <= .now {
                 Label("This time has passed. Refresh to choose another opening.", systemImage: "clock.badge.exclamationmark")
@@ -419,14 +455,6 @@ struct FirebaseCoachingForm: View {
             .buttonStyle(StudioAction()).accessibilityIdentifier("booking.review")
             .disabled(!(1...160).contains(text.unicodeScalars.count) || !loaded || loadingFailed ||
                       !terms.isCurrent(listing: coach, opening: opening, now: .now))
-        }
-        .toolbar {
-            if editingFocus {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { editingFocus = false }.accessibilityIdentifier("booking.keyboardDone")
-                }
-            }
         }
         .confirmationDialog("Confirm booking", isPresented: $confirming, titleVisibility: .visible, presenting: reviewed) { terms in
             Button("Send booking request") { send(terms, id: reviewedID, focus: reviewedFocus) }
@@ -562,7 +590,7 @@ struct FirebaseCoachingForm: View {
                 guard booking.counterpart(for: account.userID) == other, model.account.identity?.userID == account.userID else { return }
                 openMessages(other)
             }.buttonStyle(.borderless).frame(minHeight: 44)
-            Button(confirmed ? "Details and practice plan" : "Session details") { detailBooking = booking }
+            Button(confirmed ? "Details and practice plan" : "Session details") { present(.details(booking)) }
                 .buttonStyle(.bordered).accessibilityIdentifier("sessions.details." + booking.id)
             if booking.previousStart != nil {
                 Button("Finish releasing previous time") {
@@ -576,14 +604,21 @@ struct FirebaseCoachingForm: View {
             if !booking.hasProposal && booking.previousStart == nil && page == .desk && booking.status == "requested" && date > .now {
                 Button("Accept request") { accepting = booking }
                     .buttonStyle(StudioAction()).accessibilityIdentifier("sessions.accept." + booking.id)
-                Button("Decline request", role: .destructive) { declineBooking = booking }.buttonStyle(.bordered)
+                Button("Decline request", role: .destructive) { present(.decline(booking)) }.buttonStyle(.bordered)
+                    .accessibilityIdentifier("sessions.decline." + booking.id)
             }
             if booking.previousStart == nil && page == .desk && booking.status == "confirmed" && date.addingTimeInterval(Double(booking.minutes * 60)) <= .now {
                 Button("Mark completed") { change(booking, .complete) }.buttonStyle(.bordered)
             }
             if booking.previousStart == nil && ["requested", "confirmed"].contains(booking.status) && date > .now {
                 if !booking.hasProposal {
-                    Button(page == .desk ? "Propose a new time" : "Reschedule") { moving = booking }.buttonStyle(.bordered)
+                    Button {
+                        present(.move(booking))
+                    } label: {
+                        Label(page == .desk ? "Propose a new time" : "Reschedule", systemImage: "calendar.badge.clock")
+                    }
+                    .buttonStyle(StudioAction())
+                    .accessibilityIdentifier("sessions.reschedule." + booking.id)
                 }
                 if page != .desk || booking.status == "confirmed" {
                     Button("Cancel session", role: .destructive) { cancelBooking = booking }.buttonStyle(.bordered)
@@ -624,6 +659,11 @@ struct FirebaseCoachingForm: View {
                 scope = .all
             }
             if (action == .cancel || action == .decline) && page == .desk { openings = try await model.bookings.openings(coach: account.userID) }
+            if action == .complete, saved.status == "completed", !model.account.configuration.isEmulator {
+                let updated = try? await model.account.synchronize(.booking, reference: saved.id)
+                guard model.identity == account else { return nil }
+                if updated != true { return "Session completed. Refresh achievements from the session to retry." }
+            }
             return "Session \(saved.status)."
         }
     }
@@ -661,9 +701,15 @@ struct FirebaseCoachingForm: View {
         }
     }
 
+    private func present(_ destination: CoachingPanel) {
+        guard panel == nil, accepting == nil, cancelBooking == nil, withdrawing == nil else { return }
+        panel = destination
+    }
+
     private var pollingPage: Page? {
-        guard page != .browse, phase == .active, detailBooking == nil, moving == nil, editingOffer == nil,
-              accepting == nil, declineBooking == nil, cancelBooking == nil, withdrawing == nil else { return nil }
+        // Refresh the underlying calendar, never the in-progress editor or its revision.
+        guard page != .browse, phase == .active,
+              accepting == nil, cancelBooking == nil, withdrawing == nil else { return nil }
         return page
     }
 
@@ -709,6 +755,40 @@ struct FirebaseCoachingForm: View {
         }
     }
 
+    // Follow only the visible coach. Once a player selects an opening, keep the
+    // reviewed terms and request ID for retries. reserve() rechecks both versions.
+    private var watchedListing: String? {
+        guard page == .browse, phase == .active, loaded, !loadingFailed, !confirming,
+              proposedExit == nil, draft.opening == nil else { return nil }
+        return coach?.id
+    }
+
+    private func followListing(_ id: String) async {
+        while !Task.isCancelled {
+            // Each opening also checks quarter-hour occupancy for both people.
+            // Space these reads farther apart than the lightweight session list.
+            do { try await Task.sleep(for: .seconds(syncIssue == nil ? 15 : 30)) } catch { return }
+            guard watchedListing == id, model.account.identity?.userID == account.userID else { return }
+            guard !model.busy else { continue }
+            let generation = syncGeneration
+            do {
+                let latest = try await model.bookings.coach(id: id)
+                let fresh = try await model.bookings.openings(coach: id)
+                try Task.checkCancellation()
+                guard watchedListing == id, generation == syncGeneration, !model.busy,
+                      model.account.identity?.userID == account.userID else { continue }
+                coach = latest
+                openings = fresh
+                syncIssue = nil
+            } catch is CancellationError { return }
+            catch {
+                guard !Task.isCancelled, watchedListing == id, generation == syncGeneration, !model.busy else { continue }
+                syncIssue = "Couldn’t verify availability. Refresh to check again."
+                openings = []
+            }
+        }
+    }
+
     private func reloadProfile(_ listing: FirebaseBookingService.Coach) async throws {
         do {
             let latest = try await model.bookings.coach(id: listing.id)
@@ -721,6 +801,7 @@ struct FirebaseCoachingForm: View {
             case .unchanged: break
             }
             coach = latest; openings = fresh
+            syncIssue = nil
             loaded = true; loadingFailed = false
         } catch {
             // Do not erase a draft on a transient failure. It cannot be

@@ -103,7 +103,7 @@ def project_settings():
             and root["attributes"]["TargetAttributes"][ui_id]["TestTargetID"] == target_id,
             "UI test target must run against the NEXUS application")
     ui_configs = [objects[key] for key in objects[ui["buildConfigurationList"]]["buildConfigurations"]]
-    require({item["name"] for item in ui_configs} == {"Debug", "Release"} and
+    require({item["name"] for item in ui_configs} == {"Debug", "Release", "LocalTests"} and
             all(item["buildSettings"]["TEST_TARGET_NAME"] == target["name"] for item in ui_configs),
             "UI test host configuration mismatch")
     require(any(objects[key].get("path") == "NEXUSUITests" and
@@ -119,7 +119,7 @@ def project_settings():
     print(f"Shared scheme: {product} and {ui['name']} reference the application and native UI test targets")
     configs = [objects[key] for key in objects[target["buildConfigurationList"]]["buildConfigurations"]]
     names = {config["name"] for config in configs}
-    require(names == {"Debug", "Release"} and len(configs) == 2, "unexpected target configurations")
+    require(names == {"Debug", "Release", "LocalTests"} and len(configs) == 3, "unexpected target configurations")
     for action in ("TestAction", "LaunchAction", "ProfileAction", "AnalyzeAction", "ArchiveAction"):
         require(scheme.find(action).get("buildConfiguration") in names, f"invalid {action} configuration")
     products = {objects[item]["productName"] for item in target["packageProductDependencies"]}
@@ -136,7 +136,8 @@ def project_settings():
         settings = config["buildSettings"]
         bundle = settings["PRODUCT_BUNDLE_IDENTIFIER"]
         purpose = settings["INFOPLIST_KEY_NSMicrophoneUsageDescription"]
-        require(bundle == "BP.NEXUS.Sprint2" and settings["GENERATE_INFOPLIST_FILE"] == "YES",
+        expected = "BP.NEXUS.Sprint2.LocalTests" if config["name"] == "LocalTests" else "BP.NEXUS.Sprint2"
+        require(bundle == expected and settings["GENERATE_INFOPLIST_FILE"] == "YES",
                 f"{config['name']} app bundle or generated Info.plist changed")
         require("microphone" in purpose.lower() and "device" in purpose.lower(),
                 f"{config['name']} microphone purpose missing")

@@ -58,7 +58,10 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
   font-size:max(14px,.85rem);padding:8px 3px}
 .controls button span:last-child{max-width:100%;text-wrap:balance}
 .circle{margin:0 auto 7px;flex:none}
-.circle img{width:23px;height:23px}
+.circle img,.circle svg{width:23px;height:23px}
+#deafen .circle svg{display:none;color:var(--ink)}
+#deafen[data-deafened=true] .circle svg{display:block}
+#deafen[data-deafened=true] .circle img{display:none}
 img{filter:var(--icon)}
 #mic:not(:disabled) .circle,#join,#playback{background:var(--accent);color:var(--on-accent)}
 .controls button:disabled{opacity:1;color:var(--muted)}
@@ -103,14 +106,16 @@ dialog img{width:28px;height:28px}
 <button id="listen" aria-describedby="hint" disabled>Listen only</button>
 <button id="playback" hidden>Enable playback</button>
 <div class="controls"><button id="mic" aria-describedby="selfState" disabled><span class="circle"><img src="nexus-voice-mic-off.svg" alt=""></span><span>Unmute</span></button>
-<button id="deafen" aria-describedby="selfState" disabled><span class="circle"><img src="nexus-voice-headphones.svg" alt=""></span><span>Deafen</span></button>
+<button id="deafen" aria-describedby="selfState" disabled><span class="circle"><img src="nexus-voice-headphones.svg" alt=""><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" stroke="currentColor" aria-hidden="true" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+  <path d="M4 10c0 6 4 5 5 9a3.5 3.5 0 0 0 6.8 0M7 4a8 8 0 0 1 13 6m-10-3a4 4 0 0 1 6 3m-8 1q0 3 3 3M2 2l20 20"/>
+</svg></span><span>Deafen</span></button>
 <button id="leave"><span class="circle"><img src="nexus-voice-leave.svg" alt=""></span><span>Leave lounge</span></button></div>
 <dialog id="leaveDialog" aria-labelledby="leaveTitle" aria-describedby="leaveDetail">
 <div id="leaveReview" tabindex="0" role="group" aria-labelledby="leaveTitle"><img src="nexus-voice-confirm-leave.svg" alt="">
 <h2 id="leaveTitle">Leave this lounge?</h2><p id="leaveDetail">Voice will disconnect. If you joined through a squad, you’ll keep your seat.</p>
 <button id="confirmLeave">Leave lounge</button></div>
 <button id="stay" autofocus>Stay</button></dialog>
-<audio id="speaker" autoplay playsinline></audio>
+<audio id="speaker" muted autoplay playsinline></audio>
 <script>
 "use strict";
 const el = id => document.getElementById(id);
@@ -123,6 +128,9 @@ let running = true, registered = false, requesting = false, deafened = false;
 let packet = {session, state:"ready"};
 let lastWrite = 0;
 let meterTimer, accessTimer;
+let recovery;
+const liveAudio = () => running && !recovery && pc?.connectionState === "connected";
+const routeHint = "Voice needs a direct connection. Allow Local Network access and use Wi-Fi that permits devices to communicate.";
 let candidateSession, candidateStamp, candidateSince, freshPeer = false;
 // Per join, never per session change. Neither an abandoned record nor
 // repeated peer restarts may keep the fast negotiation window open.
@@ -134,7 +142,7 @@ window.nexusQuickMute = () => {
     if (microphone) microphone.enabled = false;
     // A mute acknowledgement depends on the tracks, never on screen text.
     if (sender?.track && sender.track !== microphone) sender.track.enabled = false;
-    if (running && !deafened && pc?.connectionState === "connected") el("hint").textContent = micOffHint();
+    if (!deafened && liveAudio()) el("hint").textContent = micOffHint();
     controls();
     return microphone?.enabled !== true && sender?.track?.enabled !== true;
 };
@@ -150,8 +158,8 @@ window.nexusDock = (value, confirmedLive) => {
 function showPeer() {
     if (!running || !pc) return;
     const source = pc.getReceivers().find(r => r.track?.kind === "audio");
-    const speaking = peerMode === "Mic on" && (source?.getSynchronizationSources?.()[0]?.audioLevel ?? 0) > 0.025;
-    const label = speaking ? "Speaking" : peerMode;
+    const speaking = liveAudio() && peerMode === "Mic on" && (source?.getSynchronizationSources?.()[0]?.audioLevel ?? 0) > 0.025;
+    const label = recovery ? "Reconnecting" : speaking ? "Speaking" : peerMode;
     const field = el("peerState");
     if (field.textContent === label) return;
     field.textContent = label;
@@ -172,7 +180,7 @@ function micOffHint() {
     return listenOnly ? "Listening only. Choose Enable mic to talk." : "Your microphone is off. Unmute when you’re ready.";
 }
 function controls() {
-    const live = running && pc?.connectionState === "connected";
+    const live = liveAudio();
     const sending = live && !deafened && microphone?.enabled === true &&
         microphone.readyState === "live" && !microphone.muted && sender?.track === microphone;
     // These are action buttons. Announce the action alongside its actual state.
@@ -187,12 +195,15 @@ function controls() {
     el("mic").querySelector("img").src = sending ? "nexus-voice-mic.svg" : "nexus-voice-mic-off.svg";
     const soundAction = deafened ? "Undeafen" : "Deafen";
     if (el("deafen").lastElementChild.textContent !== soundAction) el("deafen").lastElementChild.textContent = soundAction;
-    el("deafen").querySelector("img").src = deafened ? "nexus-voice-deaf.svg" : "nexus-voice-headphones.svg";
+    // Toggle preloaded artwork in CSS. Do not start a new image request for every audio update.
     const state = !running ? "Disconnected" : deafened ? "Deafened" : sending ? "Mic on" : listenOnly ? "Listen-only" : "Muted";
     // Do not re-announce a live region when the state has not changed.
     if (el("selfState").textContent !== state) el("selfState").textContent = state;
-    el("speaker").muted = deafened;
-    if (controlChannel?.readyState === "open") controlChannel.send(el("selfState").textContent);
+    el("speaker").muted = !live || deafened;
+    if (controlChannel?.readyState === "open") {
+        try { controlChannel.send(el("selfState").textContent); }
+        catch { finish("Voice controls unavailable. Reopen the lounge."); return; }
+    }
     const description = !running ? "Stopped" : !live ? "Connecting"
         : requesting && !sending && !deafened ? "Starting mic" : el("selfState").textContent;
     if (setup?.nativeControl && lastDisplay !== description) {
@@ -205,6 +216,7 @@ function controls() {
 
 function closeMedia() {
     intent++;
+    recovery = undefined;
     clearInterval(meterTimer);
     clearInterval(accessTimer);
     meterTimer = accessTimer = undefined;
@@ -269,15 +281,59 @@ async function write() {
 
 async function resumePlayback() {
     const audio = el("speaker");
-    if (!audio.srcObject || !running || deafened) return;
+    if (!audio.srcObject || !liveAudio() || deafened) return;
     try {
         await audio.play();
         el("playback").hidden = true;
     } catch {
-        if (running && !deafened && audio.srcObject) el("playback").hidden = false;
+        if (liveAudio() && !deafened && audio.srcObject) el("playback").hidden = false;
     }
 }
 el("playback").onclick = resumePlayback;
+
+function connected() {
+    el("status").textContent = "Live · 2 in voice";
+    if (!listenOnly && !microphone?.enabled) el("hint").textContent = micOffHint();
+    if (peerMode === "Connecting") peerMode = "Connected";
+    showPeer();
+    controls();
+    void resumePlayback();
+}
+
+// WebRTC can briefly lose a direct route even while Firebase is reachable.
+// Pause BOTH directions, cancel any pending unmute and keep the original
+// deadline across repeated drops. A network event alone never restores audio.
+function connectionChanged(event) {
+    if (!running || event.currentTarget !== pc) return;
+    if (pc.connectionState === "disconnected") {
+        recovery = {until: recovery?.until ?? performance.now() + 5500};
+        window.nexusQuickMute();
+        if (!running) return;
+        el("playback").hidden = true;
+        el("status").textContent = "Reconnecting voice…";
+        el("hint").textContent = "Audio is paused. Your microphone will stay off.";
+        showPeer();
+    } else if (pc.connectionState === "connected") {
+        if (recovery) recovery.check = {};
+        else connected();
+    } else if (["failed","closed"].includes(pc.connectionState)) {
+        finish(routeHint);
+    }
+}
+
+function checkRecovery(check, remote) {
+    if (!recovery || !running) return;
+    if (performance.now() >= recovery.until) { finish(routeHint); return; }
+    if (!check || check !== recovery.check || pc?.connectionState !== "connected") return;
+    if (remote?.session !== remoteSession || remote?.target !== session ||
+        remote?.state !== (setup.offerer ? "answer" : "offer")) {
+        finish("The other member left or restarted voice.");
+        return;
+    }
+    recovery = undefined;
+    el("hint").textContent = micOffHint();
+    connected();
+}
 
 function openPeer() {
     // Only direct ICE candidates. No STUN/TURN provider and no audio stored in Firebase.
@@ -288,18 +344,7 @@ function openPeer() {
         el("speaker").srcObject = new MediaStream([e.track]);
         void resumePlayback();
     };
-    pc.onconnectionstatechange = e => {
-        if (!running || e.currentTarget !== pc) return;
-        if (pc.connectionState === "connected") {
-            el("status").textContent = "Live · 2 in voice";
-            if (!listenOnly && !microphone?.enabled) el("hint").textContent = micOffHint();
-            if (peerMode === "Connecting") peerMode = "Connected";
-            showPeer();
-        } else if (["failed","disconnected"].includes(pc.connectionState)) {
-            finish("Voice connection lost. Check that both devices can reach each other.");
-        }
-        controls();
-    };
+    pc.onconnectionstatechange = connectionChanged;
 }
 
 async function publish(description, target) {
@@ -309,7 +354,7 @@ async function publish(description, target) {
     while (running && connection.iceGatheringState !== "complete" && performance.now() < until) await sleep(80);
     if (!running) return;
     const local = connection.localDescription;
-    if (!local?.sdp.includes("a=candidate:")) throw Error("No direct network route. Use the same Wi-Fi and allow local network access.");
+    if (!local?.sdp.includes("a=candidate:")) { finish(routeHint); return; }
     packet = {session, target, state:local.type, sdp:local.sdp};
     await write();
 }
@@ -342,7 +387,7 @@ async function captureMuted(request = intent) {
 }
 
 async function run(withoutMicrophone) {
-    if (!window.RTCPeerConnection) throw Error("Voice is unavailable on this device.");
+    if (!window.RTCPeerConnection) { finish("Voice is unavailable on this device.", false); return; }
     if (withoutMicrophone) {
         listenOnly = true;
         controls();
@@ -366,9 +411,12 @@ async function run(withoutMicrophone) {
     meterTimer = setInterval(showPeer, 350);
     accessTimer = setInterval(() => {
         if (running && performance.now() - lastAccess > 12000) finish("Room access could not be verified.");
+        if (recovery && performance.now() >= recovery.until) finish(routeHint);
     }, 1000);
     el("status").textContent = "Waiting for the other member to open voice with you…";
     while (running) {
+        // A read already in flight when the network recovered cannot clear the pause.
+        const check = recovery?.check;
         const remote = await bridge({op:"read"});
         if (!running) return;
         lastAccess = performance.now();
@@ -411,7 +459,9 @@ async function run(withoutMicrophone) {
             finish("The other member left voice."); return;
         }
         if (remoteSession && lastAccess - heardFrom > 15000) { finish("The other member stopped responding."); return; }
-        if (pc?.connectionState !== "connected" && lastAccess - readyAt > 45000) {
+        checkRecovery(check, remote);
+        if (!running) return;
+        if (!recovery && pc?.connectionState !== "connected" && lastAccess - readyAt > 45000) {
             finish("Voice timed out. Both members must select each other on a reachable network."); return;
         }
         // The offerer still needs two server stamps from the same peer
@@ -432,7 +482,7 @@ async function run(withoutMicrophone) {
 }
 
 el("mic").onclick = async () => {
-    if (requesting || !running || docked || !sender || deafened || pc?.connectionState !== "connected") return;
+    if (requesting || !liveAudio() || docked || !sender || deafened) return;
     if (microphone?.enabled) { microphone.enabled = false; el("hint").textContent = micOffHint(); controls(); return; }
     const request = ++intent;
     requesting = true; controls();
@@ -443,7 +493,7 @@ el("mic").onclick = async () => {
         }
         if (!microphone || !running || deafened || request !== intent) return;
         if (sender.track !== microphone) await sender.replaceTrack(microphone ?? null);
-        if (running && !deafened && !docked && microphone && request === intent && pc?.connectionState === "connected") {
+        if (liveAudio() && !deafened && !docked && microphone && request === intent) {
             if (microphone.muted || microphone.readyState !== "live") {
                 el("hint").textContent = "Your microphone is unavailable. Check the input and try again.";
                 return;
@@ -512,8 +562,9 @@ async function joinVoice(withoutMicrophone) {
         await bridge({op:"read"});
         if (!running || leaving || document.hidden) { finish("Voice paused.", false); return; }
         await run(withoutMicrophone);
-    } catch (e) {
-        finish(e.message || String(e));
+    } catch {
+        // Provider errors can contain SDP, addresses or token-bearing URLs.
+        finish("Voice stopped. Check your connection and confirm both players are still in the lounge.");
     }
 }
 el("join").onclick = () => joinVoice(false);
@@ -532,5 +583,5 @@ bridge({op:"setup"}).then(value => {
     el("partner").closest(".card").querySelector(".avatar").textContent = (initial || "M").toLocaleUpperCase();
     el("status").textContent = "Ready to join voice";
     el("join").disabled = el("listen").disabled = false;
-}).catch(e => finish(e.message || String(e)));
+}).catch(() => finish("Could not open voice. Return to the lounge and select the member again.", false));
 </script></body></html>

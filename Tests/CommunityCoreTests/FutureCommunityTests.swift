@@ -73,6 +73,42 @@ struct FutureCommunityTests {
         }
     }
 
+    @Test func bahrainDoublesSeatPersistsWhenOnlyTheLoungeIsLeft() throws {
+        try inDirectory { directory in
+            let id = "rl-doubles"
+            let service = LocalLoungeService()
+            for returning in [false, true] {
+                let player = model("player", in: directory)
+                player.filters = LobbyFilters(search: "Bahrain Arabic", game: .rocketLeague)
+                let listing = try #require(player.visibleLobbies.first { $0.id == id })
+                let room = LoungeRoom.squad(listing.lobby)
+                #expect(room.id == "voice-rl-doubles" && room.squadID == id)
+                #expect(player.snapshot.joinedIDs.contains(id) == returning)
+                let call = LoungeSession(persona: "player", roomID: room.id,
+                                         service: service, state: player.readDirectory)
+                if !returning {
+                    #expect(throws: LoungeError.membershipRequired) { try call.join(muted: true) }
+                    try player.setJoined(true, lobbyID: id)
+                }
+                player.refresh()
+                #expect(player.snapshot.joinedIDs.contains(id))
+                try call.join(muted: false)
+                #expect(call.seat?.muted == true)
+                call.leave()
+                player.refresh()
+                #expect(call.seat == nil && call.participants.isEmpty)
+                #expect(player.snapshot.joinedIDs.contains(id))
+                #expect(player.directory.members(of: id) == ["player"])
+                #expect(!model("coach", in: directory).snapshot.joinedIDs.contains(id))
+                if returning {
+                    try player.setJoined(false, lobbyID: id)
+                    #expect(throws: LoungeError.membershipRequired) { try call.join(muted: true) }
+                    #expect(!player.snapshot.joinedIDs.contains(id))
+                }
+            }
+        }
+    }
+
     @Test func lastSeatIsSharedAndUpdatesAfterLeave() throws {
         try inDirectory { dir in
             let player = model("player", in: dir)

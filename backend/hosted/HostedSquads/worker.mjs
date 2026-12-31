@@ -1,5 +1,5 @@
 // Trusted operator process. Never bundle with the app or start from an untrusted working tree.
-// From Connected-26-R1: node HostedSquads/worker.mjs --squad <id> --minutes 15
+// See docs/ASUS-HOSTED.md. Direct calls stay inert in the public package.
 import { createRequire } from 'node:module'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'

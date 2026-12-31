@@ -161,8 +161,12 @@ final class FirebaseIdentityService: AccountIdentityService {
     private let transport: Transport
     private let now: () -> Date
     private var epoch = UUID()
+    // A sign-out and sign-in to the same UID also starts a different session.
+    var sessionRevision: UUID { epoch }
     private var token: String?
     private var renewal: (id: UUID, task: Task<Void, Error>)?
+    private var mediaProbe: (id: UUID, task: Task<Void, Error>)?
+    private var mediaReadyAt: Date?
     private var sessionEndHandlers: [UUID: @MainActor (IdentityIssue) -> Void] = [:]
     private var refreshToken: String?
     private var expiresAt = Date.distantPast
@@ -186,6 +190,9 @@ final class FirebaseIdentityService: AccountIdentityService {
             config.urlCache = nil
             config.urlCredentialStorage = nil
             config.timeoutIntervalForRequest = 12
+            // Limit a whole non-streaming request even if a slow peer keeps sending data.
+            // The separate RTDB subscription session retains its own streaming lifetime.
+            config.timeoutIntervalForResource = 180
             let session = URLSession(configuration: config, delegate: NoRedirectDelegate(), delegateQueue: nil)
             self.transport = { request in
                 let (data, response) = try await session.data(for: request)
@@ -228,6 +235,12 @@ final class FirebaseIdentityService: AccountIdentityService {
         epoch = UUID()
         renewal?.task.cancel()
         renewal = nil
+        mediaProbe?.task.cancel()
+        mediaProbe = nil
+        mediaReadyAt = nil
+        leasing?.task.cancel()
+        leasing = nil
+        roomLease = nil
         identity = nil
         token = nil
         refreshToken = nil
@@ -256,19 +269,228 @@ final class FirebaseIdentityService: AccountIdentityService {
               url.absoluteString == configuration.firestoreURL.absoluteString + ":commit" ||
               url.absoluteString == configuration.firestoreURL.absoluteString + ":batchGet" ||
               url.absoluteString == configuration.firestoreURL.absoluteString + ":runQuery" else { throw IdentityIssue.signInAgain }
-        return try await authenticated(input, usingQuery: false)
+        return try await authenticated(input, usingQuery: false, firestore: true)
+    }
+
+    // This error is distinct from losing a PUT acknowledgement. No bytes were sent.
+    nonisolated struct MediaNotReady: LocalizedError {
+        var errorDescription: String? { "Clip storage isn’t ready. Wait a moment and retry." }
+    }
+
+    // Only an explicit media action can start this anonymous check. Concurrent callers
+    // share one probe. It never invokes prepared(), refreshes a token or follows a redirect.
+    private func checkMediaReadiness(_ base: URL, expected: UUID) async throws {
+        if let mediaReadyAt, (0..<720).contains(now().timeIntervalSince(mediaReadyAt)) { return }
+        let probe: (id: UUID, task: Task<Void, Error>)
+        if let mediaProbe {
+            probe = mediaProbe
+        } else {
+            guard var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { throw MediaNotReady() }
+            parts.path = "/healthz"
+            parts.query = nil
+            parts.fragment = nil
+            guard let url = parts.url else { throw MediaNotReady() }
+            let task = Task { @MainActor in
+                try check(expected)
+                var ping = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 100)
+                ping.setValue("text/plain", forHTTPHeaderField: "Accept")
+                let (data, status) = try await execute(ping)
+                try check(expected)
+                guard status == 200, data == Data("nexus-media-ready-v1".utf8) else { throw MediaNotReady() }
+                mediaReadyAt = now()
+            }
+            probe = (UUID(), task)
+            mediaProbe = probe
+        }
+        defer { if mediaProbe?.id == probe.id { mediaProbe = nil } }
+        do { try await probe.task.value }
+        catch {
+            try check(expected)
+            throw MediaNotReady()
+        }
+        try check(expected)
     }
 
     // Both reads and writes use the build's gateway and the same non-redirecting ID-token transport.
     func transferHighlightMedia(id: UUID, bytes: Data?) async throws -> (Data, Int) {
         guard identity != nil else { throw IdentityIssue.signInAgain }
-        var request = URLRequest(url: configuration.highlightMediaBaseURL.appendingPathComponent(id.uuidString.lowercased()))
+        let expected = epoch
+        try check(expected)
+        let base = configuration.highlightMediaBaseURL
+        let hosted = !configuration.isEmulator && base.scheme == "https"
+        let needsProbe = hosted && base.host?.lowercased().hasSuffix(".onrender.com") == true
+        if needsProbe {
+            try await checkMediaReadiness(base, expected: expected)
+            try check(expected)
+        }
+        var request = URLRequest(url: base.appendingPathComponent(id.uuidString.lowercased()))
+        if hosted { request.timeoutInterval = 120 }
         if let bytes {
             request.httpMethod = "PUT"
             request.httpBody = bytes
             request.setValue("video/mp4", forHTTPHeaderField: "Content-Type")
+        } else {
+            request.setValue("video/mp4", forHTTPHeaderField: "Accept")
         }
-        return try await authenticated(request, usingQuery: false)
+        let reply = try await authenticated(request, usingQuery: false)
+        try check(expected)
+        if needsProbe {
+            mediaReadyAt = (reply.1 == 200 || reply.1 == 204) ? now() : nil
+        }
+        return reply
+    }
+
+    // A private room may be served by a supervised roster watcher or by
+    // an authenticated on-demand grant service. Neither the room marker nor
+    // a response from that service is authority. RTDB checks each user.
+    private struct RoomLease {
+        let room: String
+        let checkedAt: Date
+        let expires: Date
+    }
+    private var roomLease: RoomLease?
+    private var leasing: (id: UUID, squad: String, task: Task<Bool, Error>)?
+
+
+    // Only a document reference crosses this boundary. Firebase owns the
+    // decision, subject, reviewer, session duration and server timestamps.
+    enum FollowUp: String, Sendable {
+        case coach, report, booking
+    }
+
+    @discardableResult
+    func synchronize(_ event: FollowUp, reference: String) async throws -> Bool {
+        guard let actor = identity else { throw IdentityIssue.signInAgain }
+        switch event {
+        case .coach:
+            guard actor.isReviewer, actor.userID != reference, Self.validLoungeUID(reference),
+                  reference.range(of: #"^[A-Za-z0-9_-]{1,128}\z"#, options: .regularExpression) != nil else {
+                throw CaseServiceIssue.denied
+            }
+        case .report, .booking:
+            guard event == .booking || actor.isReviewer, reference.utf8.count == 36,
+                  UUID(uuidString: reference) != nil else { throw CaseServiceIssue.denied }
+        }
+        guard !configuration.isEmulator else { return false }
+        let base = configuration.highlightMediaBaseURL
+        guard base.scheme == "https", base.path.isEmpty || base.path == "/",
+              base.query == nil, base.fragment == nil, base.user == nil, base.password == nil else {
+            return false
+        }
+        let expected = epoch
+        let url = base.appendingPathComponent("v1/resolve")
+        // Keep record IDs and tokens off a reserve or media-only service.
+        let ping = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 85)
+        let (marker, status) = try await execute(ping)
+        try check(expected)
+        guard status == 200, marker == Data("nexus-actions-v1".utf8) else { return false }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 32)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        request.httpBody = try encoder.encode(["event": event.rawValue, "reference": reference])
+        let (result, code) = try await authenticated(request, usingQuery: false)
+        try check(expected)
+        guard identity == actor else { throw IdentityIssue.signInAgain }
+        if code == 401 || code == 403 { throw CaseServiceIssue.denied }
+        return code == 200 && result == Data("nexus-confirmed-v1".utf8)
+    }
+
+    func endLease(_ squad: String) {
+        if roomLease?.room == squad { roomLease = nil }
+        if leasing?.squad == squad {
+            leasing?.task.cancel()
+            leasing = nil
+        }
+    }
+
+    func maintainLease(_ squad: String, joining: Bool = false) async throws -> Bool {
+        try Task.checkCancellation()
+        guard let uid = identity?.userID, Self.validLoungeUID(uid),
+              FirebaseSquadCatalog.supports(squad) else { throw IdentityIssue.signInAgain }
+        guard !configuration.isEmulator else { return false }
+        let expected = epoch
+        let previous = roomLease.flatMap { $0.room == squad ? $0 : nil }
+        if let previous {
+            let clock = now()
+            if clock >= previous.checkedAt && clock < previous.expires {
+                if clock.timeIntervalSince(previous.checkedAt) < 7,
+                   previous.expires.timeIntervalSince(clock) > 6 { return true }
+            } else if !joining { throw CaseServiceIssue.denied }
+        } else if !joining { return false }
+        if let pending = leasing {
+            guard pending.squad == squad else { throw IdentityIssue.unavailable }
+            let ok = try await pending.task.value
+            try check(expected)
+            return ok
+        }
+        let id = UUID()
+        let task = Task { @MainActor in
+            try check(expected)
+            let base = configuration.highlightMediaBaseURL
+            guard base.scheme == "https", base.path.isEmpty || base.path == "/" else { return false }
+            let url = base.appendingPathComponent("v1/squad-grants")
+            let continuing = previous != nil && !joining
+            if !continuing {
+                // Never present credentials to a media-only installation.
+                let ping = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 95)
+                var (body, code) = try await execute(ping)
+                try check(expected)
+                // A waking service can return a transient gateway error. Retry
+                // once, anonymously, without replaying a grant or a denial.
+                if [502, 503, 504].contains(code) {
+                    try await Task.sleep(for: .milliseconds(850))
+                    try check(expected)
+                    guard leasing?.id == id else { throw CancellationError() }
+                    var retry = ping
+                    retry.timeoutInterval = 5
+                    (body, code) = try await execute(retry)
+                    try check(expected)
+                }
+                guard code == 200, body == Data("nexus-squad-grants-v1".utf8) else { return false }
+            }
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(["squad": squad])
+            let started = now()
+            var (body, code) = try await authenticated(request, usingQuery: false)
+            try check(expected)
+            // Two devices can request the same room concurrently. Retry a
+            // conditional-write conflict once without extending the old grant.
+            if [409, 429].contains(code), !continuing || (previous?.expires.timeIntervalSince(now()) ?? 0) > 4 {
+                try await Task.sleep(for: .milliseconds(450))
+                try check(expected)
+                guard leasing?.id == id else { throw CancellationError() }
+                request.timeoutInterval = 3
+                (body, code) = try await authenticated(request, usingQuery: false)
+                try check(expected)
+            }
+            if code == 401 || code == 403 { throw CaseServiceIssue.denied }
+            struct Confirmation: Decodable { let ok: Bool; let expiresAt: Int64 }
+            guard code == 200, body.count < 256,
+                  let receipt = try? JSONDecoder().decode(Confirmation.self, from: body),
+                  receipt.ok else { throw IdentityIssue.unavailable }
+            let expires = Date(timeIntervalSince1970: Double(receipt.expiresAt) / 1000)
+            let received = now()
+            guard received >= started, (6...15).contains(expires.timeIntervalSince(received)),
+                  try await hasSquadLoungeGrant(squad: squad, uid: uid) else { throw CaseServiceIssue.denied }
+            try check(expected)
+            let confirmed = now()
+            guard confirmed >= received, expires.timeIntervalSince(confirmed) > 6,
+                  leasing?.id == id else { throw CaseServiceIssue.denied }
+            if continuing, let previous {
+                guard confirmed < previous.expires, previous.expires < expires else { throw CaseServiceIssue.denied }
+            }
+            roomLease = RoomLease(room: squad, checkedAt: confirmed, expires: expires)
+            return true
+        }
+        leasing = (id, squad, task)
+        defer { if leasing?.id == id { leasing = nil } }
+        let ok = try await task.value
+        try check(expected)
+        return ok
     }
 
     func hasSquadLoungeGrant(squad: String, uid: String) async throws -> Bool {
@@ -370,12 +592,14 @@ final class FirebaseIdentityService: AccountIdentityService {
         return (request, expected)
     }
 
-    private func authenticated(_ input: URLRequest, usingQuery: Bool) async throws -> (Data, Int) {
+    private func authenticated(_ input: URLRequest, usingQuery: Bool, firestore: Bool = false) async throws -> (Data, Int) {
         let (request, expected) = try await prepared(input, usingQuery: usingQuery, forceRefresh: false)
         let (data, status) = try await execute(request)
         try check(expected)
         // A Firestore request already in flight may have used a token that the lounge has since renewed.
-        if status == 401, !usingQuery, let token,
+        // A separate media gateway can reject a clip request for its own reasons.
+        // Its denial must not wipe a valid Firebase session or the viewer's drafts.
+        if status == 401, firestore, let token,
            request.value(forHTTPHeaderField: "Authorization") == "Bearer \(token)" {
             signOut()
             throw IdentityIssue.signInAgain
@@ -494,13 +718,29 @@ final class FirebaseIdentityService: AccountIdentityService {
     }
 
     private func execute(_ request: URLRequest) async throws -> (Data, Int) {
+        #if DEBUG && os(Windows)
+        let began = Date()
+        #endif
         do {
             try Task.checkCancellation()
             let response = try await transport(request)
             try Task.checkCancellation()
             return response
         } catch is CancellationError { throw CancellationError() }
-        catch { throw IdentityIssue.unavailable }
+        catch {
+            #if DEBUG && os(Windows)
+            // Only classify local emulator failures. Never print paths, bodies,
+            // query parameters, identifiers, credentials or underlying errors.
+            if let url = request.url, url.host == "127.0.0.1", url.scheme == "http",
+               let port = url.port, [9099, 8080, 9000].contains(port) {
+                let service = port == 9099 ? "auth" : (port == 8080 ? "firestore" : "realtime")
+                let operation = url.path.hasSuffix(":commit") ? "commit" : (request.httpMethod == "GET" ? "read" : "request")
+                let code = (error as? URLError)?.errorCode ?? 0
+                print("Emulator transport", service, operation, code, Int(Date().timeIntervalSince(began) * 1000), "ms")
+            }
+            #endif
+            throw IdentityIssue.unavailable
+        }
     }
 
     static func validUID(_ uid: String) -> Bool {

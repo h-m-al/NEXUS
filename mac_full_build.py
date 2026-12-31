@@ -39,7 +39,7 @@ def inspect_product(app):
     require(plist.get("DTPlatformName") == "iphonesimulator" or
             "iPhoneSimulator" in plist.get("CFBundleSupportedPlatforms", []), "Wrong build platform.")
     require({1, 2} <= set(plist.get("UIDeviceFamily", [])), "Expected iPhone and iPad support.")
-    require(int(plist["MinimumOSVersion"].split(".")[0]) >= 26, "Expected iOS 26 or newer.")
+    require(plist.get("MinimumOSVersion") == "26.0", "Expected an iOS 26.0 deployment target.")
     require(bool(plist.get("NSMicrophoneUsageDescription")), "Microphone usage description missing.")
     return {k:plist.get(k) for k in ("CFBundleIdentifier", "MinimumOSVersion", "UIDeviceFamily")}
 
@@ -72,7 +72,8 @@ def main():
     require(not os.getenv("XCODE_XCCONFIG_FILE"), "Clear external Xcode build overrides and try again.")
     os.umask(0o077)
     version = subprocess.check_output(["xcodebuild", "-version"],text=True,timeout=30).strip()
-    require(re.match(r"^Xcode (26|27)\b",version), "Use course Xcode 26 or 27. Xcode 27 is preferred.")
+    from scripts.ios_simulator import supported_xcode
+    require(supported_xcode(version), "Select Xcode 26.6 or 27 in Settings > Locations.")
     root = Path(tempfile.mkdtemp(prefix="NEXUS-Full-"+source_hash[:12]+"-", dir=BASE.parent))
     print("Private build results",root,flush=True)
     workspace = root/"Project"

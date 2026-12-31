@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: nexus-media
+    runtime: node
+    plan: free
+    region: frankfurt
+    autoDeployTrigger: "off"
+    buildCommand: node --check server.mjs
+    startCommand: node server.mjs
+    healthCheckPath: /livez
+    envVars:
+      - key: NODE_VERSION
+        value: "24.x"
+      - key: NEXUS_STAGE
+        value: reserve

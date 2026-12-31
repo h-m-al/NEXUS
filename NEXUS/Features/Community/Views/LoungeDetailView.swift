@@ -118,8 +118,11 @@ struct LoungeDetailView: View {
                     .foregroundStyle(NexusTheme.gold)
             }
             StudioPair {
-                Label("Join muted", systemImage: "mic.slash.fill").font(.headline)
-                    .accessibilityIdentifier("lounge.entry." + room.id)
+                HStack(spacing: 8) {
+                    Image(systemName: "mic.slash.fill").accessibilityHidden(true)
+                    Text("Join muted").accessibilityIdentifier("lounge.entry." + room.id)
+                }
+                .font(.headline)
             } second: {
                 Text("Capacity \(room.capacity)").font(.subheadline).foregroundStyle(NexusTheme.secondary)
             }
@@ -144,12 +147,16 @@ struct LoungeDetailView: View {
     @ViewBuilder private func joined(_ current: LoungeSession, seat: LoungeSeat) -> some View {
         let members = current.participants
         let muted = seat.muted || !input.running
+        let status = seat.deafened ? "You · Deafened" : muted ? "You · Mic off" : "You · Mic on"
         StudioPair {
-            Label(seat.deafened ? "You · Deafened" : muted ? "You · Mic off" : "You · Mic on",
-                  systemImage: seat.deafened ? "ear.slash.fill" : muted ? "mic.slash.fill" : "mic.fill")
-                .font(.headline).foregroundStyle(NexusTheme.accent)
-                .accessibilityIdentifier("lounge.audio." + room.id)
-                .accessibilityValue(seat.deafened ? "Deafened" : muted ? "Muted" : "Unmuted")
+            HStack(spacing: 8) {
+                Image(systemName: seat.deafened ? "speaker.slash.fill" : muted ? "mic.slash.fill" : "mic.fill")
+                    .accessibilityHidden(true)
+                Text(verbatim: status)
+                    .accessibilityIdentifier("lounge.audio." + room.id)
+                    .accessibilityValue(seat.deafened ? "Deafened" : muted ? "Muted" : "Unmuted")
+            }
+            .font(.headline).foregroundStyle(NexusTheme.accent)
         } second: {
             Text("\(members.count) / \(room.capacity) in voice").font(.subheadline).monospacedDigit()
         }
@@ -163,7 +170,7 @@ struct LoungeDetailView: View {
                     Image(member.persona == "player" ? "BayPilot" : "BayFox")
                         .resizable().scaledToFit().frame(width: 76, height: 76).clipShape(Circle())
                         .overlay(alignment: .bottomTrailing) {
-                            Image(systemName: member.deafened ? "ear.slash.fill" : off ? "mic.slash.fill" : "mic.fill")
+                            Image(systemName: member.deafened ? "speaker.slash.fill" : off ? "mic.slash.fill" : "mic.fill")
                                 .font(.body.bold()).padding(6).background(NexusTheme.raised, in: Circle())
                         }.accessibilityHidden(true)
                     Text(mine ? "You" : "@" + name).font(.headline)

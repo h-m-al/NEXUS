@@ -260,6 +260,9 @@ struct FirebaseCommunityHighlights {
         try Task.checkCancellation()
         guard account.identity?.userID == owner else { throw IdentityIssue.signInAgain }
         do { _ = try await account.highlightMedia(id: id, bytes: bytes) }
+        catch is CancellationError { throw CancellationError() }
+        catch let waiting as FirebaseIdentityService.MediaNotReady { throw waiting }
+        catch let rejected as CaseServiceIssue where rejected == .denied { throw rejected }
         catch {
             // The media server can persist the bytes and lose the acknowledgement.
             guard !Task.isCancelled, account.identity?.userID == owner,
@@ -432,7 +435,12 @@ extension FirebaseIdentityService {
         do { reply = try await transferHighlightMedia(id: id, bytes: bytes) }
         catch IdentityIssue.unavailable { throw CaseServiceIssue.invalidInput("Cannot reach clip storage. Check the connection and retry.") }
         switch reply.1 {
-        case 200, 204: return reply.0
+        case 204 where bytes != nil && reply.0.isEmpty: return reply.0
+        case 200 where bytes == nil:
+            // A platform startup page must never count as a successful upload or clip.
+            do { try FirebaseCommunityHighlights.checkMP4(reply.0) }
+            catch { throw CaseServiceIssue.invalidResponse }
+            return reply.0
         case 401, 403: throw CaseServiceIssue.denied
         case 409: throw CaseServiceIssue.invalidInput("A different file is already attached to this draft.")
         default: throw CaseServiceIssue.invalidInput("The clip file is unavailable. Check the media connection and retry.")

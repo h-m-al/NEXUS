@@ -5,6 +5,7 @@ import SwiftUI
 struct FirebaseInboxForm: View {
     let model: FirebaseWorkspaceModel
     let viewer: String
+    let header: WorkspaceFormHeader
     @State private var recipient = ""
     @State private var acceptsMessages = true
     @State private var restricted = Set<String>()
@@ -31,7 +32,8 @@ struct FirebaseInboxForm: View {
         return history.threads(for: viewer, cleared: cleared)
     }
 
-    init(model: FirebaseWorkspaceModel, viewer: String, requestedPeer: Binding<String?>) {
+    init(model: FirebaseWorkspaceModel, viewer: String, header: WorkspaceFormHeader, requestedPeer: Binding<String?>) {
+        self.header = header
         self.model = model
         self.viewer = viewer
         _requestedPeer = requestedPeer
@@ -47,6 +49,31 @@ struct FirebaseInboxForm: View {
     }
 
     var body: some View {
+        Form {
+            header
+            sections
+        }
+        .onChange(of: conversation) { _, value in
+            if value == nil {
+                handles = [:]
+                handleRevision = UUID()
+                pendingReadRefresh = true
+                loadedRevision = nil
+            }
+        }
+        .task(id: phase == .active && conversation == nil) {
+            guard phase == .active, conversation == nil else { return }
+            while !Task.isCancelled {
+                await load()
+                do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            }
+        }
+        .studioSheet(item: $conversation) { contact in
+            NavigationStack { FirebaseConversationView(service: service, peer: contact.id, model: model, handle: handles[contact.id]).id(contact.id) }
+        }
+    }
+
+    @ViewBuilder private var sections: some View {
         let threads = recent
         let visibleThreads = threads.filter { !unreadOnly || ($0.unread && !restricted.contains($0.id)) }
         let drafts = model.drafts.unsentPeers(for: viewer, excluding: restricted.union(threads.map(\.id)))
@@ -104,24 +131,6 @@ struct FirebaseInboxForm: View {
                 .disabled(busy).accessibilityIdentifier("inbox.refresh")
         }
         .listRowBackground(NexusTheme.surface)
-        .onChange(of: conversation) { _, value in
-            if value == nil {
-                handles = [:]
-                handleRevision = UUID()
-                pendingReadRefresh = true
-                loadedRevision = nil
-            }
-        }
-        .task(id: phase == .active && conversation == nil) {
-            guard phase == .active, conversation == nil else { return }
-            while !Task.isCancelled {
-                await load()
-                do { try await Task.sleep(for: .seconds(8)) } catch { return }
-            }
-        }
-        .studioSheet(item: $conversation) { contact in
-            NavigationStack { FirebaseConversationView(service: service, peer: contact.id, model: model, handle: handles[contact.id]).id(contact.id) }
-        }
         Section {
             DisclosureGroup("New conversation", isExpanded: $newMessage) {
                 TextField("Player account ID", text: $recipient).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -432,8 +441,21 @@ struct FirebaseConversationView: View {
         defer { busy = false }
         do {
             let isBlocked = try await service.isBlocked(peer)
-            let refreshed = try await history.loading(more: more) { try await service.page(peer: peer, after: $0) }
+            var refreshed = try await history.loading(more: more) { try await service.page(peer: peer, after: $0) }
             let cutoff = try await service.clearDate(for: peer)
+            var receiptIssue: String?
+            if !more && !isBlocked && foreground && cutoff == cleared[peer] {
+                do {
+                    refreshed = try await refreshed.checkingReceipts(viewer: service.viewer, peer: peer, visible: visibleRows) {
+                        try await service.message(id: $0)
+                    }
+                } catch is CancellationError { return }
+                catch IdentityIssue.signInAgain { throw IdentityIssue.signInAgain }
+                catch {
+                    // A deleted or unavailable older row must not prevent new messages arriving.
+                    receiptIssue = "Couldn’t update earlier read receipts. Pull to refresh."
+                }
+            }
             try Task.checkCancellation()
             guard service.viewer == model.account.identity?.userID else { return }
             history = refreshed
@@ -444,7 +466,7 @@ struct FirebaseConversationView: View {
             cleared[peer] = cutoff
             blocked = isBlocked
             loaded = true
-            errorText = nil
+            errorText = receiptIssue
         } catch is CancellationError { }
         catch IdentityIssue.signInAgain { model.endSession() }
         catch { errorText = error.localizedDescription }

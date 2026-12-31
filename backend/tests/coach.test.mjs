@@ -169,3 +169,28 @@ test('the same ordered plan survives completion, stays private and cannot be rew
   }
   assert.equal((await read(path,outsider)).status,403)
 })
+
+test('temporary account restriction clears the waitlist without disabling a coach or skipping the next player',async()=>{
+  const [target,reporter,member,next,moderator]=await Promise.all([verifiedCoach(),user(),user(),user(),user({reviewer:true})])
+  const roster='squadRosters/rl-doubles'
+  const members=[reporter.uid,member.uid]
+  const expectOK=async op=>assert.equal((await op).status,200)
+  await expectOK(write(roster,reporter,{members:[reporter.uid]}))
+  await expectOK(write(roster,member,{members}))
+  await expectOK(write(roster,target,{members,waiting:[target.uid]}))
+  await expectOK(write(roster,next,{members,waiting:[target.uid,next.uid]}))
+  const path='moderationReports/'+randomUUID()
+  await expectOK(submit(path,reporter,{reporterUID:reporter.uid,reportedUID:target.uid,
+    subjectID:'player-profile',reason:'Demo decision',evidence:'Fictional queue test',status:'pending'}))
+  await expectOK(decision(path,moderator,'accountSuspensionRequested',{playerReason:'Harassment'}))
+  await syncAccountBans()
+  assert.equal((await read(path,reporter)).body.fields.status.stringValue,'accountSuspended')
+  const result=(await read(roster,reporter)).body.fields
+  assert.deepEqual(result.members.arrayValue.values.map(v=>v.stringValue),members)
+  assert.deepEqual(result.waiting.arrayValue.values.map(v=>v.stringValue),[next.uid])
+  await expectOK(read('coachDirectory/'+target.uid,reporter))
+  assert.ok([401,403].includes((await write(roster,target,{members,waiting:[next.uid,target.uid]})).status))
+  await expectOK(write(roster,reporter,{members:[member.uid,next.uid],waiting:[]}))
+  await expectOK(write(roster,member,{members:[next.uid],waiting:[]}))
+  await expectOK(write(roster,next,{members:[],waiting:[]}))
+})

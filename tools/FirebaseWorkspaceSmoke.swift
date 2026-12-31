@@ -43,7 +43,7 @@ struct FirebaseWorkspaceSmoke {
             try await reviewAPI.review(original, decision: "dismissed", note: "Stale second attempt.")
             throw CaseServiceIssue.invalidResponse
         } catch CaseServiceIssue.conflict {} catch CaseServiceIssue.denied {}
-        try await reviewAPI.review(application, decision: "approved", note: "Coaching statement reviewed.")
+        try await reviewAPI.review(application, decision: "approved", note: "Coaching statement reviewed.", staffContext: "Independent coach criteria checked in the local fixture.")
         player.signOut()
         _ = try await player.signIn(email: playerMail, password: password)
         let reviewed = try await memberAPI.record(.reports, id: id.uuidString)

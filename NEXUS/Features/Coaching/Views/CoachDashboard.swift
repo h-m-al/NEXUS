@@ -214,9 +214,15 @@ struct CoachingSessionDetail: View {
                                 }
                             }
                             if session.proposal == nil {
-                                NavigationLink(studio.isCoach ? "Propose a new time" : "Reschedule") {
+                                NavigationLink {
                                     BookingEditor(studio: studio, listing: listing, original: session)
+                                } label: {
+                                    Label(studio.isCoach ? "Propose a new time" : "Reschedule", systemImage: "calendar.badge.clock")
+                                        .foregroundStyle(NexusTheme.accent)
+                                        .font(.body.weight(.semibold))
+                                        .frame(minHeight: 44)
                                 }
+                                .accessibilityIdentifier("booking.reschedule")
                             }
                             if studio.isPlayer || session.status == .confirmed {
                                 Button("Cancel session", role: .destructive) { action = CoachingDecision(booking: session, status: .cancelled) }

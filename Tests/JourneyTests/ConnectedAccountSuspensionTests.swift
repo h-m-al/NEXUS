@@ -7,6 +7,20 @@ import EmulatorTestSupport
 @testable import NexusDiscoveryCore
 
 @Suite @MainActor struct ConnectedAccountSuspensionTests {
+    @Test func trustedActionsRequireASeparatePrivateNoteWithoutChangingOtherDecisions() {
+        let explanation = "Confirmed repeated incidents."
+        for action in ["approved", "accountSuspended", "banned"] {
+            for invalid in ["", "  \n ", "!!!", explanation, "confirmed REPEATED incidents!", String(repeating: "x", count: 501)] {
+                #expect(ReviewStaffNote.issue(for: action, explanation: explanation, context: invalid) != nil)
+            }
+            #expect(ReviewStaffNote.issue(for: action, explanation: explanation, context: "راجعت الأدلة") == nil)
+            #expect(ReviewStaffNote.issue(for: action, explanation: explanation, context: String(repeating: "x", count: 500)) == nil)
+        }
+        for action in ["rejected", "warned", "suspended", "actioned", "removed", "dismissed"] {
+            #expect(ReviewStaffNote.issue(for: action, explanation: explanation, context: "") == nil)
+        }
+    }
+
     @Test func disabledCurrentSessionLeavesTheWorkspaceWithAnAccountNotice() async throws {
         var restricted = false
         let account = FirebaseIdentityService { request in
@@ -47,9 +61,19 @@ import EmulatorTestSupport
         let reports = FirebaseCaseService(account: reporter), review = FirebaseCaseService(account: moderator)
         try await reports.submitReport(id: id, subject: "account-fixture", reason: "Abuse", evidence: "Repeated incidents", reportedUID: uid)
         let pending = try await review.record(.reports, id: id.uuidString)
-        #expect(try await review.review(pending, decision: "accountSuspended", note: "Seven-day account restriction.", playerReason: .harassment) == "accountSuspensionRequested")
+        let explanation = "Seven-day account restriction."
+        let context = "Reviewer matched the repeated incidents to the same account."
+        await #expect(throws: CaseServiceIssue.invalidInput("Add a private staff note describing what you checked.")) {
+            _ = try await review.review(pending, decision: "accountSuspended", note: explanation, playerReason: .harassment)
+        }
+        #expect(try await review.record(.reports, id: id.uuidString) == pending)
+        #expect(try await review.review(pending, decision: "accountSuspended", note: explanation,
+                                        playerReason: .harassment, staffContext: context) == "accountSuspensionRequested")
         let receipt = try await ModerationLoopback.settled(reports, id: id, pending: "accountSuspensionRequested")
         try #require(receipt.status == "accountSuspended")
+        #expect(receipt.reviewNote == explanation)
+        #expect(try await review.staffContext(for: receipt) == context)
+        await #expect(throws: CaseServiceIssue.denied) { _ = try await reports.staffContext(for: receipt) }
         let end = try #require(receipt.accountSuspensionEndsAt), decision = try #require(receipt.reviewedAt)
         #expect(abs(end.timeIntervalSince(decision) - 7 * 24 * 3600) < 0.002)
         let workspace = FirebaseWorkspaceModel(account: target)

@@ -12,7 +12,7 @@ nonisolated enum StudioCallState: String {
         switch self {
         case .sending: "mic.fill"
         case .listener: "headphones"
-        case .deafened: "ear.slash.fill"
+        case .deafened: "speaker.slash.fill"
         case .ready, .requesting, .muted, .stopped: "mic.slash.fill"
         }
     }

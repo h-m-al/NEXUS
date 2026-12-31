@@ -151,10 +151,10 @@ if (mode === 'prepare' || mode === 'prepare-live') {
     before.reportedPlayer===403 && before.bothMembersPresent, 'Missing verified pre-enforcement receipt')
   const sample = await load('native-scenario')
   const path = 'moderationReports/'+id, privatePath = 'accountWarnings/'+b.uid+'/notices/'+id
-  const [staff,receipt,deniedRecord,notice,deniedNotice,expiry,ownExpiry,otherExpiry,room] = await Promise.all([
+  const [staff,receipt,deniedRecord,notice,deniedNotice,expiry,ownExpiry,otherExpiry,room,originalRoom] = await Promise.all([
     read(path,reviewer), read(path,a), read(path,b), read(privatePath,b), read(privatePath,a),
     loungeSuspension(b.uid,reviewer), loungeSuspension(b.uid,b), loungeSuspension(a.uid,reviewer),
-    presence('new-practice-space',null,a)
+    presence('new-practice-space',null,a), presence(sample.room,null,a)
   ])
   requireState(staff.status===200 && receipt.status===200 && staff.body.name===receipt.body.name &&
     staff.body.updateTime===receipt.body.updateTime && deniedRecord.status===403 &&
@@ -174,6 +174,8 @@ if (mode === 'prepare' || mode === 'prepare-live') {
     'Seven-day enforcement must match the service timestamp and the right player')
   requireState(room.status===200 && room.body?.[a.uid]===true && Object.keys(room.body).length===1,
     'Only the unrestricted player may enter the second practice lounge')
+  requireState(sample.room==='commons' && originalRoom.status===200 &&
+    !Object.hasOwn(originalRoom.body??{},a.uid),'The eligible player must leave the original lounge first')
   await save('native-enforced',{id,status:'suspended',sameModeratorRecord:true,days:7,
     privateNotice:true,reportDenied:403,noticeDenied:403,onlyOtherPlayerPresent:true})
   console.log('PASS Same private report, seven-day server deadline, recipient-only notice and single eligible member')

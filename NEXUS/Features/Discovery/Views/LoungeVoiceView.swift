@@ -105,6 +105,10 @@ struct LoungeVoiceView: UIViewRepresentable {
             failClosed(webView)
         }
 
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            failClosed(webView)
+        }
+
         private func failClosed(_ web: WKWebView) {
             guard !stopped else { return }
             stop()
@@ -199,7 +203,11 @@ struct LoungeVoiceView: UIViewRepresentable {
                     }
                 } catch CaseServiceIssue.denied where op == "read" || op == "write" {
                     replyHandler(nil, "Voice ended. Both players must still have access to this room.")
-                } catch { replyHandler(nil, error.localizedDescription) }
+                } catch {
+                    // A transport error can include a token-bearing RTDB URL.
+                    // No underlying errors or request details cross into WebKit.
+                    replyHandler(nil, "Voice could not verify the room. Reconnect from the lounge.")
+                }
             }
         }
 

@@ -150,7 +150,11 @@ export function hostedAccess(key,transport=fetch) {
   }
 }
 
-export function mediaHandler(access,storage) {
+export function mediaHandler(access,storage,expectedHost=authority) {
+  // Keep hard per-session ceilings for the classroom. The independently hosted service
+  // uses the same burst limits per minute, so its capacity recovers without a restart.
+  let start=Date.now()
+  const deployed=expectedHost!==authority
   let active=0, writes=0, reads=0
   const inflight=new Set()
   return async (req,res)=>{
@@ -160,7 +164,12 @@ export function mediaHandler(access,storage) {
     try {
       const id=req.url.slice(1), put=req.method==='PUT'
       check(req.url[0]==='/' && id.length===36 && clipID.test(id) && (put || req.method==='GET'),404)
-      check(req.headers.host===authority && !req.headers.origin && !req.headers['content-encoding'],400)
+      check(req.headers.host===expectedHost && !req.headers.origin && !req.headers['content-encoding'],400)
+      if (deployed && Date.now()-start>=60000) {
+        start=Date.now()
+        reads=0
+        writes=0
+      }
       check(active<3,429)
       active++;counted=true
       const bearer=req.headers.authorization??''

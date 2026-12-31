@@ -11,9 +11,13 @@
     "start": "firebase emulators:exec --only auth,firestore,database --project demo-nexus \"node tools/run-local-workers.mjs sync-squad-lounges.mjs process-account-bans.mjs coach-fulfillment-worker.mjs ../media/highlight-gateway.mjs\"",
     "demo:seed": "node tools/seed-demo-journeys.mjs",
     "test:practice": "firebase emulators:exec --only auth,firestore,database --project demo-nexus \"node tools/test-practice-session.mjs\"",
-    "test:operators": "node --test hosted/HostedSquads/worker.test.mjs hosted/HostedCoach/worker.test.mjs hosted/HostedBooking/progress.test.mjs hosted/Gateway.test.mjs hosted/operator.test.mjs",
+    "test:operators": "node --test hosted/HostedSquads/worker.test.mjs hosted/HostedSquads/broker.test.mjs hosted/HostedSquads/simultaneous.test.mjs hosted/HostedSquads/service.test.mjs hosted/HostedCoach/worker.test.mjs hosted/HostedBooking/progress.test.mjs hosted/Gateway.test.mjs hosted/operator.test.mjs hosted/workload.test.mjs hosted/assessment.test.mjs",
     "test:media": "node --test tests/media.test.mjs",
+    "test:grants": "firebase emulators:exec --only auth,firestore,database --project demo-nexus \"node ../scripts/verify_session.mjs ready && node tests/squad-grant.mjs --duration\"",
     "test:restart": "node tools/test-restart.mjs"
+  },
+  "dependencies": {
+    "google-auth-library": "9.15.1"
   },
   "devDependencies": {
     "firebase-tools": "15.39.0"

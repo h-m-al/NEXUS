@@ -12,6 +12,7 @@ struct ProfileView: View {
     var openSettings: (() -> Void)? = nil
     @State private var editing = false
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.colorScheme) private var appearance
 
     private var roleIcon: String {
         switch role {
@@ -53,14 +54,20 @@ struct ProfileView: View {
                                     }
                                 }
                                 if !model.profile.biography.isEmpty {
-                                    Text(model.profile.biography).foregroundStyle(NexusTheme.secondary)
+                                    Text(model.profile.biography).foregroundStyle(NexusTheme.text)
                                 }
                                 Button {
                                     editing = true
                                 } label: {
                                     Label("Edit profile", systemImage: "pencil")
+                                        .labelStyle(.titleAndIcon)
+                                        .symbolRenderingMode(.monochrome)
+                                        .font(.headline.bold())
+                                        .foregroundStyle(appearance == .dark ? NexusTheme.background : NexusTheme.onAccent)
                                 }
-                                .buttonStyle(StudioAction()).accessibilityIdentifier("demo.profile.edit")
+                                .buttonStyle(StudioAction())
+                                .accessibilityLabel("Edit profile")
+                                .accessibilityIdentifier("demo.profile.edit")
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -82,21 +89,17 @@ struct ProfileView: View {
                                 VStack(alignment: .leading, spacing: 12) {
                                     Label("Matchmaking preferences", systemImage: "person.2").font(.headline)
                                     Text("Used for suggestions on this device.").font(.footnote).foregroundStyle(NexusTheme.secondary)
-                                    LabeledContent("Gaming rank", value: model.profile.rank.rawValue)
-                                    LabeledContent("Language", value: model.profile.preferredLanguage.rawValue)
-                                    LabeledContent("Play style", value: model.profile.playStyle.rawValue)
+                                    preference("Gaming rank", value: model.profile.rank.rawValue, id: "rank")
+                                    preference("Language", value: model.profile.preferredLanguage.rawValue, id: "language")
+                                    preference("Play style", value: model.profile.playStyle.rawValue, id: "style")
                                 }
                             }
 
                             NexusCard {
                                 VStack(alignment: .leading, spacing: 12) {
                                     Label("Local activity", systemImage: "chart.bar").font(.headline)
-                                    LabeledContent("Favourite games") {
-                                        Text("\(model.profile.favouriteGames.count)").foregroundStyle(NexusTheme.gold)
-                                    }
-                                    LabeledContent("Squads joined") {
-                                        Text("\(model.snapshot.joinedIDs.count)").foregroundStyle(NexusTheme.gold)
-                                    }
+                                    detailRow("Favourite games", value: String(model.profile.favouriteGames.count), activity: true)
+                                    detailRow("Squads joined", value: String(model.snapshot.joinedIDs.count), activity: true)
                                 }
                             }
                         }
@@ -118,16 +121,45 @@ struct ProfileView: View {
                             .padding(.horizontal, 16).nexusSurface()
                         }
                     }
+                    .foregroundStyle(NexusTheme.text)
                     .padding()
                     .frame(maxWidth: 720)
                     .frame(maxWidth: .infinity)
                 }
+                // Keep the scroll viewport inside the native tab and voice accessory insets.
+                .clipped()
+                .padding(.bottom, 8)
                 .background(NexusTheme.background)
             }
         }
         .navigationTitle(role.title + " profile")
+        .toolbarBackground(NexusTheme.background, for: .navigationBar, .tabBar)
+        .toolbarBackground(.visible, for: .navigationBar, .tabBar)
         .onAppear(perform: model.refresh)
         .studioSheet(isPresented: $editing) { ProfileEditor(model: model) }
+    }
+
+    private func preference(_ name: String, value: String, id: String) -> some View {
+        detailRow(name, value: value)
+            .accessibilityIdentifier("demo.profile.preference." + id)
+    }
+
+    private func detailRow(_ name: String, value: String, activity: Bool = false) -> some View {
+        let stacked = type >= .xxLarge
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
+            Text(verbatim: name)
+                .foregroundStyle(NexusTheme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if !stacked { Spacer(minLength: 0) }
+            Text(verbatim: value)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(activity ? NexusTheme.gold : NexusTheme.text)
+                .multilineTextAlignment(stacked ? .leading : .trailing)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func profileLink(_ name: String, icon: String, action: @escaping () -> Void) -> some View {
